@@ -2,7 +2,7 @@
 (
 for compiler in "$tmp/first" "$tmp/second"; do
     translate "$compiler" tests/storage/buffers.nbl
-    "$tmp/program" > "$tmp/storage.out" 2> "$tmp/storage.err"
+    "$tmp/program" < /dev/null > "$tmp/storage.out" 2> "$tmp/storage.err"
     diff -u /dev/null "$tmp/storage.out"
     diff -u /dev/null "$tmp/storage.err"
 
@@ -10,7 +10,7 @@ for compiler in "$tmp/first" "$tmp/second"; do
         printf 'fn main() -> i64 { let h = bytes_new(1); %s bytes_len(h); return 0; }\n' "$code" > "$tmp/storage.nbl"
         translate "$compiler" "$tmp/storage.nbl"
         status=0
-        "$tmp/program" > "$tmp/storage.out" 2> "$tmp/storage.err" || status=$?
+        "$tmp/program" < /dev/null > "$tmp/storage.out" 2> "$tmp/storage.err" || status=$?
         if [[ $status != 1 ]]; then
             echo "expected exit 1, got $status for $code" >&2
             exit 1
@@ -33,6 +33,10 @@ index out of bounds|bytes_set(h, 1, 0);
 index out of bounds|bytes_resize(h, 0); bytes_get(h, 0);
 invalid byte|bytes_set(h, 0, 0 - 1);
 invalid byte|bytes_set(h, 0, 256);
+word out of bounds|load64(h, 0);
+word out of bounds|bytes_resize(h, 8); store64(h, 1, 0);
+word out of bounds|store64(h, 0 - 1, 0);
+invalid source span|source_slice(1, 0);
 too many buffers|var i = 1; while (i < 9) { bytes_new(0); i = i + 1; }
 CASES
 done

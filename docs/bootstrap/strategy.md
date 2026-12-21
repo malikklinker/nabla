@@ -9,6 +9,6 @@ The runtime supplies byte input, bounded storage, output, diagnostics and progra
 
 ## Reproduction
 
-On Linux x86-64 with Rust 1.85.1 and GCC 14.2.0, run `./nabla test` then `./nabla emit-c compiler/main.nbl | sha256sum`. The generated C digest for the scoped symbol table revision is `6c21b3355e2e11cf274fa426a215e3d1a1fc2fed6571c27d7fe6f18d7449e4b9`. Record the Git revision and versions when comparing results. A source change can legitimately change this digest. The fixed point compares generations of the same source.
+On Linux x86-64 with Rust 1.85.1 and GCC 14.2.0, run `./nabla test` then `./nabla emit-c compiler/main.nbl | sha256sum`. The generated C digest for the expression tree revision is `7e5f53ad741595a8f76d5bdd5c7e5ee2756aa48d7873db12be8f1f184074e7a3`. Record the Git revision and versions when comparing results. A source change can legitimately change this digest. The fixed point compares generations of the same source.
 
 See the [task graph](../../spec/tasks.md) for extension rules and remaining milestones.

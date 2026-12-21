@@ -24,7 +24,7 @@ Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstr
 
 ## Editor support
 
-Run `./nabla lsp` for compiler diagnostics over stdio. The server and protocol tests use Python 3.6+ with the standard library. See [editor setup and limitations](tools/lsp/README.md). GitHub uses Rust highlighting for `.nbl` files.
+Run `./nabla lsp` for compiler diagnostics and expression selection over stdio. The server and protocol tests use Python 3.6+ with the standard library. See [editor setup and limitations](tools/lsp/README.md). GitHub uses Rust highlighting for `.nbl` files.
 
 ## Language design
 

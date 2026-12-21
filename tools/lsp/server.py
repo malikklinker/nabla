@@ -1,5 +1,6 @@
 """Nabla stdio LSP. The compiler owns all language-specific analysis."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -13,17 +14,26 @@ def position(source, offset):
             "character": len(line.encode("utf-16-le")) // 2}
 
 
-def diagnose(compiler, text):
+def analyze(compiler, text):
     source = text.encode("utf-8")
     offset = 0
     code = "frontend"
     try:
         result = subprocess.run([compiler], input=source, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.PIPE, timeout=5)
+                                stderr=subprocess.PIPE, timeout=5,
+                                env=dict(os.environ, NABLA_REPORT_SPANS="1"))
+        lines = result.stderr.decode("utf-8", errors="replace").splitlines()
+        spans = []
+        first = ""
+        for line in lines:
+            match = re.fullmatch(r"span (\d+) (\d+)", line)
+            if not match:
+                first = line
+                break
+            spans.append(tuple(map(int, match.groups())))
         if result.returncode == 0:
-            return []
+            return [], (source, spans)
         # Centralize the compatibility adapter until the frontend emits structured spans.
-        first = result.stderr.decode("utf-8", errors="replace").partition("\n")[0]
         match = re.fullmatch(r"(E\d+) byte (\d+)(?: \([^)]*\))?: (.*)", first)
         if match:
             code, byte, message = match.groups()
@@ -36,7 +46,27 @@ def diagnose(compiler, text):
     char = source[offset:offset + 4].decode("utf-8", "ignore")[:1]
     end = start if char in "\r\n" else position(source, offset + len(char.encode()))
     return [{"range": {"start": start, "end": end}, "severity": 1,
-             "code": code, "source": "nabla", "message": message}]
+             "code": code, "source": "nabla", "message": message}], None
+
+
+def selection(document, point):
+    # The compiler emits parent before child. Wrap each smaller range around
+    # the previous selection, keeping the outermost range at the end.
+    source, spans = document
+    line = point["line"]
+    lines = source.split(b"\n")
+    if not 0 <= line < len(lines) or point["character"] < 0:
+        return {"range": {"start": point, "end": point}}
+    prefix = lines[line].decode().encode("utf-16-le")[:2 * point["character"]]
+    offset = sum(len(row) + 1 for row in lines[:line]) + len(prefix.decode("utf-16-le", "ignore").encode())
+    result = None
+    for start, end in spans:
+        if start <= offset < end:
+            current = {"range": {"start": position(source, start), "end": position(source, end)}}
+            if result:
+                current["parent"] = result
+            result = current
+    return result or {"range": {"start": point, "end": point}}
 
 
 def receive(stream):
@@ -64,6 +94,7 @@ def send(stream, message):
 def serve(compiler):
     state = "new"
     versions = {}
+    documents = {}
     while True:
         msg = receive(sys.stdin.buffer)
         if msg is None:
@@ -79,8 +110,13 @@ def serve(compiler):
                 state = "ready"
                 reply["result"] = {
                     "serverInfo": {"name": "nabla"},
-                    "capabilities": {"textDocumentSync": {"openClose": True, "change": 1}},
+                    "capabilities": {"selectionRangeProvider": True, "textDocumentSync": {"openClose": True, "change": 1}},
                 }
+            elif method == "textDocument/selectionRange" and state == "ready":
+                params = msg.get("params") or {}
+                document = documents.get(params.get("textDocument", {}).get("uri"))
+                reply["result"] = ([selection(document, p) for p in params["positions"]]
+                                   if document else None)
             elif method == "shutdown" and state == "ready":
                 state = "shutdown"
                 reply["result"] = None
@@ -102,6 +138,7 @@ def serve(compiler):
         report = {"uri": uri, "diagnostics": []}
         if method == "textDocument/didClose":
             versions.pop(uri, None)
+            documents.pop(uri, None)
         else:
             version = doc["version"]
             if method == "textDocument/didChange":
@@ -111,7 +148,8 @@ def serve(compiler):
             else:
                 text = doc["text"]
             versions[uri] = version
-            report.update(version=version, diagnostics=diagnose(compiler, text))
+            diagnostics, documents[uri] = analyze(compiler, text)
+            report.update(version=version, diagnostics=diagnostics)
         send(sys.stdout.buffer, {"method": "textDocument/publishDiagnostics", "params": report})
 
 

@@ -1,0 +1,19 @@
+fn mark(c: i64) -> i64 {
+    put(c);
+    return c;
+}
+
+fn pair(a: i64, b: i64) -> i64 := a * 100 + b;
+
+fn main() -> i64 {
+    let value = pair(mark(65), pair(mark(66), mark(67)));
+    if (value != 13167) { return 1; }
+    let result = mark(68) - mark(69) * mark(70);
+    if (result != 0 - 4762) { return 2; }
+    if (mark(71) || mark(88)) { put(72); }
+    if (0 && mark(89) || !mark(73)) { return 3; }
+    var i = 0;
+    while (i < 2 && mark(74 + i)) { i = i + 1; }
+    put(10);
+    return 0;
+}

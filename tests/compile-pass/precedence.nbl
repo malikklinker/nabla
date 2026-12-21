@@ -1,0 +1,8 @@
+fn main() -> i64 {
+    if (2 * 3 + 4 != 10 || 1 + 2 < 4 == 0) { return 1; }
+    if (12 - 4 - 5 != 3 || 12 - (4 - 5) != 13) { return 2; }
+    if (!0 + 1 != 2 || !!7 != 1) { return 3; }
+    if ((1 || fail("unreachable")) != 1) { return 4; }
+    if ((0 && fail("unreachable")) != 0) { return 5; }
+    return 0;
+}

@@ -12,6 +12,8 @@ fn main() -> i64 {
     bytes_resize(a, 3);
     if (bytes_get(a, 0) != 255 || bytes_get(a, 1) != 0) { return 7; }
     if (bytes_len(a) != 3 || bytes_get(a, 2) != 0) { return 8; }
+    store64(b, 1, 0 - 2);
+    if (load64(b, 1) != 0 - 2 || bytes_get(b, 1) != 254) { return 10; }
     bytes_resize(b, 0);
     if (bytes_len(b) != 0) { return 9; }
     var i = 2;

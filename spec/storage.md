@@ -5,8 +5,7 @@ hold 0 through 1,048,576 bytes. The runtime reserves 8 MiB for byte data
 in static storage. Buffers live until process exit, including empty buffers.
 There is no allocator or release operation.
 
-All arguments and results are i64. Keep mutations in separate statements
-because the seed backend inherits C argument evaluation order.
+All arguments and results are i64. Calls evaluate arguments left to right.
 
 | Call | Result and effect |
 | --- | --- |
@@ -36,3 +35,10 @@ For example, after `let h = bytes_new(1);`, calling `bytes_set(h, 0, 256);`
 fails. This catches narrowing mistakes. Shrinking a buffer to zero and then
 growing it to one makes `bytes_get(h, 0)` return zero regardless of its
 previous contents.
+
+
+## Expression runtime additions
+
+- `load64(h, offset)` and `store64(h, offset, value)` read and write eight little-endian bytes at any byte alignment. The entire word must fit or E002 reports "word out of bounds". Store returns zero.
+- `cursor()` reports the input byte offset. `source_slice(start, end)` copies that half-open range to stdout without moving the cursor. Reversed or out-of-input ranges fail with E002 "invalid source span".
+- `decimal(value)` emits a signed decimal integer. `span(start, end)` emits a C source annotation and, when NABLA_REPORT_SPANS is set, a matching stderr record. All three output functions return zero.

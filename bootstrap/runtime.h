@@ -126,6 +126,53 @@ I n_bytes_set(I handle, I index, I value) {
     return 0;
 }
 
+// Source spans use half-open byte offsets. Never copy past the input.
+I n_cursor(void) { return (I)pos; }
+
+// The LSP reads the optional side channel, never generated C or string literals.
+I n_span(I start, I end) {
+    if (printf("/*@%lld:%lld*/", start, end) < 0) exit(74);
+    if (getenv("NABLA_REPORT_SPANS"))
+        fprintf(stderr, "span %lld %lld\n", start, end);
+    return 0;
+}
+
+I n_source_slice(I start, I end) {
+    read_input();
+    if (start < 0 || end < start || (uint64_t)end > length)
+        storage_error("invalid source span");
+    size_t size = (size_t)(end - start);
+    if (fwrite(input + start, 1, size, stdout) != size) exit(74);
+    return 0;
+}
+
+I n_decimal(I value) {
+    if (printf("%lld", value) < 0) exit(74);
+    return 0;
+}
+
+// Check the complete word before computing its address. Byte order is
+// little endian even on a big-endian compiler host.
+static unsigned char *word_at(I handle, I offset) {
+    ByteBuffer *buffer = buffer_for(handle);
+    if (offset < 0 || offset > buffer->size - 8)
+        storage_error("word out of bounds");
+    return buffer->data + offset;
+}
+
+I n_load64(I handle, I offset) {
+    unsigned char *p = word_at(handle, offset);
+    uint64_t value = 0;
+    for (int i = 7; i >= 0; --i) value = (value << 8) | p[i];
+    return (I)value;
+}
+
+I n_store64(I handle, I offset, I value) {
+    unsigned char *p = word_at(handle, offset);
+    for (int i = 0; i < 8; ++i) p[i] = (unsigned char)((uint64_t)value >> (8*i));
+    return 0;
+}
+
 I n_main(void);
 int main(void) {
     I status = n_main();
