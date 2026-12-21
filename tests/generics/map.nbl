@@ -1,0 +1,15 @@
+fn map<T>(x: T, f: (T) -> T) -> T := f(x);
+fn mark(x: i64) -> i64 {
+    put(x);
+    return x;
+}
+fn main() -> i64 {
+    let bias = 2;
+    let a = map<i64>(mark(65), |n| n + bias + n);
+    let b = map<i64>(mark(66), |n| n - bias);
+    if (1 || map<i64>(mark(67), |n| bias * n)) {
+        let extra = 3;
+        return map<i64>(a + b, |n| (n + extra) * 2) - 398;
+    }
+    return 1;
+}

@@ -1,0 +1,18 @@
+type Box { value: i64 }
+type Other { value: i64 }
+fn identity<T>(x: T) -> T := x;
+fn mark(n: i64) -> i64 {
+    put(n);
+    return identity<i64>(n);
+}
+fn first<T>(x: T, y: T) -> T {
+    return x;
+}
+fn main() -> i64 {
+    // identity<i64>(0)
+    emit("identity<T>(x)");
+    let specialized1 = identity<Box>(Box(mark(65)));
+    let other = identity<Other>(Other(mark(66)));
+    let n = first<i64>(mark(67), mark(68));
+    return identity<i64>(specialized1.value + other.value + n) - 198;
+}

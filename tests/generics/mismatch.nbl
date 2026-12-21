@@ -1,0 +1,4 @@
+type Left { value: i64 }
+type Right { value: i64 }
+fn identity<T>(x: T) -> T := x;
+fn main() -> i64 := identity<Left>(Right(1)).value;
