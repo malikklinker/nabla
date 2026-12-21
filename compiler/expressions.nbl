@@ -4,7 +4,7 @@ use instances;
 fn check_type(tree: i64, id: i64, expected: i64) -> i64 {
     let actual = expr_type(tree,id);
     if (actual != expected) {
-        let types = load64(tree,0);
+        let types = load64(tree,offset_of(TreeHeader,types));
         diag_range(load64(tree,id + offset_of(ExprNode,start)),load64(tree,id + offset_of(ExprNode,end)));
         if (is_result(types,actual)) { fail("unhandled result"); }
         diag_types(type_start(types,expected),type_start(types,actual));
@@ -73,7 +73,7 @@ fn read_arm(symbols: i64, tree: i64, subject: i64) -> i64 {
 }
 
 fn check_arms(tree: i64, subject: i64) -> i64 {
-    let types = load64(tree,0);
+    let types = load64(tree,offset_of(TreeHeader,types));
     let tag = expr_type(tree,subject);
     var index = 0;
     while (index < variant_count(types,tag)) {
@@ -196,7 +196,8 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         var concrete = 0;
         if (slot && kind <= 250 && !nominal) {
             let info = symbol_detail(symbols,slot);
-            if (load64(signature_table(symbols),info)) {
+            let formal = signature_formal(signature_table(symbols),info);
+            if (formal) {
                 if (!take(60)) {
                     diag_range(start,end);
                     fail("expected explicit type argument");
@@ -204,11 +205,11 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                 let forward = load64(symbols,offset_of(SymbolHeader,formal)) && matches_identifier(load64(symbols,offset_of(SymbolHeader,formal)));
                 concrete = argument_type(symbols);
                 var method = 0;
-                if (load64(signature_table(symbols),info) < 0) {
+                if (formal < 0) {
                     method = choose_binary(symbols,concrete,start,end,forward);
                 }
                 require(62);
-                callback = load64(signature_table(symbols),info + 8) < 0;
+                callback = signature_body(signature_table(symbols),info) < 0;
                 if (!callback) { instance = specialize(symbols,slot,concrete,start,end,method); }
             }
         }
@@ -241,7 +242,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                 }
                 if (instance) {
                     store64(tree,left + offset_of(ExprNode,payload),0 - instance);
-                    store64(tree,left + offset_of(ExprNode,result),load64(instance_queue(symbols),instance + 16));
+                    store64(tree,left + offset_of(ExprNode,result),instance_result(instance_queue(symbols),instance));
                 }
                 if (callback) {
                     store64(tree,left + offset_of(ExprNode,tag),14);
@@ -287,10 +288,10 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                             } else {
                                 if (slot) {
                                     let signature = symbol_detail(symbols,slot);
-                                    let params = signature_table(symbols);
-                                    expected = substitute(load64(params,signature + 32 + count * 16),concrete);
+                                    let param = parameter_at(signature_table(symbols),signature,count);
+                                    expected = substitute(param.declared,concrete);
                                     if (expected != expr_type(tree,arg)) {
-                                        let annotation = load64(params,signature + 40 + count * 16);
+                                        let annotation = param.annotation;
                                         var stop = annotation;
                                         while (word(source_byte(stop))) { stop = stop + 1; }
                                         diag_related(annotation,stop);

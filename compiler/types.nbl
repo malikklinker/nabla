@@ -4,39 +4,50 @@ use symbols;
 // ID 0 denotes i64. Other IDs are offsets into a sequence of declarations
 // starting at byte 1. Each header holds source offset, member count and
 // enum flag. Each member holds source offset and field or payload type (-1 for nullary variants).
+type TypeHeader { start: i64, count: i64, kind: i64 }
+type TypeMember { start: i64, payload: i64 }
+
+fn member_offset(id: i64, index: i64) -> i64 {
+    return id + size_of(TypeHeader) + index * size_of(TypeMember);
+}
+
+fn type_kind(types: i64, id: i64) -> i64 {
+    return load64(types,id + offset_of(TypeHeader,kind));
+}
+
 fn member_count(types: i64, id: i64) -> i64 {
     if (!id) { return 0; }
-    return load64(types,id + 8);
+    return load64(types,id + offset_of(TypeHeader,count));
 }
 
 fn variant_count(types: i64, id: i64) -> i64 {
-    if (id && load64(types,id + 16)) { return member_count(types,id); }
+    if (id && type_kind(types,id)) { return member_count(types,id); }
     return 0;
 }
 
 fn field_type(types: i64, id: i64, index: i64) -> i64 {
-    return load64(types,id + 24 + index * 16 + 8);
+    return load64(types,member_offset(id,index) + offset_of(TypeMember,payload));
 }
 
 fn type_start(types: i64, id: i64) -> i64 {
     if (!id) { return 0 - 1; }
-    return load64(types,id);
+    return load64(types,id + offset_of(TypeHeader,start));
 }
 
 fn member_start(types: i64, id: i64, index: i64) -> i64 {
-    return load64(types,id + 24 + index * 16);
+    return load64(types,member_offset(id,index) + offset_of(TypeMember,start));
 }
 
 // Completed declarations have one size word after their member pairs.
 // All fields refer to earlier declarations, so a single pass suffices even
 // for deeply nested records with repeated subtrees.
 fn next_type(types: i64, id: i64) -> i64 {
-    return id + 32 + member_count(types,id) * 16;
+    return member_offset(id,member_count(types,id)) + size_of(i64);
 }
 
 fn layout_size(types: i64, id: i64) -> i64 {
     if (!id) { return 8; }
-    return load64(types,next_type(types,id) - 8);
+    return load64(types,next_type(types,id) - size_of(i64));
 }
 
 fn layout_overflow(start: i64) -> i64 {
@@ -73,7 +84,7 @@ fn finish_layout(types: i64, id: i64) -> i64 {
     }
     let limit = next_type(types,id);
     bytes_resize(types,limit);
-    return store64(types,limit - 8,size);
+    return store64(types,limit - size_of(i64),size);
 }
 
 fn matches_identifier(start: i64) -> i64 {
@@ -88,9 +99,9 @@ fn matches_identifier(start: i64) -> i64 {
 fn find_type(types: i64) -> i64 {
     var id = 1;
     while (id < bytes_len(types)) {
-        let start = load64(types,id);
-        if (start < 0 || (start >= cursor() && load64(types,id + 16) != 2)) { return 0; }
-        if (load64(types,id + 16) != 2 && matches_identifier(start)) { return id; }
+        let start = load64(types,id + offset_of(TypeHeader,start));
+        if (start < 0 || (start >= cursor() && type_kind(types,id) != 2)) { return 0; }
+        if (type_kind(types,id) != 2 && matches_identifier(start)) { return id; }
         id = next_type(types,id);
     }
     return 0;
@@ -136,10 +147,10 @@ fn type_decl(symbols: i64, types: i64, is_enum: i64) -> i64 {
 
     if (!bytes_len(types)) { bytes_resize(types,1); }
     let id = bytes_len(types);
-    bytes_resize(types,id + 24);
+    bytes_resize(types,id + size_of(TypeHeader));
     // Hide this declaration from read_type until all fields have types.
-    store64(types,id,0 - 1);
-    store64(types,id + 16,is_enum);
+    store64(types,id + offset_of(TypeHeader,start),0 - 1);
+    store64(types,id + offset_of(TypeHeader,kind),is_enum);
     emit("typedef struct { ");
     if (is_enum) { emit("I tag; "); }
     var has_union = 0;
@@ -154,12 +165,12 @@ fn type_decl(symbols: i64, types: i64, is_enum: i64) -> i64 {
             fail("duplicate member");
         }
         let entry = bytes_len(types);
-        bytes_resize(types,entry + 16);
-        store64(types,entry,cursor());
+        bytes_resize(types,entry + size_of(TypeMember));
+        store64(types,entry + offset_of(TypeMember,start),cursor());
         while (word(at(0))) { step(); }
         skip();
         if (is_enum && !take(40)) {
-            store64(types,entry + 8,0 - 1);
+            store64(types,entry + offset_of(TypeMember,payload),0 - 1);
         } else {
             if (!is_enum) { require(58); }
             let field = read_type(types);
@@ -167,19 +178,19 @@ fn type_decl(symbols: i64, types: i64, is_enum: i64) -> i64 {
                 require(41);
                 if (!has_union) { emit("union { "); has_union = 1; }
             }
-            store64(types,entry + 8,field);
+            store64(types,entry + offset_of(TypeMember,payload),field);
             emit_type(types,field);
             emit(" f");
             decimal(count);
             emit("; ");
         }
         count = count + 1;
-        store64(types,id + 8,count);
+        store64(types,id + offset_of(TypeHeader,count),count);
         if (at(0) != 125) { require(44); }
     }
     require(125);
     if (has_union) { emit("}; "); }
-    store64(types,id,start);
+    store64(types,id + offset_of(TypeHeader,start),start);
     finish_layout(types,id);
     emit("} ");
     emit_type(types,id);

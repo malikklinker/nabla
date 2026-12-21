@@ -68,3 +68,18 @@ translator or preserve the intermediate stages. Update both revision
 references, regenerate the snapshot and update the source and C digests.
 A source digest detects accidental edits. Reviewing changes to the trusted
 compiler and driver remains necessary.
+
+## Compiler table layouts
+
+[Signature and Parameter](../../compiler/signatures.nbl) describe a fixed
+header followed by a variable number of parameter pairs. A template keeps
+a separate copy of its bindings after its parameters. The signature stores
+the offset of that copy. Instantiation restores the bindings, substitutes
+concrete types and appends an optional operator alias. Counting the alias
+as a parameter would change the restored scope.
+
+The type table stores a TypeHeader, its TypeMember records and a cached
+size word. Synthetic results use the same representation with two members.
+The specialization queue, expression header and deferred call stack use
+their own record strides. Offsets remain byte offsets into checked buffers.
+The record layouts preserve the existing field order and zero sentinels.

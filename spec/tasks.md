@@ -23,7 +23,8 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 - B9 has a [hosted arena](arena.md) with checked generations and owner validation. Rejecting a stale borrow before C emission, exclusive references, regions and unsafe access rules remain open.
 - B11 uses a [frozen compiler](../docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler) by default. Compiler state, symbol headers, individual bindings and expression nodes have declared layouts. The compiler imports [std.names](names.md). Raw handles remain. [Vectors](vector.md), [text views](text.md) and [interned strings](interner.md) are available to clients.
 - [Binding tests](../tests/bindings/check.sh) cover scope reuse, imported specializations, full name pools and diagnostic spans. Binary registrations share storage with signatures.
-- Next, give the signature records a declared layout and test limits on saved template parameters and Binary evidence before changing allocation policy.
+- [Signatures and parameters](../compiler/signatures.nbl), specialization records, type headers and members, tree headers and deferred calls now use named layouts. The native suite checks the last of 250 parameters with two Binary implementations.
+- Next, separate type checking from C emission. The compiler still replays template bodies and emits C while processing declarations.
 
 The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Keep it as a separate reference for the native subset.
 
