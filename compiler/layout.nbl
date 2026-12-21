@@ -1,0 +1,16 @@
+module layout;
+use types;
+
+// Every bootstrap value is aligned to eight bytes and occupies a multiple
+// of eight bytes. The caller has resolved a valid field or payload index.
+// Prefix sums fit because finish_layout checked the entire declaration.
+fn field_offset(types: i64, id: i64, index: i64) -> i64 {
+    if (variant_count(types,id)) { return 8; }
+    var offset = 0;
+    var i = 0;
+    while (i < index) {
+        offset = offset + layout_size(types,field_type(types,id,i));
+        i = i + 1;
+    }
+    return offset;
+}

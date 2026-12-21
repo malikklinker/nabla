@@ -27,6 +27,55 @@ fn member_start(types: i64, id: i64, index: i64) -> i64 {
     return load64(types,id + 24 + index * 16);
 }
 
+// Completed declarations have one size word after their member pairs.
+// All fields refer to earlier declarations, so a single pass suffices even
+// for deeply nested records with repeated subtrees.
+fn next_type(types: i64, id: i64) -> i64 {
+    return id + 32 + member_count(types,id) * 16;
+}
+
+fn layout_size(types: i64, id: i64) -> i64 {
+    if (!id) { return 8; }
+    return load64(types,next_type(types,id) - 8);
+}
+
+fn layout_overflow(start: i64) -> i64 {
+    var end = start;
+    while (word(source_byte(end))) { end = end + 1; }
+    diag_range(start,end);
+    return fail("type layout overflow");
+}
+
+fn finish_layout(types: i64, id: i64) -> i64 {
+    let tagged = variant_count(types,id);
+    var size = 0;
+    var i = 0;
+    while (i < member_count(types,id)) {
+        let field = field_type(types,id,i);
+        if (field >= 0) {
+            let width = layout_size(types,field);
+            if (tagged) {
+                if (width > size) { size = width; }
+            } else {
+                if (width > 9223372036854775807 - size) {
+                    return layout_overflow(member_start(types,id,i));
+                }
+                size = size + width;
+            }
+        }
+        i = i + 1;
+    }
+    if (tagged) {
+        if (size > 9223372036854775807 - 8) {
+            return layout_overflow(type_start(types,id));
+        }
+        size = size + 8;
+    }
+    let limit = next_type(types,id);
+    bytes_resize(types,limit);
+    return store64(types,limit - 8,size);
+}
+
 fn matches_identifier(start: i64) -> i64 {
     var i = 0;
     while (word(at(i))) {
@@ -42,7 +91,7 @@ fn find_type(types: i64) -> i64 {
         let start = load64(types,id);
         if (start < 0) { return 0; }
         if (load64(types,id + 16) != 2 && matches_identifier(start)) { return id; }
-        id = id + 24 + member_count(types,id) * 16;
+        id = next_type(types,id);
     }
     return 0;
 }
@@ -131,6 +180,7 @@ fn type_decl(symbols: i64, types: i64, is_enum: i64) -> i64 {
     require(125);
     if (has_union) { emit("}; "); }
     store64(types,id,start);
+    finish_layout(types,id);
     emit("} ");
     emit_type(types,id);
     emit(";");

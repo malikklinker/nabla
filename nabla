@@ -60,6 +60,7 @@ case "${1:-}" in
         source tests/storage/check.sh
         python3 tests/modules/test_modules.py "$tmp/second"
         source tests/types/check.sh
+        source tests/comptime/check.sh
         source tests/errors/check.sh
         bash tests/check.sh ;;
     run|check|emit-c|build)

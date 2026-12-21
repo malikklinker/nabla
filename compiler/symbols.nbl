@@ -56,6 +56,11 @@ fn named_entry(symbols: i64) -> i64 {
     return 0;
 }
 
+fn layout_keyword() -> i64 {
+    return (starts("size_of") && !word(at(7))) ||
+        (starts("align_of") && !word(at(8))) || (starts("offset_of") && !word(at(9)));
+}
+
 fn bind_name(symbols: i64, kind: i64) -> i64 {
     if (!letter(at(0))) { fail("expected name"); }
     // Locals may hide a hosted intrinsic, never a live source declaration.
@@ -69,6 +74,7 @@ fn bind_name(symbols: i64, kind: i64) -> i64 {
         (starts("match") && !word(at(5))) || (starts("i64") && !word(at(3)))) {
         fail("reserved name");
     }
+    if (layout_keyword() || (starts("comptime") && !word(at(8)))) { fail("reserved name"); }
     let slot = bytes_len(symbols);
     bytes_resize(symbols,slot + 40);
     store64(symbols,slot,kind);

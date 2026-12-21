@@ -16,6 +16,7 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
     let payload = load64(tree,id + 24);
     let child = load64(tree,id + 32);
     span(start,end);
+    if (tag == 15) { return emit_constant(payload); }
     if (tag == 1 || tag == 2 || tag == 4) {
         if (tag == 2) { emit("n_"); }
         source_slice(start,end);
