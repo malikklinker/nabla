@@ -22,6 +22,10 @@ This early subset supports i64 functions, expressions, local variables, branches
 
 Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
 
+## Editor support
+
+Run `./nabla lsp` for compiler diagnostics over stdio. The server and protocol tests use Python 3.6+ with the standard library. See [editor setup and limitations](tools/lsp/README.md). GitHub uses Rust highlighting for `.nbl` files.
+
 ## Language design
 
 Start with the [pre-research vision](docs/vision.md), then read the [error handling walkthrough](docs/language/errors.md) and [research questions](docs/research/open-questions.md). The first compiler milestone is a self-hosting bootstrap. The following standalone experiment can serve as an independent reference.
