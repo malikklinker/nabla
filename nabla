@@ -14,7 +14,7 @@ compile_c() {
 }
 
 # Build the last seed-compatible compiler in isolation with its own runtime.
-build_previous() {
+build_from_git() {
     local revision=3a57e06e4de44c6a064645fbe8495dfc5d7f517e
     local digest=68d10a612604d784991f23eee290ee45d1c2b35cfe10ed4ea6ac483f57015f7b
     local old="$tmp/previous"
@@ -32,10 +32,16 @@ build_previous() {
 
 build_compiler() {
     python3 "$root/tools/modules.py" "$root/compiler/main.nbl" > "$tmp/compiler.nbl"
-    if (( previous )); then
-        build_previous >&2
+    if (( from_git )); then
+        build_from_git >&2
     else
-        rustc --edition=2021 "$root/bootstrap/seed.rs" -o "$tmp/seed"
+        # Only the frozen compiler has to fit the Rust translator.
+        local digest=b929444635f12d2c151317eaca5c2f588d98e29ddc2a1b7aa22da0dab4ea90be
+        (cd "$root/bootstrap" && echo "$digest  previous.nbl" | sha256sum --check --status -) ||
+            { echo 'Frozen compiler source missing or changed' >&2; exit 1; }
+        rustc --edition=2021 "$root/bootstrap/seed.rs" -o "$tmp/translator"
+        "$tmp/translator" < "$root/bootstrap/previous.nbl" > "$tmp/seed.c"
+        compile_c "$tmp/seed.c" "$tmp/seed"
     fi
     "$tmp/seed" < "$tmp/compiler.nbl" > "$tmp/first.c"
     compile_c "$tmp/first.c" "$tmp/first"
@@ -59,9 +65,9 @@ usage() {
     exit 2
 }
 
-previous=0
+from_git=0
 if [[ ${1:-} == --previous ]]; then
-    previous=1
+    from_git=1
     shift
 fi
 
@@ -88,6 +94,8 @@ case "${1:-}" in
         source tests/storage/check.sh
         source tests/arena/check.sh
         source tests/vector/check.sh
+        source tests/text/check.sh
+        source tests/interner/check.sh
         python3 tests/modules/test_modules.py "$tmp/second"
         source tests/types/check.sh
         source tests/comptime/check.sh

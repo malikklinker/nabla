@@ -1,7 +1,7 @@
 # Bootstrap chain
 
-1. The Python loader expands imports starting at `compiler/main.nbl`. Rust translates the trusted [compiler source](../../compiler/main.nbl) to first.c. The seed rewrites tokens and typed signatures. It does not parse arbitrary user programs.
-2. GCC builds the first compiler with [runtime.h](../../bootstrap/runtime.h). This is a Nabla program implementing its own scanner, expression and statement parsing, and C emission.
+1. Check the SHA-256 of [the frozen compiler](../../bootstrap/previous.nbl). Rust translates only this file to C. GCC builds it with the current runtime.
+2. Python expands imports from [compiler/main.nbl](../../compiler/main.nbl). The frozen executable translates this stream to first.c. GCC builds the first current compiler.
 3. The first compiler translates its own source to second.c. GCC builds the second compiler, used by the CLI.
 4. The second compiler translates the same source to third.c. Compare second.c and third.c byte for byte. Both executables run the conformance corpus.
 
@@ -17,7 +17,7 @@ See the [task graph](../../spec/tasks.md) for extension rules and remaining mile
 
 Follow the imports from main through callbacks, templates, statements, exits, lower, cleanup, expressions, instances, evidence, results, types, symbols and scanner. The scanner handles byte input. Symbols stores source spans and signature offsets. Types emits distinct C structs for records and tagged enums. Results interns a tagged union per error and success type pair. Cleanup stores deferred call sites on a lexical stack. Exits captures arguments and emits cleanup before returning. Expressions checks nominal IDs while parsing. Lower emits positional initializers and a switch for exhaustive matches. Statements checks local bindings, assignments and returns. Main parses function signatures and coordinates top-level declarations.
 
-The seed translator still reads a single expanded stream and only supports the older implementation subset. Keep compiler code within that subset until a previous-stage release can bootstrap newer constructs. Applications can use records and match today.
+[CompilerState and CompilerTables](../../compiler/symbols.nbl) group the live handles. The SymbolHeader layout also describes the start of a template frame. Frames share the instance queue so specializations discovered in a template reach the outer loop. The parser writes links into the [ExprNode](../../compiler/nodes.nbl) arena by offset. Constant evaluation and lowering read a completed node by value. Reading a snapshot before patching its children would lose those links.
 
 ## Rebuild through a pinned compiler
 
@@ -37,9 +37,17 @@ are built from the current source. New compiler code must use syntax and
 intrinsics understood by the pinned compiler. For example, a record is
 available, but the two-argument size_of query must wait for a newer pin.
 
-Run `./nabla --previous test` to exercise both current generations via
-this route. While the current source still fits the Rust translator, also
-run `./nabla test` and `bash tests/bootstrap/compare.sh`. The comparison
-requires identical generated C across the two routes. Before adopting
-syntax beyond the translator, make the pinned route the default and
-move the direct-seed comparison to the last compatible revision.
+Run `./nabla test` and `./nabla --previous test` to exercise both paths.
+The default build works from a source archive without Git. The optional
+Git route builds the older compiler with its original runtime and driver.
+Run `bash tests/bootstrap/compare.sh` to regenerate the snapshot from the
+pin and compare generated compiler C across both builds. The snapshot
+is the expanded source with trailing whitespace removed, including the
+form feeds between these complete modules. Keep those boundaries in
+the loader for arbitrary user modules.
+
+When advancing the pin, choose a revision reproducible through the Rust
+translator or preserve the intermediate stages. Update both revision
+references, regenerate the snapshot and update the source and C digests.
+A source digest detects accidental edits. Reviewing changes to the trusted
+compiler and driver remains necessary.

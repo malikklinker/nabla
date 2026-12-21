@@ -1,8 +1,7 @@
 module instances;
 use evidence;
 
-// Symbols header ends with work queue, current type parameter spelling and
-// concrete type. During signature checking -1 denotes the formal type.
+// During signature checking -1 denotes the formal type in SymbolHeader.concrete.
 // Each function signature starts with four words: parameter spelling (0
 // for ordinary functions), body offset, error enum, saved bindings offset.
 // Parameter pairs follow: declared type and annotation position.
@@ -13,10 +12,10 @@ fn spelling(formal: i64) -> i64 {
 }
 
 fn argument_type(symbols: i64) -> i64 {
-    let formal = load64(symbols,64);
+    let formal = load64(symbols,offset_of(SymbolHeader, formal));
     if (formal && matches_identifier(formal)) {
         advance(after_name() - cursor());
-        return load64(symbols,72);
+        return load64(symbols,offset_of(SymbolHeader, concrete));
     }
     return read_type(type_table(symbols));
 }

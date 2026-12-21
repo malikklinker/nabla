@@ -21,11 +21,11 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 ## Remaining bootstrap work
 
 - B9 has a [hosted arena](arena.md) with checked generations and owner validation. Rejecting a stale borrow before C emission, exclusive references, regions and unsafe access rules remain open.
-- B11 can now [rebuild through a pinned compiler](../docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler). The [i64 vector](vector.md) supports checked stacks. Compiler table accessors in compiler/symbols.nbl preserve the existing shared buffer layout. The compiler still uses raw handles.
-- Next, test a typed table record through the pinned route. Preserve shared identities when copying a template frame. A deep copy would hide pending instantiations from the outer compiler. Switch the default bootstrap route before committing syntax beyond the Rust seed.
+- B11 uses a [frozen compiler](../docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler) by default. Compiler state, symbol headers and expression nodes have declared layouts. Raw handles and per-binding offsets remain. [Vectors](vector.md), [text views](text.md) and [interned strings](interner.md) are available to clients.
+- Next, migrate symbol entries and test interned names across shadowing, imports and template instantiation. The runtime has eight buffer slots. The current compiler uses all eight during specialization, so a separate interner requires a storage plan.
 
 The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Keep it as a separate reference for the native subset.
 
 ## Bootstrap evolution
 
-Until the seed is frozen, keep compiler source inside the intersection of the Rust translator and current Nabla grammar. Add syntax to the compiler and fixtures before using it in compiler source. Preserve a reproducible previous-stage release before moving beyond the Rust translator. Never patch generated C to make the fixed point pass.
+Keep current compiler source compatible with the frozen Nabla compiler. Add syntax to the compiler and fixtures before using it in compiler source. Verify both stages before advancing the pin. Never patch generated C to make the fixed point pass.

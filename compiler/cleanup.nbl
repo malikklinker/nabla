@@ -4,8 +4,8 @@ use expressions;
 // Each active defer stores its callee span and argument count. The generated
 // C locals own the values. A block pops its entries after emitting fallthrough.
 fn call_start(tree: i64, id: i64) -> i64 {
-    if (load64(tree,id + 48)) { return load64(tree,id + 48); }
-    return load64(tree,id + 8);
+    if (load64(tree,id + offset_of(ExprNode,extra))) { return load64(tree,id + offset_of(ExprNode,extra)); }
+    return load64(tree,id + offset_of(ExprNode,start));
 }
 
 fn capture_name(slot: i64, index: i64) -> i64 {

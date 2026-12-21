@@ -50,7 +50,7 @@ fn register_binary(symbols: i64) -> i64 {
 fn choose_binary(symbols: i64, concrete: i64, start: i64, end: i64, forward: i64) -> i64 {
     let explicit = starts("using") && !word(at(5));
     if (explicit) { advance(5); }
-    if (!explicit && forward && load64(symbols,88)) { return load64(symbols,88); }
+    if (!explicit && forward && load64(symbols,offset_of(SymbolHeader, implementation))) { return load64(symbols,offset_of(SymbolHeader, implementation)); }
     let entries = binary_entries(symbols);
     var pos = 0;
     var chosen = 0;

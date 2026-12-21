@@ -1,0 +1,64 @@
+module text;
+use arena;
+
+// A read-only view. Writes through the original slice remain visible.
+type Text { bytes: ByteSlice }
+
+fn text_view(data: ByteSlice) -> ArenaError!Text {
+    try slice_check(data, 0, data.length);
+    return Text(data);
+}
+
+fn text_slice(value: Text, start: i64, count: i64) -> ArenaError!Text {
+    return Text(try subslice(value.bytes, start, count));
+}
+
+fn text_len(value: Text) -> ArenaError!i64 {
+    try slice_check(value.bytes, 0, value.bytes.length);
+    return value.bytes.length;
+}
+
+fn text_at(value: Text, index: i64) -> ArenaError!i64 {
+    return try slice_read(value.bytes, index);
+}
+
+// Check both views even if a prefix is empty.
+fn text_compare(left: Text, right: Text) -> ArenaError!i64 {
+    let n = try text_len(left);
+    let m = try text_len(right);
+    var i = 0;
+    while (i < n && i < m) {
+        let a = try text_at(left, i);
+        let b = try text_at(right, i);
+        if (a != b) { return (a > b) - (a < b); }
+        i = i + 1;
+    }
+    return (n > m) - (n < m);
+}
+
+fn text_find_byte(value: Text, byte: i64) -> ArenaError!i64 {
+    let n = try text_len(value);
+    if (byte < 0 || byte > 255) { fail ArenaError.InvalidByte; }
+    var i = 0;
+    while (i < n) {
+        if (try text_at(value, i) == byte) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+// Find the first match, including overlapping candidates.
+fn text_find(value: Text, needle: Text) -> ArenaError!i64 {
+    let n = try text_len(value);
+    let m = try text_len(needle);
+    var i = 0;
+    while (i <= n - m) {
+        var j = 0;
+        while (j < m && try text_at(value, i + j) == try text_at(needle, j)) {
+            j = j + 1;
+        }
+        if (j == m) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}

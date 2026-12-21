@@ -1,18 +1,19 @@
 module constants;
-use layout;
+use nodes;
 
 // Reserve one node kind for values computed by the compiler. Never execute
 // source calls here. Both operands are checked even if a logical result is
 // already known, because purity is a property of the entire expression.
 fn constant_value(tree: i64, id: i64, depth: i64) -> i64 {
-    let start = load64(tree,id + 8);
-    let end = load64(tree,id + 16);
+    let entry = read_node(tree,id);
+    let start = entry.start;
+    let end = entry.end;
     if (depth > 256) {
         diag_range(start,end);
         fail("expression nesting limit");
     }
-    let tag = load64(tree,id);
-    if (tag == 15) { return load64(tree,id + 24); }
+    let tag = entry.tag;
+    if (tag == 15) { return entry.payload; }
     if (tag == 1) {
         // The ordinary literal parser already checked syntax and range.
         var value = 0;
@@ -23,15 +24,15 @@ fn constant_value(tree: i64, id: i64, depth: i64) -> i64 {
         }
         return value;
     }
-    let child = load64(tree,id + 32);
+    let child = entry.child;
     if (tag == 5) { return constant_value(tree,child,depth + 1); }
     if (tag == 6) { return !constant_value(tree,child,depth + 1); }
     if (tag == 7) {
         let a = constant_value(tree,child,depth + 1);
-        let b = constant_value(tree,load64(tree,child + 40),depth + 1);
-        let op = load64(tree,id + 24);
+        let b = constant_value(tree,load64(tree,child + offset_of(ExprNode,sibling)),depth + 1);
+        let op = entry.payload;
         let token = source_byte(op);
-        let equal = load64(tree,id + 48) == op + 2;
+        let equal = entry.extra == op + 2;
         if (token == 43) { return a + b; }
         if (token == 45) { return a - b; }
         if (token == 42) { return a * b; }
@@ -52,7 +53,7 @@ fn constant_value(tree: i64, id: i64, depth: i64) -> i64 {
 fn array_size(tree: i64, count_node: i64, width: i64) -> i64 {
     var count = constant_value(tree,count_node,0);
     if (count < 0) {
-        diag_range(load64(tree,count_node + 8),load64(tree,count_node + 16));
+        diag_range(load64(tree,count_node + offset_of(ExprNode,start)),load64(tree,count_node + offset_of(ExprNode,end)));
         return fail("negative array count");
     }
     var size = 0;
@@ -64,7 +65,7 @@ fn array_size(tree: i64, count_node: i64, width: i64) -> i64 {
             extra = width;
         }
         if (size > 9223372036854775807 - size - extra) {
-            diag_range(load64(tree,count_node + 8),load64(tree,count_node + 16));
+            diag_range(load64(tree,count_node + offset_of(ExprNode,start)),load64(tree,count_node + offset_of(ExprNode,end)));
             return fail("type layout overflow");
         }
         size = size + size + extra;

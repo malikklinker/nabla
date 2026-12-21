@@ -50,7 +50,7 @@ fn skip_template() -> i64 {
 fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64) -> i64 {
     let types = type_table(symbols);
     let count = load64(symbols,slot);
-    store64(symbols,24,result);
+    store64(symbols,offset_of(SymbolHeader, result),result);
     let buffering = bytes_len(instance_queue(symbols));
     if (buffering) { stage(1); }
     emit_type(types,result);
@@ -103,21 +103,23 @@ fn instantiate(symbols: i64, tree: i64) -> i64 {
             store64(frame,arg + 24,substitute(symbol_type(frame,arg),concrete));
             arg = arg + 40;
         }
-        store64(frame,64,spelling(load64(signatures,signature)));
+        store64(frame,offset_of(SymbolHeader, formal),spelling(load64(signatures,signature)));
         let method = load64(work,id + 40);
         if (method) {
             // Copy just the selected signature. Only combine sees this slot.
             let alias = bytes_len(frame);
             bytes_resize(frame,alias + 40);
             copy_words(frame,alias,symbols,method,40);
-            store64(frame,88,method);
-            store64(frame,96,alias);
+            store64(frame,offset_of(SymbolHeader, implementation),method);
+            store64(frame,offset_of(SymbolHeader, combine_alias),alias);
         }
-        store64(frame,72,concrete);
+        store64(frame,offset_of(SymbolHeader, concrete),concrete);
         diag_instance(load64(work,id + 24),load64(work,id + 32));
         seek(load64(signatures,signature + 8));
         function_body(frame,tree,slot,load64(work,id + 16),id);
-        copy_words(symbols,32,frame,32,24);
+        let unused = offset_of(SymbolHeader, unused_start);
+        let limit = offset_of(SymbolHeader, unused_type) + size_of(i64);
+        copy_words(symbols,unused,frame,unused,limit - unused);
         id = id + 48;
     }
     return diag_instance(0 - 1,0 - 1);
