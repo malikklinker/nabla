@@ -8,7 +8,7 @@ The native compiler emits C. An experimental [scalar IR](spec/scalar-ir.md) and 
 
 ## Run the bootstrap compiler
 
-On Linux with Bash, rustc, GCC, G++, Python 3.6+, sha256sum and diff installed, run from the checkout root. No package downloads are needed.
+On Linux with Bash, GCC, G++, Python 3.6+, sha256sum and diff installed, run from the checkout root. No package downloads are needed.
 
 ```sh
 ./nabla test
@@ -18,13 +18,26 @@ On Linux with Bash, rustc, GCC, G++, Python 3.6+, sha256sum and diff installed, 
 ./nabla bootstrap --verify
 ```
 
-The example prints 42. The compiler is [written in Nabla](compiler/main.nbl) and rebuilds itself through a small Rust translator and C runtime. Each command builds in a fresh temporary directory. Use `./nabla emit-c FILE` to inspect the generated translation unit. Compile it with the runtime and flags in the driver.
+The example prints 42. The compiler is [written in Nabla](compiler/main.nbl) and rebuilds itself using a pinned Nabla snapshot, a small Python reader and the C runtime. Each command builds in a fresh temporary directory. Use `./nabla emit-c FILE` to inspect the generated translation unit. Compile it with the runtime and flags in the driver.
 
 This early subset supports i64 functions, expressions, local variables, branches, loops, modules, nominal records, type aliases, payload enums, exhaustive match expressions, [typed errors and deferred cleanup](spec/README.md#typed-failures-and-cleanup), byte IO, [checked byte buffers](spec/storage.md), [arena borrow checks](spec/arena.md) and [compile-time layout queries](spec/comptime.md). The frontend reports source locations for syntax and name errors. Some diagnostics still come from GCC. Use trusted source files.
 
 Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
 
-The default build compiles the [legacy source](bootstrap/previous.nbl), then the [modern frozen compiler](bootstrap/modern.nbl), then the working compiler. All three sources ship in the checkout. A full Git checkout also supports `./nabla --previous test` to rebuild through a [pinned previous compiler](docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler).
+The default build works offline without Git, Rust or the legacy compiler.
+To freeze the current compiler and rebuild it separately, choose a new directory.
+
+```sh
+./nabla bootstrap --export kit
+(cd kit && sh rebuild.sh --verify)
+./nabla --seed kit/nablac test
+```
+
+The [standalone kit](bootstrap/kit.md) includes expanded Nabla sources and a
+generated C seed. Rebuilding it needs GCC and standard shell utilities.
+The checkout still uses Python for imports. Only use trusted seed executables.
+With Rust and full Git history, `./nabla --previous test` also rebuilds
+through a [pinned previous compiler](docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler).
 
 ## Inspect scalar IR
 
