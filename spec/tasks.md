@@ -18,6 +18,8 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 | B10 | B8 | Compile-time expressions and reflection | Compute array layout and reject a compile-time read from stdin |
 | B11 | B9, B10 | stdlib and compiler migration | Replace seed byte intrinsics where practical. Rebuild through the previous compiler and compare conformance |
 
+The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Integration into the compiler remains open.
+
 ## Bootstrap evolution
 
 Until the seed is frozen, keep compiler source inside the intersection of the Rust translator and current Nabla grammar. Add syntax to the compiler and fixtures before using it in compiler source. Preserve a reproducible previous-stage release before moving beyond the Rust translator. Never patch generated C to make the fixed point pass.

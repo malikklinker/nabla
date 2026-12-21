@@ -1,0 +1,6 @@
+type Box { value: i64 }
+fn map<T>(x: T, f: (T) -> T) -> T := f(x);
+fn main() -> i64 {
+    let bias = Box(3);
+    return map<i64>(2, |n| n + bias);
+}

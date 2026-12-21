@@ -55,6 +55,7 @@ case "${1:-}" in
         python3 -B tools/lsp/test_server.py "$tmp/second"
         source tests/conformance.sh
         source tests/numeric/check.sh
+        source tests/generics/check.sh
         source tests/storage/check.sh
         python3 tests/modules/test_modules.py
         source tests/types/check.sh

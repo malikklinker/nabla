@@ -1,0 +1,14 @@
+type Counter { value: i64 }
+fn add(x: i64, y: i64) -> i64 := x + y;
+fn mul(x: i64, y: i64) -> i64 := x * y;
+fn merge(a: Counter, b: Counter) -> Counter := Counter(a.value + b.value);
+impl Binary<i64> using add;
+impl Binary<i64> using mul;
+impl Binary<Counter> using merge;
+fn reduce<T: Binary>(x: T, y: T) -> T := combine(x, y);
+fn main() -> i64 {
+    let a = reduce<i64 using add>(2, 3);
+    let b = reduce<i64 using mul>(2, 3);
+    let result = reduce<Counter>(Counter(a), Counter(b));
+    return result.value - 11;
+}
