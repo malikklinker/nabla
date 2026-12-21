@@ -8,6 +8,8 @@ TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path.insert(0, str(TOOLS))
 from modules import ModuleError, parse_header, resolve
 
+FRONTEND = None
+
 
 class Modules(unittest.TestCase):
     def setUp(self):
@@ -77,6 +79,49 @@ class Modules(unittest.TestCase):
         with self.assertRaisesRegex(ModuleError, "exceeds"):
             resolve(self.root, root + b" ")
 
+    def check_error(self):
+        if FRONTEND is None:
+            self.skipTest("pass the compiler path to run --check cases")
+        result = subprocess.run([sys.executable, TOOLS / "modules.py", "--check",
+                                 FRONTEND, self.root], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        return result.stderr
+
+    def test_check_imported_spans(self):
+        # Both definitions start after a nonempty dependency in the combined input.
+        self.write("main.nbl", b"use lib.outer;\nfn main() -> i64 := 0;")
+        self.write("lib/base.nbl", b"module base;\nfn base_value() -> i64 := 0;")
+        first = self.write("lib/inner.nbl", b"use base; fn value() -> i64 := 1;")
+        second = self.write("lib/outer.nbl", b"use inner;\n  fn value() -> i64 := 2;")
+        error = self.check_error()
+        self.assertIn("error[E011]: duplicate or shadowed name", error)
+        self.assertIn(f"--> {second}:2:6", error)
+        self.assertIn("2 |   fn value() -> i64 := 2;\n  |      ^^^^^", error)
+        self.assertIn(f"::: {first}:1:14", error)
+        self.assertIn("1 | use base; fn value() -> i64 := 1;\n  |              ----- first defined here", error)
+
+    def test_check_nested_header(self):
+        self.write("main.nbl", b"use lib.outer;")
+        self.write("lib/outer.nbl", b"use inner;")
+        for header, column, message in [
+            (b"use x..y;", 7, "expected module name"),
+            (b"use x", 6, "expected ';' after module name"),
+        ]:
+            with self.subTest(header=header):
+                inner = self.write("lib/inner.nbl", b"// header\n" + header)
+                error = self.check_error()
+                self.assertIn(f"error[E003]: {message}", error)
+                self.assertIn(f"--> {inner}:2:{column}", error)
+                self.assertIn(f"2 | {header.decode()}\n  | {' ' * (column - 1)}^", error)
+
+    def test_check_missing_semicolon(self):
+        self.write("main.nbl", b"use lib;\nfn main() -> i64 := 0;")
+        lib = self.write("lib.nbl", b"module lib;\nfn f() -> i64 {\n    return 1\n}")
+        error = self.check_error()
+        self.assertIn("error[E001]: expected delimiter `;`", error)
+        self.assertIn(f"--> {lib}:4:1", error)
+        self.assertIn("4 | }\n  | ^", error)
+
     def test_cli(self):
         self.write("ok.nbl", b"A")
         for source in (b"use ok;B", b"use ok;use main;"):
@@ -92,4 +137,6 @@ class Modules(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and Path(sys.argv[1]).is_file():
+        FRONTEND = Path(sys.argv.pop(1)).resolve()
     unittest.main()

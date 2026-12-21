@@ -18,7 +18,7 @@ On Linux with Bash, rustc, GCC, G++, Python 3.6+ and diff installed, run from th
 
 The example prints 42. The compiler is [written in Nabla](compiler/main.nbl) and rebuilds itself through a small Rust translator and C runtime. Each command builds in a fresh temporary directory. Use `./nabla emit-c FILE` to inspect the generated translation unit. Compile it with the runtime and flags in the driver.
 
-This early subset supports i64 functions, expressions, local variables, branches, loops, modules, nominal records, payload-free enums, exhaustive match expressions, byte IO and [checked byte buffers](spec/storage.md). The frontend reports source locations for syntax and name errors. Some diagnostics still come from GCC. Use trusted source files.
+This early subset supports i64 functions, expressions, local variables, branches, loops, modules, nominal records, payload enums, exhaustive match expressions, [typed errors and deferred cleanup](spec/README.md#typed-failures-and-cleanup), byte IO and [checked byte buffers](spec/storage.md). The frontend reports source locations for syntax and name errors. Some diagnostics still come from GCC. Use trusted source files.
 
 Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
 
@@ -32,9 +32,18 @@ Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstr
 
 The first two commands check a library and run a client that imports its Span record. The last prints `AD` using a match expression that returns a nested record. See the [language examples](spec/README.md#modules-and-nominal-types).
 
+## Try typed failures
+
+```sh
+./nabla run tests/errors/pipeline.nbl
+./nabla check tests/types/fail/identity.nbl
+```
+
+The pipeline prints `ARra?|ARrBPpba!|ARrBPpCScba*`. Each lowercase letter marks a release. Compare read failure, parse failure and success. The second command intentionally fails with E020 and highlights both the wrong argument and the declared parameter type.
+
 ## Editor support
 
-Run `./nabla lsp` for compiler diagnostics and expression selection over stdio. The server and protocol tests use Python 3.6+ with the standard library. See [editor setup and limitations](tools/lsp/README.md). GitHub uses Rust highlighting for `.nbl` files.
+Run `./nabla lsp` for compiler diagnostics, checked semicolon fixes, go-to-definition and expression selection over stdio. The server and protocol tests use Python 3.6+ with the standard library. See [editor setup and limitations](tools/lsp/README.md). GitHub uses Rust highlighting for `.nbl` files.
 
 ## Language design
 

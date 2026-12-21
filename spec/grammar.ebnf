@@ -2,15 +2,17 @@
 program    = [ "module", name, ";" ], { "use", name, { ".", name }, ";" },
              { record | enumeration | function } ;
 record     = "type", name, "{", param, { ",", param }, [ "," ], "}" ;
-enumeration = "enum", name, "{", name, { ",", name }, [ "," ], "}" ;
+enumeration = "enum", name, "{", variant, { ",", variant }, [ "," ], "}" ;
+variant    = name, [ "(", typename, ")" ] ;
 typename   = "i64" | name ;
-function   = "fn", name, "(", [ param, { ",", param } ], ")", "->", typename,
+function   = "fn", name, "(", [ param, { ",", param } ], ")", "->", [ name, "!" ], typename,
              ( block | ":=", expression, ";" ) ;
 param      = name, ":", typename ;
 block      = "{", { statement }, "}" ;
 statement  = ("let" | "var"), name, "=", expression, ";"
            | name, "=", expression, ";"
-           | call, ";"
+           | [ "defer" | "try" ], call, ";"
+           | "fail", expression, ";"
            | "return", expression, ";"
            | "if", "(", expression, ")", block, [ "else", block ]
            | "while", "(", expression, ")", block ;
@@ -20,10 +22,12 @@ equality   = comparison, { ("==" | "!="), comparison } ;
 comparison = sum, { ("<" | ">" | "<=" | ">="), sum } ;
 sum        = product, { ("+" | "-"), product } ;
 product    = atom, { "*", atom } ;
-atom       = { "!" }, ( integer | name | call | match | "(", expression, ")" ),
+atom       = { "!" | "try" }, ( integer | name | call | constructor | match | "(", expression, ")" ),
              { ".", name } ;
 match      = "match", expression, "{", arm, { ",", arm }, [ "," ], "}" ;
-arm        = name, ".", name, "=>", expression ;
+constructor = name, ".", name, [ "(", expression, ")" ] ;
+arm        = ( name, ".", name, [ "(", name, ")" ]
+             | ( "Ok" | "Err" ), "(", name, ")" ), "=>", expression ;
 call       = name, "(", [ expression, { ",", expression } ], ")"
            | ("starts" | "emit" | "fail"), "(", text, ")" ;
 name       = letter, { letter | digit } ;

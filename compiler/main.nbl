@@ -15,12 +15,14 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
     while (more) {
         let param = bind_name(symbols,254);
         require(58);
+        let annotation = cursor();
         let param_type = read_type(types);
         store64(symbols,param + 24,param_type);
         count = count + 1;
         if (count > 250) { fail("too many parameters"); }
-        bytes_resize(signatures,signature + count * 8);
-        store64(signatures,signature + count * 8 - 8,param_type);
+        bytes_resize(signatures,signature + count * 16);
+        store64(signatures,signature + count * 16 - 16,param_type);
+        store64(signatures,signature + count * 16 - 8,annotation);
         more = take(44);
     }
     require(41);
@@ -28,7 +30,8 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
     if (entrypoint && count != 0) { fail("main takes no arguments"); }
     if (!starts("->")) { fail("expected return type"); }
     advance(2);
-    let result = read_type(types);
+    let result = output_type(types);
+    store64(symbols,24,result);
     if (entrypoint && result) { fail("main must return i64"); }
     store64(symbols,slot + 24,result);
 
@@ -49,22 +52,23 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
     emit(") ");
     if (starts(":=")) {
         advance(2);
-        emit("{ return ");
-        expression(symbols,tree,result);
+        emit("{ ");
+        exit_value(symbols,tree,result,0);
         require(59);
         emit("; }");
         put(10);
-    } else { block(symbols,tree,result); }
+    } else { block(symbols,tree,result,0); }
     bytes_resize(symbols,scope);
     return entrypoint;
 }
 
 fn main() -> i64 {
-    let symbols = bytes_new(16);
+    let symbols = bytes_new(56);
     let tree = bytes_new(8);
     let types = bytes_new(0);
     store64(symbols,0,types);
     store64(symbols,8,bytes_new(0));
+    store64(symbols,16,bytes_new(0));
     var found = 0;
     skip();
     while (at(0) >= 0) {
@@ -83,5 +87,10 @@ fn main() -> i64 {
         }
     }
     if (!found && !library_mode()) { fail("missing main"); }
+    if (load64(symbols,40)) {
+        diag_range(load64(symbols,32),load64(symbols,40));
+        if (is_result(types,load64(symbols,48))) { fail("unhandled result"); }
+        fail("unused local");
+    }
     return 0;
 }

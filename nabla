@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
-unset NABLA_LIBRARY
+unset NABLA_LIBRARY NABLA_DIAGNOSTICS
 root=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -52,12 +52,14 @@ case "${1:-}" in
         cd "$root"
         build_compiler
         verify
+        python3 -B tests/diagnostics/test_renderer.py "$tmp/first" "$tmp/second"
         python3 -B tools/lsp/test_server.py "$tmp/second"
         source tests/conformance.sh
         source tests/numeric/check.sh
         source tests/storage/check.sh
-        python3 tests/modules/test_modules.py
+        python3 tests/modules/test_modules.py "$tmp/second"
         source tests/types/check.sh
+        source tests/errors/check.sh
         bash tests/check.sh ;;
     run|check|emit-c|build)
         if [[ $1 == build ]]; then

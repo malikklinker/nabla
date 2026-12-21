@@ -3,6 +3,12 @@ use scanner;
 
 fn intrinsic() -> i64 {
     if (!letter(at(0))) { fail("expected name"); }
+    if (starts("diag_range") && !word(at(10))) { return 2; }
+    if (starts("diag_related") && !word(at(12))) { return 2; }
+    if (starts("diag_types") && !word(at(10))) { return 2; }
+    if (starts("diag_arity") && !word(at(10))) { return 2; }
+    if (starts("diag_missing") && !word(at(12))) { return 1; }
+    if (starts("diag_expected") && !word(at(13))) { return 1; }
     if (starts("source_byte") && !word(at(11))) { return 1; }
     if (starts("library_mode") && !word(at(12))) { return 0; }
     if (starts("cursor") && !word(at(6))) { return 0; }
@@ -24,8 +30,8 @@ fn intrinsic() -> i64 {
     return 255;
 }
 
-// Two handles (types and signature storage), then fixed-size records:
-// kind, identifier start/end, nominal type ID, signature offset.
+// Header (types, signatures, cleanup stack, result type, first unused local start/end/type), then fixed-size records:
+// kind, identifier start/end, nominal type ID, signature offset or local read flag.
 // Function arities 0..250, text builtin 251, pending initialization
 // 252, immutable 253, assignable 254, missing 255. Types also use 250
 // and are distinguished by the type table.
@@ -38,7 +44,7 @@ fn after_name() -> i64 {
 fn named_entry(symbols: i64) -> i64 {
     let size = after_name() - cursor();
     var slot = bytes_len(symbols);
-    while (slot > 16) {
+    while (slot > 56) {
         slot = slot - 40;
         let start = load64(symbols,slot + 8);
         if (load64(symbols,slot + 16) - start == size) {
@@ -51,11 +57,16 @@ fn named_entry(symbols: i64) -> i64 {
 }
 
 fn bind_name(symbols: i64, kind: i64) -> i64 {
+    if (!letter(at(0))) { fail("expected name"); }
     // Locals may hide a hosted intrinsic, never a live source declaration.
     if ((kind < 252 && intrinsic() != 255) || named_entry(symbols) != 0) {
+        diag_range(cursor(),after_name());
+        let previous = named_entry(symbols);
+        if (previous) { diag_related(load64(symbols,previous + 8),load64(symbols,previous + 16)); }
         fail("duplicate or shadowed name");
     }
-    if ((starts("match") && !word(at(5))) || (starts("i64") && !word(at(3)))) {
+    if ((starts("try") && !word(at(3))) || (starts("defer") && !word(at(5))) ||
+        (starts("match") && !word(at(5))) || (starts("i64") && !word(at(3)))) {
         fail("reserved name");
     }
     let slot = bytes_len(symbols);
@@ -77,12 +88,64 @@ fn symbol_type(symbols: i64, slot: i64) -> i64 {
     return load64(symbols,slot + 24);
 }
 
+// Compare the common prefix and suffix around one insertion, deletion,
+// substitution or adjacent transposition. Work is linear in candidate length.
+fn one_edit(start: i64, size: i64, typed: i64) -> i64 {
+    if (size < 3 || size > typed + 1 || typed > size + 1) { return 0; }
+    var i = 0;
+    while (i < size && i < typed && source_byte(start + i) == at(i)) { i = i + 1; }
+    var left = size;
+    var right = typed;
+    while (left > i && right > i && source_byte(start + left - 1) == at(right - 1)) {
+        left = left - 1;
+        right = right - 1;
+    }
+    if (left <= i + 1 && right <= i + 1) { return 1; }
+    return left == i + 2 && right == i + 2 &&
+        source_byte(start + i) == at(i + 1) && source_byte(start + i + 1) == at(i);
+}
+
+fn suggest_name(symbols: i64, size: i64) -> i64 {
+    if (size < 3) { return 0; }
+    var next = size;
+    while (at(next) == 32 || at(next) == 9 || at(next) == 10 || at(next) == 13) {
+        next = next + 1;
+    }
+    if (at(next) == 47 && at(next + 1) == 47) { return 0; }
+    let call = at(next) == 40;
+    var candidate = 0;
+    var slot = bytes_len(symbols);
+    while (slot > 56) {
+        slot = slot - 40;
+        let kind = load64(symbols,slot);
+        let start = load64(symbols,slot + 8);
+        let length = load64(symbols,slot + 16) - start;
+        if (kind != 252 && ((kind <= 250) == call || (kind == 250 && at(next) == 46)) &&
+            one_edit(start,length,size)) {
+            if (candidate) { return 0; }
+            candidate = slot;
+        }
+    }
+    if (candidate) {
+        diag_related(load64(symbols,candidate + 8),load64(symbols,candidate + 16));
+    }
+    return 0;
+}
+
 fn resolve(symbols: i64) -> i64 {
     let builtin = intrinsic();
     let slot = named_entry(symbols);
     if (!slot && builtin != 255) { return builtin; }
-    if (!slot) { fail("unknown name"); }
+    if (!slot) {
+        diag_range(cursor(),after_name());
+        suggest_name(symbols,after_name() - cursor());
+        fail("unknown name");
+    }
     let kind = load64(symbols,slot);
-    if (kind == 252) { fail("read during initialization"); }
+    if (kind == 252) {
+        diag_range(cursor(),after_name());
+        diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
+        fail("read during initialization");
+    }
     return kind;
 }

@@ -1,0 +1,51 @@
+module results;
+use types;
+
+// A distinct result for each (error enum, success type) pair. Use the same
+// layout as a two-variant payload enum. Kind 2 has no user-visible type name.
+fn is_result(types: i64, id: i64) -> i64 {
+    return id && load64(types,id + 16) == 2;
+}
+
+fn result_type(types: i64, error_type: i64, success: i64) -> i64 {
+    var id = 1;
+    while (id < bytes_len(types)) {
+        if (is_result(types,id) && field_type(types,id,0) == success &&
+            field_type(types,id,1) == error_type) { return id; }
+        id = id + 24 + member_count(types,id) * 16;
+    }
+    bytes_resize(types,id + 56);
+    store64(types,id,type_start(types,error_type));
+    store64(types,id + 8,2);
+    store64(types,id + 16,2);
+    store64(types,id + 32,success);
+    store64(types,id + 48,error_type);
+    emit("typedef struct { I tag; union { ");
+    emit_type(types,success);
+    emit(" f0; ");
+    emit_type(types,error_type);
+    emit(" f1; }; } ");
+    emit_type(types,id);
+    emit(";");
+    put(10);
+    return id;
+}
+
+fn output_type(types: i64) -> i64 {
+    let start = cursor();
+    let first = read_type(types);
+    if (!take(33)) { return first; }
+    if (!variant_count(types,first)) {
+        diag_range(start,cursor() - 1);
+        fail("error type must be an enum");
+    }
+    let success = read_type(types);
+    return result_type(types,first,success);
+}
+
+fn result_pattern() -> i64 {
+    if (starts("Ok") && !word(at(2))) { advance(2); return 0; }
+    if (starts("Err") && !word(at(3))) { advance(3); return 1; }
+    diag_range(cursor(),after_name());
+    return fail("expected Ok or Err");
+}

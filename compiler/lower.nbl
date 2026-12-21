@@ -1,5 +1,5 @@
 module lower;
-use expressions;
+use cleanup;
 
 fn temp(id: i64) -> i64 {
     emit("t");
@@ -22,6 +22,17 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         if (tag == 1) { emit("LL"); }
         return 0;
     }
+    if (tag == 13) {
+        let symbols = load64(tree,8);
+        emit("({ __auto_type "); temp(id); emit(" = ");
+        lower(tree,child,depth + 1);
+        emit("; if ("); temp(id); emit(".tag) { ");
+        unwind(load64(symbols,16),0);
+        emit("return (T"); decimal(load64(symbols,24));
+        emit("){.tag=1, .f1="); temp(id); emit(".f1}; } ");
+        temp(id); emit(".f0; })");
+        return 0;
+    }
     if (tag == 9) {
         emit("(");
         lower(tree,child,depth + 1);
@@ -31,7 +42,12 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
     }
     if (tag == 10) {
         emit("(T"); decimal(expr_type(tree,id)); emit("){");
-        decimal(payload); emit("}");
+        emit(".tag = "); decimal(payload);
+        if (child) {
+            emit(", .f"); decimal(payload); emit(" = ");
+            lower(tree,child,depth + 1);
+        }
+        emit("}");
         return 0;
     }
     if (tag == 11) {
@@ -39,16 +55,24 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         emit("({ ");
         let result = expr_type(tree,id);
         if (result) { emit("T"); decimal(result); } else { emit("I"); }
-        emit(" "); temp(id); emit("; switch ((");
+        emit(" "); temp(id); emit("; __auto_type "); temp(child); emit(" = ");
         lower(tree,child,depth + 1);
-        emit(").tag) { ");
+        emit("; switch ("); temp(child); emit(".tag) { ");
         var arm = load64(tree,child + 40);
         while (arm) {
             span(load64(tree,arm + 8),load64(tree,arm + 16));
             emit("case "); decimal(load64(tree,arm + 24));
-            emit(": "); temp(id); emit(" = ");
+            emit(": { ");
+            let binder = load64(tree,arm + 48);
+            if (binder) {
+                let stop = load64(tree,arm + 56);
+                emit("const __auto_type n_"); source_slice(binder,stop);
+                emit(" = "); temp(child); emit(".f"); decimal(load64(tree,arm + 24));
+                emit("; (void)n_"); source_slice(binder,stop); emit("; ");
+            }
+            temp(id); emit(" = ");
             lower(tree,load64(tree,arm + 32),depth + 1);
-            emit("; break; ");
+            emit("; break; } ");
             arm = load64(tree,arm + 40);
         }
         emit("default: abort(); } "); temp(id); emit("; })");
@@ -102,7 +126,7 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
 }
 
 fn expression(symbols: i64, tree: i64, expected: i64) -> i64 {
-    bytes_resize(tree,8);
+    reset_tree(symbols,tree);
     let root = parse(symbols,tree,1,0);
     if (expected >= 0) { check_type(tree,root,expected); }
     lower(tree,root,0);

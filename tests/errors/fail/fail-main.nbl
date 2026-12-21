@@ -1,0 +1,3 @@
+enum Problem { Empty }
+
+fn main() -> i64 { fail Problem.Empty; }

@@ -1,0 +1,32 @@
+module cleanup;
+use expressions;
+
+// Each active defer stores its callee span and argument count. The generated
+// C locals own the values. A block pops its entries after emitting fallthrough.
+fn capture_name(slot: i64, index: i64) -> i64 {
+    emit("d"); decimal(slot); emit("_"); return decimal(index);
+}
+
+fn unwind(stack: i64, until: i64) -> i64 {
+    var slot = bytes_len(stack);
+    while (slot > until) {
+        slot = slot - 24;
+        emit("n_");
+        source_slice(load64(stack,slot),load64(stack,slot + 8));
+        emit("(");
+        var i = 0;
+        while (i < load64(stack,slot + 16)) {
+            if (i) { emit(", "); }
+            capture_name(slot,i);
+            i = i + 1;
+        }
+        emit("); ");
+    }
+    return 0;
+}
+
+fn reset_tree(symbols: i64, tree: i64) -> i64 {
+    bytes_resize(tree,16);
+    store64(tree,0,load64(symbols,0));
+    return store64(tree,8,symbols);
+}

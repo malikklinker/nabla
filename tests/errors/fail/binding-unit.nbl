@@ -1,0 +1,5 @@
+enum E { None }
+
+fn main() -> i64 {
+    return match E.None { E.None(v) => v };
+}

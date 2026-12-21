@@ -1,0 +1,26 @@
+enum Fault { Code(i64) }
+
+fn reject() -> Fault!i64 {
+    put(82);
+    fail Fault.Code(33);
+}
+
+fn choose(enabled: i64) -> Fault!i64 {
+    defer put(97);
+    if (enabled && try reject()) { return 0; }
+    return 83;
+}
+
+fn report(enabled: i64) -> i64 {
+    return match choose(enabled) {
+        Ok(v) => v,
+        Err(e) => match e { Fault.Code(c) => c }
+    };
+}
+
+fn main() -> i64 {
+    put(report(0));
+    emit("|");
+    put(report(1));
+    return 0;
+}

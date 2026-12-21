@@ -1,0 +1,49 @@
+module exits;
+use lower;
+
+fn register_defer(symbols: i64, tree: i64) -> i64 {
+    let stack = load64(symbols,16);
+    let slot = bytes_len(stack);
+    reset_tree(symbols,tree);
+    let call = parse(symbols,tree,1,0);
+    if (load64(tree,call) != 3 || is_result(load64(symbols,0),expr_type(tree,call))) {
+        diag_range(load64(tree,call + 8),load64(tree,call + 16));
+        fail("defer requires an infallible function call");
+    }
+    // Do not register until all captures succeed. A try in an argument
+    // must run only the cleanup actions that were already active.
+    var arg = load64(tree,call + 32);
+    var count = 0;
+    while (arg) {
+        emit("__auto_type "); capture_name(slot,count); emit(" = ");
+        lower(tree,arg,0);
+        emit("; ");
+        arg = load64(tree,arg + 40);
+        count = count + 1;
+    }
+    bytes_resize(stack,slot + 24);
+    store64(stack,slot,load64(tree,call + 8));
+    store64(stack,slot + 8,load64(tree,call + 24));
+    return store64(stack,slot + 16,count);
+}
+
+fn exit_value(symbols: i64, tree: i64, result: i64, failed: i64) -> i64 {
+    let types = load64(symbols,0);
+    let stack = load64(symbols,16);
+    let fallible = is_result(types,result);
+    if (failed && !fallible) { fail("fail requires a fallible function"); }
+    var expected = result;
+    if (fallible) { expected = field_type(types,result,failed); }
+    // Evaluate before cleanup. Scope the temporary even on adjacent exits.
+    emit("{ __auto_type exit_value = ");
+    expression(symbols,tree,expected);
+    emit("; ");
+    unwind(stack,0);
+    emit("return ");
+    if (fallible) {
+        emit("(T"); decimal(result); emit("){ .tag = "); decimal(failed);
+        emit(", .f"); decimal(failed); emit(" = exit_value }");
+    } else { emit("exit_value"); }
+    emit("; }");
+    return 0;
+}

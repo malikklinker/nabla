@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from server import analyze, local_path, position, receive, selection, send
+from server import analyze, definition, local_path, position, receive, selection, send
 
 assert position("∇😀".encode(), 7) == {"line": 0, "character": 3}
 
@@ -24,8 +24,16 @@ for version, text in [(3, valid), (2, broken), (4, "fn main() -> i64 := 1")]:
     if version in (2, 4):
         messages.append(dict(id=version, method="textDocument/selectionRange", params={
             "textDocument": {"uri": uri}, "positions": [{"line": 1, "character": 24}]}))
+end_point = {"line": 0, "character": 21}
+action = dict(id=5, method="textDocument/codeAction", params={
+    "textDocument": {"uri": uri}, "range": {"start": end_point, "end": end_point},
+    "context": {"diagnostics": [], "only": ["quickfix"]}})
 messages.extend([
+    dict(id=7, method="textDocument/definition", params={
+        "textDocument": {"uri": uri}, "position": {"line": 0, "character": 4}}),
+    action,
     dict(method="textDocument/didClose", params={"textDocument": {"uri": uri}}),
+    dict(action, id=6),
     dict(id="unknown", method="textDocument/hover"),
     dict(id=1, method="shutdown"),
     dict(method="exit"),
@@ -51,7 +59,16 @@ for start, end in [(24, 25), (24, 29), (20, 29)]:
 assert node is None
 reports.append(receive(stream))
 assert receive(stream)["result"] is None
+assert init["result"]["capabilities"]["definitionProvider"]
+assert receive(stream) == {"jsonrpc": "2.0", "id": 7, "result": None}
+assert init["result"]["capabilities"]["codeActionProvider"]
+fix, = receive(stream)["result"]
+assert fix["kind"] == "quickfix"
+assert fix["edit"]["documentChanges"] == [{
+    "textDocument": {"uri": uri, "version": 4},
+    "edits": [{"range": {"start": end_point, "end": end_point}, "newText": ";"}]}]
 reports.append(receive(stream))
+assert receive(stream)["result"] == []
 assert all(r["method"] == "textDocument/publishDiagnostics" for r in reports)
 opened, fixed, eof, closed = [r["params"] for r in reports]
 error = opened["diagnostics"][0]
@@ -91,6 +108,19 @@ with TemporaryDirectory(prefix="nabla editor ") as directory:
     for uri in (root.as_uri().replace("file:", "untitled:"),
                 root.as_uri().replace("file://", "file://remote")):
         assert analyze(compiler, header + body, uri)[0][0]["code"] == "E003"
+    diagnostics, _ = analyze(compiler, header + body.replace("2", "😀"), root.as_uri())
+    assert diagnostics[0]["range"] == {
+        "start": point, "end": {"line": 3, "character": point["character"] + 2}}, diagnostics
+    immutable = "fn main() -> i64 { let count = 1; count = 2; return count; }"
+    diagnostics, _ = analyze(compiler, header + immutable, root.as_uri())
+    error = diagnostics[0]
+    assert error["code"] == "E013" and "help:" in error["message"], error
+    def count_range(column):
+        return {"start": {"line": 3, "character": column},
+                "end": {"line": 3, "character": column + 5}}
+    assert error["range"] == count_range(immutable.index("count = 2")), error
+    assert error["relatedInformation"][0]["location"] == {
+        "uri": root.as_uri(), "range": count_range(immutable.index("count"))}, error
     dep.write_text("module lib; use nested;")
     nested = Path(directory) / "nested.nbl"
     diagnostics, _ = analyze(compiler, header + body, root.as_uri())
@@ -101,4 +131,38 @@ with TemporaryDirectory(prefix="nabla editor ") as directory:
     error = diagnostics[0]
     assert error["range"]["start"] == {"line": 2, "character": 0}, error
     assert f"nested.nbl byte {broken.index('@')}" in error["message"], error
+    assert error["range"]["end"] == {"line": 2, "character": 3}
+    assert error["relatedInformation"][0]["location"] == {
+        "uri": nested.as_uri(), "range": {
+            "start": {"line": 0, "character": broken.index("@")},
+            "end": {"line": 0, "character": broken.index("@") + 1}}}, error
+    nested.write_text("module nested; fn value() -> i64 := 3")
+    candidates = []
+    diagnostics, _ = analyze(compiler, header + body, root.as_uri(), candidates)
+    assert diagnostics and not candidates, diagnostics
+
+    library = ("module lib; // enum Fake { Bad }\n"
+               "enum Fault { Bad(i64), Other }\n"
+               "fn fetch() -> Fault!i64 { fail Fault.Bad(5); }")
+    dep.write_text(library)
+    body = ("fn main() -> i64 { // fetch()\n"
+            "    return match fetch() { Ok(x) => x, Err(e) => match e {\n"
+            "        Fault.Bad(x) => x, Fault.Other => 0 } }; }")
+    diagnostics, document = analyze(compiler, header + body, root.as_uri())
+    assert not diagnostics, diagnostics
+    def jump(line, token, target, column, length, file):
+        point = {"line": line, "character": body.splitlines()[line - 3].index(token)}
+        actual = definition(document, root.as_uri(), point)
+        assert actual == {"uri": file.as_uri(), "range": {
+            "start": {"line": target, "character": column},
+            "end": {"line": target, "character": column + length}}}, actual
+    jump(4, "fetch", 2, 3, 5, dep)
+    jump(5, "Fault", 1, 5, 5, dep)
+    jump(5, "Bad", 1, 13, 3, dep)
+    jump(5, "Other", 1, 23, 5, dep)
+    jump(4, "x,", 4, body.splitlines()[1].index("x)"), 1, root)
+    jump(4, "e {", 4, body.splitlines()[1].index("e)"), 1, root)
+    jump(5, "x,", 5, body.splitlines()[2].index("x)"), 1, root)
+    assert definition(document, root.as_uri(), {
+        "line": 3, "character": body.index("fetch")}) is None
 print("LSP module checks passed")
