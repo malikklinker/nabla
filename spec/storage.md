@@ -1,5 +1,7 @@
 # Hosted seed byte storage
 
+The [hosted arena](arena.md) provides typed allocation and slice operations over these buffers.
+
 The seed runtime provides eight independent buffers per process. Each can
 hold 0 through 1,048,576 bytes. The runtime reserves 8 MiB for byte data
 in static storage. Buffers live until process exit, including empty buffers.

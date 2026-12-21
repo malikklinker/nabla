@@ -59,6 +59,7 @@ case "${1:-}" in
         source tests/generics/check.sh
         source tests/native/check.sh
         source tests/storage/check.sh
+        source tests/arena/check.sh
         python3 tests/modules/test_modules.py "$tmp/second"
         source tests/types/check.sh
         source tests/errors/check.sh

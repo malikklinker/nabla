@@ -6,6 +6,13 @@ fn temp(id: i64) -> i64 {
     return decimal(id);
 }
 
+// Keep an expression's internal result distinct from a parent temporary
+// holding that expression, for example the left operand of a comparison.
+fn result_temp(id: i64) -> i64 {
+    emit("r");
+    return decimal(id);
+}
+
 // Emit inside the expression's own dynamic scope, including loop tests.
 // GNU statement expressions sequence effects without hoisting skipped calls.
 fn lower(tree: i64, id: i64, depth: i64) -> i64 {
@@ -34,13 +41,13 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
     }
     if (tag == 13) {
         let symbols = load64(tree,8);
-        emit("({ __auto_type "); temp(id); emit(" = ");
+        emit("({ __auto_type "); result_temp(id); emit(" = ");
         lower(tree,child,depth + 1);
-        emit("; if ("); temp(id); emit(".tag) { ");
+        emit("; if ("); result_temp(id); emit(".tag) { ");
         unwind(load64(symbols,16),0);
         emit("return (T"); decimal(load64(symbols,24));
-        emit("){.tag=1, .f1="); temp(id); emit(".f1}; } ");
-        temp(id); emit(".f0; })");
+        emit("){.tag=1, .f1="); result_temp(id); emit(".f1}; } ");
+        result_temp(id); emit(".f0; })");
         return 0;
     }
     if (tag == 9) {
@@ -65,7 +72,7 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         emit("({ ");
         let result = expr_type(tree,id);
         if (result) { emit("T"); decimal(result); } else { emit("I"); }
-        emit(" "); temp(id); emit("; __auto_type "); temp(child); emit(" = ");
+        emit(" "); result_temp(id); emit("; __auto_type "); temp(child); emit(" = ");
         lower(tree,child,depth + 1);
         emit("; switch ("); temp(child); emit(".tag) { ");
         var arm = load64(tree,child + 40);
@@ -80,12 +87,12 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
                 emit(" = "); temp(child); emit(".f"); decimal(load64(tree,arm + 24));
                 emit("; (void)n_"); source_slice(binder,stop); emit("; ");
             }
-            temp(id); emit(" = ");
+            result_temp(id); emit(" = ");
             lower(tree,load64(tree,arm + 32),depth + 1);
             emit("; break; } ");
             arm = load64(tree,arm + 40);
         }
-        emit("default: abort(); } "); temp(id); emit("; })");
+        emit("default: abort(); } "); result_temp(id); emit("; })");
         return 0;
     }
     if (tag == 3 || tag == 8) {
