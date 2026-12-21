@@ -30,11 +30,15 @@ translate() {
 }
 
 usage() {
-    echo 'usage: ./nabla test | bootstrap --verify | {check|run|emit-c} FILE | build FILE -o OUTPUT' >&2
+    echo 'usage: ./nabla lsp | test | bootstrap --verify | {check|run|emit-c} FILE | build FILE -o OUTPUT' >&2
     exit 2
 }
 
 case "${1:-}" in
+    lsp)
+        [[ $# == 1 ]] || usage
+        build_compiler
+        python3 "$root/tools/lsp/server.py" "$tmp/second" ;;
     bootstrap)
         [[ $# == 2 && $2 == --verify ]] || usage
         build_compiler
@@ -44,6 +48,7 @@ case "${1:-}" in
         cd "$root"
         build_compiler
         verify
+        python3 -B tools/lsp/test_server.py "$tmp/second"
         source tests/conformance.sh
         bash tests/check.sh ;;
     run|check|emit-c|build)
