@@ -1,6 +1,54 @@
-decimal E001 byte 20: leading zero
-delimiter E001 byte 28: expected delimiter
-range E001 byte 38: integer exceeds i64
-text E001 byte 33: invalid text
-token E001 byte 26: expected name
-type E001 byte 13: expected i64
+arity E001 byte 48 (line 1, column 49): wrong argument count
+fn f(n: i64) -> i64 := n; fn main() -> i64 := f();
+                                                ^
+call-value E001 byte 39 (line 1, column 40): value is not callable
+fn main() -> i64 { let x = 4; return x(); }
+                                       ^
+comment E001 byte 53 (line 4, column 9): expected name
+	return @;
+	       ^
+decimal E001 byte 20 (line 1, column 21): leading zero
+fn main() -> i64 := 08;
+                    ^
+delimiter E001 byte 28 (line 1, column 29): expected delimiter
+fn main() -> i64 { return 1 }
+                            ^
+eof-inline E001 byte 21 (line 1, column 22): expected delimiter
+fn main() -> i64 := 1
+                     ^
+eof E001 byte 33 (line 3, column 1): expected statement
+
+^
+immutable E001 byte 30 (line 1, column 31): cannot assign to let
+fn main() -> i64 { let x = 3; x = 4; return x; }
+                              ^
+name E001 byte 26 (line 1, column 27): unknown name
+fn main() -> i64 { return missing(4); }
+                          ^
+no-main E001 byte 25 (line 2, column 1): missing main
+
+^
+range E001 byte 38 (line 1, column 39): integer exceeds i64
+fn main() -> i64 := 9223372036854775808;
+                                      ^
+scope E001 byte 48 (line 1, column 49): unknown name
+fn main() -> i64 { if (1) { let x = 3; } return x; }
+                                                ^
+self-read E001 byte 27 (line 1, column 28): read during initialization
+fn main() -> i64 { var x = x; return x; }
+                           ^
+shadow E001 byte 43 (line 1, column 44): duplicate or shadowed name
+fn main() -> i64 { let x = 2; if (x) { var x = 3; } return x; }
+                                           ^
+storage-arity E001 byte 34 (line 1, column 35): wrong argument count
+fn main() -> i64 := bytes_set(1, 2);
+                                  ^
+text E001 byte 33 (line 1, column 34): invalid text
+fn main() -> i64 { emit("oops); }
+                                 ^
+token E001 byte 26 (line 1, column 27): expected name
+fn main() -> i64 { return @; }
+                          ^
+type E001 byte 13 (line 1, column 14): expected i64
+fn main() -> i32 := 0;
+             ^

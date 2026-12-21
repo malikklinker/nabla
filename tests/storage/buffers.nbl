@@ -1,0 +1,23 @@
+fn main() -> i64 {
+    let a = bytes_new(2);
+    let b = bytes_new(0);
+    if (bytes_len(b) != 0 || bytes_get(a, 1) != 0) { return 2; }
+    if (bytes_set(a, 0, 255) != 0) { return 3; }
+    bytes_set(a, 1, 42);
+    if (bytes_resize(b, 1048576) != 0) { return 4; }
+    bytes_set(b, 1048575, 128);
+    if (bytes_get(b, 1048575) != 128 || bytes_get(b, 0) != 0) { return 5; }
+    if (bytes_get(a, 1) != 42) { return 6; }
+    bytes_resize(a, 1);
+    bytes_resize(a, 3);
+    if (bytes_get(a, 0) != 255 || bytes_get(a, 1) != 0) { return 7; }
+    if (bytes_len(a) != 3 || bytes_get(a, 2) != 0) { return 8; }
+    bytes_resize(b, 0);
+    if (bytes_len(b) != 0) { return 9; }
+    var i = 2;
+    while (i < 8) {
+        bytes_new(1048576);
+        i = i + 1;
+    }
+    return 0;
+}

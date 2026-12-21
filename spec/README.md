@@ -5,12 +5,16 @@ The [grammar](grammar.ebnf) describes the first self-hosting subset. Treat examp
 ## Current rules
 
 - One ASCII module. Spaces, tabs, LF and CR separate tokens. Two slashes start a comment to LF. Identifiers are case sensitive. Avoid keywords and runtime names as identifiers.
-- Define functions before use. Direct recursion works. Every path should return an integer. A program defines exactly one zero-argument main. Its low eight result bits become the process status.
-- Blocks introduce local scopes. Bindings require initializers. Use let for immutable values and var for reassignment. Avoid shadowing and reads during initialization. Parameters are passed by value.
+- Define functions before use. Direct recursion works. The seed permits up to 250 parameters per function. Every path should return an integer. A program defines exactly one zero-argument main. Its low eight result bits become the process status.
+- Blocks introduce local scopes. Bindings require initializers. Use let for immutable values and var for reassignment. The compiler rejects shadowing any live binding, redeclaring runtime names and reading a name in its own initializer. A nested name becomes available for reuse after its block ends. Parameters are passed by value.
 - Decimal literals range from 0 through 9223372036854775807. Write subtraction for negative values. Binary arithmetic on i64 wraps in two's complement on the supported GCC host. Operators associate left within each binary level. Comparisons and logical operations yield 0 or 1. Only zero is false. Logical AND and OR short-circuit left to right.
 - The current backend inherits C operand and argument ordering. Put effectful calls in separate statements. Do not depend on the evaluation order of sibling operands. C comparisons produce int intermediates, so assign their results to i64 before chaining arithmetic. Full 0.1 should evaluate arguments left to right with explicit temporaries.
 - Runtime input is buffered on first use, up to 1 MiB through EOF. at(k) reads a byte relative to the cursor or returns negative one outside the input. step() advances unless at EOF. starts("text") checks a prefix. emit("text") and put(byte) write stdout. These mutation and output calls return zero. fail("reason") reports E001 with the zero-based byte offset and exits 1. IO failure or oversized input exits 74. Text literals have no escapes.
-- check includes C compilation and linking. Scanner and parser errors use E001. Names, arity, assignments, missing returns and many type errors currently rely on GCC diagnostics on generated C. Warnings treated as errors can reject unused locals. The parser accepts some syntax outside the grammar and does not enforce every source restriction. Use trusted sources only.
+- check includes C compilation and linking. Scanner and parser errors use E001. E001 includes the current one-based line and byte column, an excerpt and a caret. LF advances the line and each tab counts as one byte. Name lookup, call arity and immutable bindings are checked in Nabla. Missing returns and some invalid expressions still rely on GCC diagnostics on generated C. Warnings treated as errors can reject unused locals. The parser accepts some syntax outside the grammar and does not enforce every source restriction. Use trusted sources only.
+
+## Compiler storage
+
+See [the byte buffer ABI](storage.md) for the checked storage intrinsics. The compiler uses one buffer as a stack of active names. It records the old length at scope entry and shrinks the buffer on exit. A function registers its arity before checking its body, allowing direct recursion. Lookup scans live entries linearly. The compiler and compiled programs run in separate processes.
 
 ## Target 0.1 syntax, pending implementation
 
