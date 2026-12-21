@@ -1,3 +1,4 @@
+// @nabla-arena-v1
 module arena;
 
 // Offsets are relative to the start of the payload, after an eight-byte

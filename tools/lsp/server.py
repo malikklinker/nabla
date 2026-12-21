@@ -162,7 +162,7 @@ def declaration(combined, target):
     """Return a declaration byte span, or None outside supported references."""
     stream = (m for m in TOKEN.finditer(combined) if not m[0].startswith(b"//"))
     current = next(stream, None)
-    names, variants, binders = {}, {}, {}
+    names, variants, binders, aliases = {}, {}, {}, {}
     scopes = [{}]  # signature, then one dictionary per brace pair
     inline = False
     depth = 0
@@ -178,6 +178,8 @@ def declaration(combined, target):
         elif kind and not owner:
             owner = word
             names[word] = current.span()
+        elif kind == b"type" and previous == b"=":
+            aliases[owner] = aliases.get(word, word)
         elif kind == b"enum" and previous in (b"{", b","):
             variants[owner, word] = current.span()
 
@@ -195,7 +197,7 @@ def declaration(combined, target):
             if not NAME.fullmatch(word):
                 return None
             if previous == b".":
-                return variants.get((before, word))
+                return variants.get((aliases.get(before, before), word))
             if kind == b"enum" and previous in (b"{", b","):
                 return variants.get((owner, word))
             if after == b":" or word in (b"fn", b"type", b"enum", b"return", b"let",

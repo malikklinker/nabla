@@ -96,6 +96,13 @@ with TemporaryDirectory(prefix="nabla editor ") as directory:
     assert analyze(compiler, library, dep.as_uri())[0] == []
     assert analyze(compiler, library.split("; ", 1)[1], dep.as_uri())[0]
     header = "// 😀\r\nmodule app;\nuse lib;\n"
+    for count, code in [("0 - 1", "E103"), ("1152921504606846976", "E102")]:
+        prefix = "fn main() -> i64 := array_size(i64, "
+        diagnostics, _ = analyze(compiler, header + prefix + count + ");", root.as_uri())
+        error, = diagnostics
+        assert error["code"] == code and error["range"] == {
+            "start": {"line": 3, "character": len(prefix)},
+            "end": {"line": 3, "character": len(prefix + count)}}, error
     body = "fn main() -> i64 := value() + 2;"
     diagnostics, document = analyze(compiler, header + body, root.as_uri())
     assert not diagnostics, diagnostics
@@ -166,6 +173,13 @@ with TemporaryDirectory(prefix="nabla editor ") as directory:
     assert definition(document, root.as_uri(), {
         "line": 3, "character": body.index("fetch")}) is None
 
+    dep.write_text(library + "\ntype Error = Fault;\ntype Problem = Error;")
+    body = body.replace("Fault.Bad", "Problem.Bad")
+    diagnostics, document = analyze(compiler, header + body, root.as_uri())
+    assert not diagnostics, diagnostics
+    jump(5, "Problem", 4, 5, 7, dep)
+    jump(5, "Bad", 1, 13, 3, dep)
+
     dep.write_text("module lib;\ntype Box { value: i64 }\nfn identity<T>(x: T) -> T := x;")
     body = ("fn copy<T>(x: T) -> T := x;\n"
             "fn main() -> i64 {\n"
@@ -208,3 +222,20 @@ def check_closure_navigation():
 
 
 check_closure_navigation()
+
+with TemporaryDirectory(prefix="nabla borrow ") as directory:
+    repo = Path(__file__).resolve().parents[2]
+    arena = Path(directory) / "arena.nbl"
+    arena.write_bytes((repo / "std/arena.nbl").read_bytes())
+    uri = (Path(directory) / "client.nbl").as_uri()
+    source = (repo / "tests/arena/borrow-fail/read.nbl").read_text()
+    diagnostics, _ = analyze(sys.argv[1], source, uri)
+    error, = diagnostics
+    assert error["code"] == "E110", error
+    note, = error["relatedInformation"]
+    assert note["location"]["uri"] == uri and note["message"] == "arena reset here", note
+    for span, token in [(error, "stale"), (note["location"], "arena_reset")]:
+        start = source.rindex(token)
+        assert span["range"] == {
+            "start": position(source.encode(), start),
+            "end": position(source.encode(), start + len(token))}, span

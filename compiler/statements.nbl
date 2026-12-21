@@ -9,7 +9,12 @@ fn binding(symbols: i64, tree: i64, immutable: i64) -> i64 {
     emit_name(symbols,slot);
     require(61);
     emit(" = ");
-    let inferred = expression(symbols,tree,0 - 1);
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    let inferred = expr_type(tree,root);
+    let origin = borrow_origin(tree,root);
+    if (origin) { borrow_event(load64(symbols,8),slot,origin,0); }
+    lower(tree,root,0);
     store64(symbols,slot + 24,inferred);
     return store64(symbols,slot,254 - immutable);
 }
@@ -62,7 +67,11 @@ fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
     name();
     require(61);
     emit(" = ");
-    expression(symbols,tree,symbol_type(symbols,slot));
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    check_type(tree,root,symbol_type(symbols,slot));
+    assign_origin(symbols,slot,borrow_origin(tree,root));
+    lower(tree,root,0);
     return 0;
 }
 
@@ -85,6 +94,7 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64) -> i64 {
     if (depth > 256) { fail("block nesting limit"); }
     let stack = load64(symbols,16);
     let mark = bytes_len(stack);
+    let log = load64(symbols,8);
     let scope = bytes_len(symbols);
     require(123);
     emit("{");
@@ -93,17 +103,26 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64) -> i64 {
     while (at(0) != 125) {
         let loop = starts("while") && !word(at(5));
         if (loop || (starts("if") && !word(at(2)))) {
-            if (loop) { emit("while("); advance(5); }
+            if (loop) { enter_loop(symbols); emit("while("); advance(5); }
             else { emit("if("); advance(2); }
             require(40);
             expression(symbols,tree,0);
             require(41);
             emit(")");
+            let branch = bytes_len(log);
             let yes = block(symbols,tree,result,depth + 1);
-            if (!loop && starts("else") && !word(at(4))) {
-                advance(4);
-                emit("else ");
-                let no = block(symbols,tree,result,depth + 1);
+            if (loop) { bytes_resize(log,branch); }
+            else {
+                let outer = bytes_len(symbols);
+                let split = park_arm(log,branch,branch,outer);
+                var no = 0;
+                if (starts("else") && !word(at(4))) {
+                    advance(4);
+                    emit("else ");
+                    no = block(symbols,tree,result,depth + 1);
+                    park_arm(log,branch,split,outer);
+                }
+                join_arms(log,branch,split,yes,no);
                 if (yes && no) { exits_all = 1; }
             }
         } else {

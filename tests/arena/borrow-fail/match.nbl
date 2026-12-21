@@ -1,0 +1,13 @@
+use arena;
+enum Choice { Left, Middle, Right }
+fn probe(choice: Choice) -> ArenaError!i64 {
+    let pool = try arena_new(1);
+    let stale = try arena_alloc(pool, 1, 1);
+    let outcome = match choice {
+        Choice.Left => try arena_reset(pool),
+        Choice.Middle => try arena_reset(pool),
+        Choice.Right => try arena_reset(pool)
+    };
+    return outcome + try slice_read(stale, 0);
+}
+fn main() -> i64 := match probe(Choice.Middle) { Ok(n) => n, Err(e) => 1 };

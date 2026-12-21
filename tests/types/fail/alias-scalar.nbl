@@ -1,0 +1,2 @@
+type Count = i64;
+fn main() -> Count := Count(1);

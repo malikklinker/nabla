@@ -3,6 +3,9 @@
     dir=tests/comptime
     "${CC:-cc}" -std=c11 -Wall -Werror "$dir/mirror.c" -o "$tmp/mirror"
     "$tmp/mirror" > "$tmp/layout.expected"
+    printf '%s\n' 0 80 72 128 9223372036854775800 > "$tmp/array.expected"
+    printf '%s\n' 24 48 96 40 16 > "$tmp/specialized.expected"
+    python3 "$dir/array_limits.py" "$tmp"
     printf '%s\n' 70347 -9223372036854775808 -2 9223372036854775807 1 > "$tmp/arithmetic.expected"
 
     reject_constant() {
@@ -12,6 +15,21 @@
             echo "expected $code from $compiler for $source" >&2
             cat "$tmp/err" >&2
             exit 1
+        fi
+        if [[ $# -ge 3 ]]; then
+            python3 - "$tmp/err" "$source" "$3" "${4:-}" <<'PYTHON'
+import json
+import sys
+
+path, source, token, related = sys.argv[1:]
+with open(path) as stream:
+    diag = json.load(stream)
+for key, name in (("", token), ("related", related)):
+    if name:
+        span = diag[key] if key else diag
+        start = source.rindex(name)
+        assert (span["start"], span["end"]) == (start, start + len(name)), diag
+PYTHON
         fi
     }
 
@@ -25,7 +43,7 @@
     done
 
     for compiler in "$tmp/first" "$tmp/second"; do
-        for fixture in layout arithmetic; do
+        for fixture in layout arithmetic array specialized; do
             translate "$compiler" "$dir/$fixture.nbl"
             "$tmp/program" < /dev/null > "$tmp/actual"
             diff -u "$tmp/$fixture.expected" "$tmp/actual"
@@ -52,6 +70,24 @@
         "$tmp/program" </dev/null > "$tmp/fold.actual"
         diff -u "$tmp/fold.expected" "$tmp/fold.actual"
         reject_constant E102 "$overflow fn main() -> i64 := 0;"
+        reject_constant E103 "$(<"$dir/array-negative.nbl")"
+        reject_constant E103 'fn main() -> i64 := array_size(i64, 9223372036854775807 + 1);' '9223372036854775807 + 1'
+        reject_constant E100 "$(<"$dir/array-runtime.nbl")" 'at(0)'
+        reject_constant E102 "$(<"$dir/array-overflow.nbl")"
+        reject_constant E102 "$(<"$dir/array-wrap.nbl")"
+        reject_constant E020 'type Box { x: i64 } fn main() -> i64 := array_size(i64, Box(1));'
+        reject_constant E102 'fn bytes<T>() -> i64 := array_size(T, 576460752303423488);
+            type Pair { x: i64, y: i64 } fn main() -> i64 := bytes<i64>() + bytes<Pair>();' 576460752303423488 bytes
+        reject_constant E023 'fn bytes<T>() -> i64 := size_of(Later);
+            type Later { x: i64 } fn main() -> i64 := bytes<Later>();'
+        reject_constant E101 'fn offset<T>() -> i64 := offset_of(T, x); fn main() -> i64 := offset<i64>();'
+        reject_constant E101 'fn main() -> i64 := offset_of(i64   , x);' i64
+        translate "$compiler" "$tmp/limits.nbl"
+        "$tmp/program" </dev/null > "$tmp/limits.actual"
+        diff -u "$tmp/limits.expected" "$tmp/limits.actual"
+        for source in "$tmp"/oversize-*.nbl; do
+            reject_constant E102 "$(<"$source")"
+        done
         reject_constant E100 'fn main() -> i64 := comptime(at(0));'
         reject_constant E100 'fn main() -> i64 := comptime(0 && at(0));'
         reject_constant E100 'fn main() -> i64 { let n = 42; return comptime(n); }'

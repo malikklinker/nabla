@@ -18,7 +18,7 @@ On Linux with Bash, rustc, GCC, G++, Python 3.6+ and diff installed, run from th
 
 The example prints 42. The compiler is [written in Nabla](compiler/main.nbl) and rebuilds itself through a small Rust translator and C runtime. Each command builds in a fresh temporary directory. Use `./nabla emit-c FILE` to inspect the generated translation unit. Compile it with the runtime and flags in the driver.
 
-This early subset supports i64 functions, expressions, local variables, branches, loops, modules, nominal records, payload enums, exhaustive match expressions, [typed errors and deferred cleanup](spec/README.md#typed-failures-and-cleanup), byte IO and [checked byte buffers](spec/storage.md). The frontend reports source locations for syntax and name errors. Some diagnostics still come from GCC. Use trusted source files.
+This early subset supports i64 functions, expressions, local variables, branches, loops, modules, nominal records, type aliases, payload enums, exhaustive match expressions, [typed errors and deferred cleanup](spec/README.md#typed-failures-and-cleanup), byte IO, [checked byte buffers](spec/storage.md), [arena borrow checks](spec/arena.md) and [compile-time layout queries](spec/comptime.md). The frontend reports source locations for syntax and name errors. Some diagnostics still come from GCC. Use trusted source files.
 
 Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
 

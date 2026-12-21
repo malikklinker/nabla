@@ -36,23 +36,18 @@ fn intrinsic() -> i64 {
 // Header offsets in bytes:
 // 0 types, 8 signatures, 16 cleanup, 24 return type, 32..48 first unused binding,
 // 56 specialization queue, 64 formal spelling, 72 concrete type, 80 registry,
-// 88 chosen implementation, 96 combine alias, 104 innermost callback binder.
+// 88 chosen implementation, 96 combine alias, 104 innermost callback binder,
+// 112 borrow log base, 120 hosted arena module flag.
 // Each following 40-byte record contains
 // kind, identifier start/end, nominal type ID, signature offset or local read flag.
 // Function arities 0..250, text builtin 251, pending initialization
 // 252, immutable 253, assignable 254, missing 255. Types also use 250
 // and are distinguished by the type table.
-fn after_name() -> i64 {
-    var size = 0;
-    while (word(at(size))) { size = size + 1; }
-    return cursor() + size;
-}
-
 fn named_entry(symbols: i64) -> i64 {
     if (load64(symbols,96) && starts("combine") && !word(at(7))) { return load64(symbols,96); }
     let size = after_name() - cursor();
     var slot = bytes_len(symbols);
-    while (slot > 112) {
+    while (slot > 128) {
         slot = slot - 40;
         let start = load64(symbols,slot + 8);
         if (slot != load64(symbols,96) && load64(symbols,slot + 16) - start == size) {
@@ -65,7 +60,7 @@ fn named_entry(symbols: i64) -> i64 {
 }
 
 fn layout_keyword() -> i64 {
-    return (starts("size_of") && !word(at(7))) ||
+    return (starts("array_size") && !word(at(10))) || (starts("size_of") && !word(at(7))) ||
         (starts("align_of") && !word(at(8))) || (starts("offset_of") && !word(at(9)));
 }
 
@@ -122,14 +117,14 @@ fn one_edit(start: i64, size: i64, typed: i64) -> i64 {
 fn suggest_name(symbols: i64, size: i64) -> i64 {
     if (size < 3) { return 0; }
     var next = size;
-    while (at(next) == 32 || at(next) == 9 || at(next) == 10 || at(next) == 13) {
+    while (source_space(at(next))) {
         next = next + 1;
     }
     if (at(next) == 47 && at(next + 1) == 47) { return 0; }
     let call = at(next) == 40;
     var candidate = 0;
     var slot = bytes_len(symbols);
-    while (slot > 112) {
+    while (slot > 128) {
         slot = slot - 40;
         let kind = load64(symbols,slot);
         let start = load64(symbols,slot + 8);

@@ -34,6 +34,8 @@ The optional module label identifies a library for check and the LSP. Executable
 
 Records require one or more named fields with previously declared types. Constructors take arguments in field order. Use dot access for projections. Reassign a whole mutable value to replace it. Recursive layouts, field mutation and named constructor arguments are future work. Two declarations with identical layouts are distinct. Locals infer types from their initializers. Parameters and results have explicit types. Operators and conditions still require i64.
 
+A declaration such as `type Range = Span;` gives an existing type another name. The target must already be visible. Alias chains preserve identity in annotations, constructors, patterns, layout queries and specialization. An alias of i64 has no constructor. For example `type Count = i64;` allows an i64 argument where Count is expected, while `type Count { value: i64 }` requires a record. Resolving aliases before checking types preserves this distinction only for explicit aliases. Collapsing records with equal fields would erase nominal identity.
+
 Enums have one or more variants. Each may carry one previously declared type. Qualify each variant with its type name. A match is an expression. Evaluate its subject once, require exactly one arm per variant and evaluate only the selected arm. All arms must agree on their result type. Bind a payload with a single immutable name scoped to its arm. Wildcards and guards remain future work.
 
 ## Typed failures and cleanup
@@ -66,6 +68,10 @@ A defer registers a direct infallible call for the current block. Capture its ar
 See [the failure injection example](../tests/errors/pipeline.nbl) and [nested cleanup captures](../tests/errors/capture.nbl).
 
 See [native specialization](specialization.md) for generic functions, Binary selection and immediate callbacks.
+
+See [compile-time expressions and layout](comptime.md) for constant evaluation, field offsets and checked array byte counts.
+
+The [hosted arena](arena.md) supports simultaneous allocations and diagnoses stale slice operations after a known successful reset.
 
 ## Compiler storage
 

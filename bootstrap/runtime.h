@@ -142,7 +142,9 @@ static const struct {
     {"cannot assign to let", "E013", "Change `let` to `var` at the binding to allow reassignment."},
     {"runtime dependency in comptime", "E100", "Use literals, layout queries and pure integer operators, or evaluate this expression at runtime."},
     {"offset_of requires a record", "E101", "Pass a record type and one of its field names."},
-    {"type layout overflow", "E102", "Reduce the number or size of fields in this type."},
+    {"type layout overflow", "E102", "Reduce the array length or the number or size of fields in this type."},
+    {"negative array length", "E103", "Use a nonnegative constant element count."},
+    {"stale arena borrow", "E110", "Use the slice before resetting its arena or allocate a new slice after reset."},
     {"unknown member", "E014", "Check the members declared on this type."},
     {"reserved name", "E015", "Choose a name that is not reserved by the runtime."},
     {"type mismatch", "E020", "Use a value of the expected type."},
@@ -263,6 +265,7 @@ static void diagnostic_json(const char *reason) {
     if (valid_range(related_start, related_end))
         fprintf(stderr, ",\"related\":{\"start\":%lld,\"end\":%lld,\"message\":\"%s\"}",
                 related_start, related_end,
+                !strcmp(reason, "stale arena borrow") ? "arena reset here" :
                 !strcmp(reason, "type mismatch") || !strcmp(reason, "unhandled result")
                     ? "parameter type declared here" : "first defined here");
     else if (valid_range(instance_start, instance_end))

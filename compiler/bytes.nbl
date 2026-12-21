@@ -1,0 +1,38 @@
+module bytes;
+// ASCII source operations shared by the bootstrap front end. Positions passed
+// to word_end are absolute. None of the classification or extent queries move
+// the input cursor.
+fn digit(c: i64) -> i64 {
+    return c >= 48 && c <= 57;
+}
+
+fn letter(c: i64) -> i64 {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn word(c: i64) -> i64 {
+    return letter(c) || digit(c);
+}
+
+fn source_space(c: i64) -> i64 {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+fn word_end(start: i64) -> i64 {
+    var end = start;
+    while (word(source_byte(end))) { end = end + 1; }
+    return end;
+}
+
+fn after_name() -> i64 {
+    return word_end(cursor());
+}
+
+// Match repeated step() calls, including saturation at EOF. An unchecked
+// seek(cursor() + count) would abort on a request past the input.
+fn source_advance(count: i64) -> i64 {
+    if (count <= 0) { return 0; }
+    if (at(count - 1) >= 0) { return seek(cursor() + count); }
+    while (at(0) >= 0) { step(); }
+    return 0;
+}

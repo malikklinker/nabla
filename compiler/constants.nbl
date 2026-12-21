@@ -46,18 +46,20 @@ fn constant_value(tree: i64, id: i64, depth: i64) -> i64 {
     return fail("runtime dependency in comptime");
 }
 
-fn layout_query(types: i64) -> i64 {
+fn layout_query(symbols: i64) -> i64 {
+    let types = load64(symbols,0);
     let offset = starts("offset_of");
     let alignment = starts("align_of");
     advance(after_name() - cursor());
     require(40);
     let begin = cursor();
-    let id = read_type(types);
+    let end = after_name();
+    let id = argument_type(symbols);
     var value = layout_size(types,id);
     if (alignment) { value = 8; }
     if (offset) {
         if (!id || variant_count(types,id)) {
-            diag_range(begin,cursor());
+            diag_range(begin,end);
             fail("offset_of requires a record");
         }
         require(44);

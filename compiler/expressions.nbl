@@ -1,10 +1,12 @@
 module expressions;
-use instances;
+use borrows;
 
 // One expression arena. Offset 0 is null. Each node stores eight words:
 // tag, start, end (exclusive), payload, child, sibling, secondary payload, type.
 // Tags 1..7: integer, variable, call, text, group, not, binary.
 // Tags 8..13: record, projection, variant, match, arm, try. Tag 14 applies an inline callback.
+// Tags 2 and 13 carry borrow origins. A negative secondary payload on a
+// call identifies a hosted arena effect. Positive values redirect combine.
 fn node(tree: i64, tag: i64, start: i64, end: i64) -> i64 {
     let id = bytes_len(tree);
     if (id > 1048576 - 64) { fail("expression arena exhausted"); }
@@ -113,6 +115,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
     let types = load64(symbols,0);
     let start = cursor();
     if (at(0) == 124) { fail("escaping closure"); }
+    let log = load64(symbols,8);
     var left = 0;
     if (starts("match") && !word(at(5))) {
         advance(5);
@@ -124,10 +127,19 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         require(123);
         var tail = subject;
         var arms = 0;
+        let branch = bytes_len(log);
         while (at(0) != 125) {
             let scope = bytes_len(symbols);
             let arm = read_arm(symbols,tree,subject);
+            let mark = bytes_len(log);
             let value = parse(symbols,tree,1,depth + 1);
+            // Keep the intersection of prior arms hidden from the next
+            // arm. Only a successful reset in every arm survives the match.
+            park_arm(log,branch,mark,scope);
+            if (arms) {
+                join_arms(log,branch,mark,0,0);
+                park_arm(log,branch,branch,scope);
+            }
             bytes_resize(symbols,scope);
             if (!arms) { store64(tree,left + 56,expr_type(tree,value)); }
             check_type(tree,value,expr_type(tree,left));
@@ -139,6 +151,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
             if (at(0) != 125) { require(44); }
         }
         if (arms != variant_count(types,tag)) { check_arms(tree,subject); }
+        join_arms(log,branch,bytes_len(log),0,1);
         store64(tree,left + 16,cursor() + 1);
         require(125);
     }
@@ -161,6 +174,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
             fail("incompatible error type");
         }
         left = node(tree,13,start,load64(tree,operand + 16));
+        store64(tree,left + 24,try_origin(symbols,tree,operand));
         store64(tree,left + 32,operand);
         store64(tree,left + 56,field_type(types,source,0));
     }
@@ -174,7 +188,14 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         require(41);
     }
     if (!left && layout_keyword()) {
-        let value = layout_query(types);
+        let array = starts("array_size");
+        var value = layout_query(symbols);
+        if (array) {
+            require(44);
+            let count = parse(symbols,tree,1,depth + 1);
+            check_type(tree,count,0);
+            value = array_bytes(value,constant_value(tree,count,0),load64(tree,count + 8),load64(tree,count + 16));
+        }
         left = node(tree,15,start,cursor() + 1);
         store64(tree,left + 24,value);
         require(41);
@@ -201,7 +222,14 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         let kind = resolve(symbols);
         let slot = named_entry(symbols);
         var nominal = 0;
-        if (kind == 250) { nominal = find_type(types); }
+        if (kind == 250) {
+            let declaration = find_type(types);
+            nominal = canonical_type(types,declaration);
+            if (declaration && !nominal) {
+                diag_range(start,after_name());
+                fail("value is not callable");
+            }
+        }
         let end = after_name();
         advance(end - start);
         var callback = 0;
@@ -248,6 +276,9 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                 left = node(tree,3,start,0);
                 store64(tree,left + 24,end);
                 store64(tree,left + 56,symbol_type(symbols,slot));
+                if (slot && !nominal && !instance && !callback) {
+                    store64(tree,left + 48,0 - load64(log,load64(symbols,slot + 32) + 24));
+                }
                 if (slot && slot == load64(symbols,96)) {
                     store64(tree,left + 48,load64(symbols,slot + 8));
                     store64(tree,left + 24,load64(symbols,slot + 16));
@@ -304,9 +335,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                                     expected = substitute(load64(params,signature + 32 + count * 16),concrete);
                                     if (expected != expr_type(tree,arg)) {
                                         let annotation = load64(params,signature + 40 + count * 16);
-                                        var stop = annotation;
-                                        while (word(source_byte(stop))) { stop = stop + 1; }
-                                        diag_related(annotation,stop);
+                                        diag_related(annotation,word_end(annotation));
                                     }
                                 }
                             }
@@ -334,6 +363,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                     fail("mutable capture");
                 }
                 left = node(tree,2,start,end);
+                store64(tree,left + 24,local_origin(symbols,slot));
                 store64(symbols,slot + 32,1);
                 store64(tree,left + 56,symbol_type(symbols,slot));
             }
@@ -357,7 +387,9 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         if (level <= 3 || (level == 4 && at(0) == 61)) { step(); }
         let stop = cursor();
         skip();
+        let mark = bytes_len(log);
         let right = parse(symbols,tree,level + 1,depth + 1);
+        if (level <= 2) { bytes_resize(log,mark); }
         check_type(tree,left,0);
         check_type(tree,right,0);
         let parent = node(tree,7,start,load64(tree,right + 16));

@@ -33,8 +33,31 @@ translate() {
     compile_c "$tmp/program.c" "$tmp/program"
 }
 
+verify_previous() {
+    # Git history is optional for the normal offline test and release tarballs.
+    local revision=3a57e06e4de44c6a064645fbe8495dfc5d7f517e
+    local previous="$tmp/previous"
+    mkdir "$previous"
+    if ! git -C "$root" cat-file -e "$revision^{commit}" 2>/dev/null; then
+        echo "bootstrap requires local Git history containing $revision" >&2
+        return 1
+    fi
+    git -C "$root" archive "$revision" bootstrap compiler tools nabla | tar -x -C "$previous"
+    (cd "$previous" && ./nabla build compiler/main.nbl -o "$tmp/released")
+    "$tmp/released" < "$tmp/compiler.nbl" > "$tmp/migrated.c"
+    mkdir "$tmp/migration"
+    compile_c "$tmp/migrated.c" "$tmp/migration/first"
+    "$tmp/migration/first" < "$tmp/compiler.nbl" > "$tmp/rebuilt.c"
+    cmp "$tmp/second.c" "$tmp/rebuilt.c"
+    # Run the same pass/fail expectations with the migrated compiler and
+    # its successor, independently of the current Rust translation.
+    compile_c "$tmp/rebuilt.c" "$tmp/migration/second"
+    (cd "$root" && tmp="$tmp/migration" && source tests/conformance.sh)
+    echo "Previous-stage bootstrap verified from $revision"
+}
+
 usage() {
-    echo 'usage: ./nabla lsp | test | bootstrap --verify | {check|run|emit-c} FILE | build FILE -o OUTPUT' >&2
+    echo 'usage: ./nabla lsp | test | bootstrap {--verify|--previous} | {check|run|emit-c} FILE | build FILE -o OUTPUT' >&2
     exit 2
 }
 
@@ -44,9 +67,10 @@ case "${1:-}" in
         build_compiler
         python3 "$root/tools/lsp/server.py" "$tmp/second" ;;
     bootstrap)
-        [[ $# == 2 && $2 == --verify ]] || usage
+        [[ $# == 2 && ( $2 == --verify || $2 == --previous ) ]] || usage
         build_compiler
-        verify ;;
+        verify
+        if [[ $2 == --previous ]]; then verify_previous; fi ;;
     test)
         [[ $# == 1 ]] || usage
         cd "$root"

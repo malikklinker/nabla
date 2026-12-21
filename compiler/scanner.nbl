@@ -1,21 +1,9 @@
 module scanner;
-// Nabla seed compiler. Read stdin, stream C to stdout.
-// at(0) is the next byte, at(1) is one byte of lookahead.
-fn digit(c: i64) -> i64 {
-    return c >= 48 && c <= 57;
-}
-
-fn letter(c: i64) -> i64 {
-    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-}
-
-fn word(c: i64) -> i64 {
-    return letter(c) || digit(c);
-}
+use bytes;
 
 fn next_token(offset: i64) -> i64 {
     var i = offset;
-    while (at(i) == 32 || at(i) == 9 || at(i) == 10 || at(i) == 13 ||
+    while (source_space(at(i)) ||
         (at(i) == 47 && at(i + 1) == 47)) {
         if (at(i) == 47) {
             while (at(i) >= 0 && at(i) != 10 && at(i) != 12) { i = i + 1; }
@@ -25,17 +13,11 @@ fn next_token(offset: i64) -> i64 {
 }
 
 fn skip() -> i64 {
-    var count = next_token(0);
-    while (count) { step(); count = count - 1; }
-    return 0;
+    return source_advance(next_token(0));
 }
 
 fn advance(count: i64) -> i64 {
-    var i = 0;
-    while (i < count) {
-        step();
-        i = i + 1;
-    }
+    source_advance(count);
     return skip();
 }
 
@@ -53,10 +35,9 @@ fn require(c: i64) -> i64 {
 fn name() -> i64 {
     if (!letter(at(0))) { fail("expected name"); }
     emit("n_");
-    while (word(at(0))) {
-        put(at(0));
-        step();
-    }
+    let end = after_name();
+    source_slice(cursor(),end);
+    seek(end);
     return skip();
 }
 

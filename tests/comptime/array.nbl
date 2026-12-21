@@ -1,0 +1,17 @@
+type Pair { x: i64, y: i64 }
+enum Entry { Empty, Full(Pair) }
+
+fn show(value: i64) -> i64 {
+    decimal(value);
+    return put(10);
+}
+
+fn main() -> i64 {
+    show(array_size(i64, 0));
+    show(array_size(Pair, 2 + 3));
+    show(comptime(array_size(Entry, 3)));
+    show(array_size(i64, array_size(Pair, 1)));
+    // The largest number of eight-byte elements whose byte count fits i64.
+    show(array_size(i64, 1152921504606846975));
+    return 0;
+}

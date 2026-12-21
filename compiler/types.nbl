@@ -40,9 +40,7 @@ fn layout_size(types: i64, id: i64) -> i64 {
 }
 
 fn layout_overflow(start: i64) -> i64 {
-    var end = start;
-    while (word(source_byte(end))) { end = end + 1; }
-    diag_range(start,end);
+    diag_range(start,word_end(start));
     return fail("type layout overflow");
 }
 
@@ -96,13 +94,31 @@ fn find_type(types: i64) -> i64 {
     return 0;
 }
 
+// Kind 3 entries have no members. Their final word is the canonical
+// target ID, including zero for an alias of i64. Resolve once on insertion.
+fn canonical_type(types: i64, id: i64) -> i64 {
+    if (id && load64(types,id + 16) == 3) { return load64(types,id + 24); }
+    return id;
+}
+
 fn read_type(types: i64) -> i64 {
     if (starts("i64") && !word(at(3))) { return advance(3); }
     let id = find_type(types);
     if (!id) { diag_range(cursor(),after_name()); fail("expected i64"); }
-    while (word(at(0))) { step(); }
+    seek(after_name());
     skip();
-    return id;
+    return canonical_type(types,id);
+}
+
+// A type parameter denotes -1 while reading the signature and its concrete
+// argument when checking a specialized body, including layout queries.
+fn argument_type(symbols: i64) -> i64 {
+    let formal = load64(symbols,64);
+    if (formal && matches_identifier(formal)) {
+        advance(after_name() - cursor());
+        return load64(symbols,72);
+    }
+    return read_type(load64(symbols,0));
 }
 
 fn emit_type(types: i64, id: i64) -> i64 {
@@ -123,7 +139,7 @@ fn find_member(types: i64, id: i64) -> i64 {
 fn member_index(types: i64, id: i64) -> i64 {
     let index = find_member(types,id);
     if (index < 0) { diag_range(cursor(),after_name()); fail("unknown member"); }
-    while (word(at(0))) { step(); }
+    seek(after_name());
     skip();
     return index;
 }
@@ -131,6 +147,16 @@ fn member_index(types: i64, id: i64) -> i64 {
 fn type_decl(symbols: i64, types: i64, is_enum: i64) -> i64 {
     let start = cursor();
     bind_name(symbols,250);
+    if (!is_enum && take(61)) {
+        let target = read_type(types);
+        require(59);
+        if (!bytes_len(types)) { bytes_resize(types,1); }
+        let alias = bytes_len(types);
+        bytes_resize(types,alias + 32);
+        store64(types,alias,start);
+        store64(types,alias + 16,3);
+        return store64(types,alias + 24,target);
+    }
     require(123);
     if (at(0) == 125) { fail("expected member"); }
 
@@ -156,7 +182,7 @@ fn type_decl(symbols: i64, types: i64, is_enum: i64) -> i64 {
         let entry = bytes_len(types);
         bytes_resize(types,entry + 16);
         store64(types,entry,cursor());
-        while (word(at(0))) { step(); }
+        seek(after_name());
         skip();
         if (is_enum && !take(40)) {
             store64(types,entry + 8,0 - 1);

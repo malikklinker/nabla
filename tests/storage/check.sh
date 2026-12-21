@@ -1,6 +1,15 @@
 # Sourced by ./nabla test.
 (
+mkdir "$tmp/source"
+cp compiler/{bytes,scanner}.nbl tests/storage/source.nbl "$tmp/source/"
+python3 tools/modules.py "$tmp/source/source.nbl" > "$tmp/source.nbl"
+printf 'a_9 Z99\t\r\n//abcdef\f\n\377Q' > "$tmp/source.in"
 for compiler in "$tmp/first" "$tmp/second"; do
+    translate "$compiler" "$tmp/source.nbl"
+    "$tmp/program" < "$tmp/source.in" > "$tmp/source.out"
+    printf n_a_9 | cmp - "$tmp/source.out"
+    cp "$tmp/program.c" "$compiler.source.c"
+
     translate "$compiler" tests/storage/buffers.nbl
     "$tmp/program" < /dev/null > "$tmp/storage.out" 2> "$tmp/storage.err"
     diff -u /dev/null "$tmp/storage.out"
@@ -40,5 +49,6 @@ invalid source span|source_slice(1, 0);
 too many buffers|var i = 1; while (i < 9) { bytes_new(0); i = i + 1; }
 CASES
 done
+cmp "$tmp/first.source.c" "$tmp/second.source.c"
 )
 echo 'Both compiler generations passed storage checks'

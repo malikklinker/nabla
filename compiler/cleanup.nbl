@@ -4,7 +4,7 @@ use expressions;
 // Each active defer stores its callee span and argument count. The generated
 // C locals own the values. A block pops its entries after emitting fallthrough.
 fn call_start(tree: i64, id: i64) -> i64 {
-    if (load64(tree,id + 48)) { return load64(tree,id + 48); }
+    if (load64(tree,id + 48) > 0) { return load64(tree,id + 48); }
     return load64(tree,id + 8);
 }
 
