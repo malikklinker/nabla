@@ -1,5 +1,7 @@
 # Research agenda
 
+Start with the [first error handling experiment](errors.md).
+
 Preserve the [original design brief](../vision.md). Record findings separately with primary sources, versions, a distinguishing example, evidence limits and a recommendation that can be challenged.
 
 | Priority | Decision | Experiment |
