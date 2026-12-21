@@ -1,0 +1,9 @@
+fn factorial(n: i64) -> i64 {
+    if (n <= 1) { return 1; }
+    return n * factorial(n - 1);
+}
+fn main() -> i64 {
+    var x = 3;
+    while (x < 6) { x = x + 1; }
+    return factorial(x) != 720;
+}

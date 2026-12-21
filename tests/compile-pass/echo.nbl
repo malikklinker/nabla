@@ -1,0 +1,7 @@
+fn main() -> i64 {
+    while (at(0) >= 0) {
+        put(at(0));
+        step();
+    }
+    return 0;
+}

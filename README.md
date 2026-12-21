@@ -4,6 +4,24 @@ Nabla is an experimental scientific computing language built around a question. 
 
 The proposed compiler uses MLIR to lower typed operations toward LLVM and WGSL. A reference interpreter would provide a way to check backend results. Proof checking and a wgpu runtime are research goals.
 
+## Run the bootstrap compiler
+
+On Linux with Bash, rustc, GCC, G++ and diff installed, run from the checkout root. No package downloads are needed.
+
+```sh
+./nabla test
+./nabla run tests/compile-pass/square.nbl
+./nabla check compiler/main.nbl
+./nabla build tests/compile-pass/square.nbl -o square
+./nabla bootstrap --verify
+```
+
+The example prints 42. The compiler is [written in Nabla](compiler/main.nbl) and rebuilds itself through a small Rust translator and C runtime. Each command builds in a fresh temporary directory. Use `./nabla emit-c FILE` to inspect the generated translation unit. Compile it with the runtime and flags in the driver.
+
+This early subset supports i64 functions, expressions, local variables, branches, loops and byte IO. It relies on the host C compiler for many diagnostics. Use trusted source files.
+
+Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
+
 ## Language design
 
 Start with the [pre-research vision](docs/vision.md), then read the [error handling walkthrough](docs/language/errors.md) and [research questions](docs/research/open-questions.md). The first compiler milestone is a self-hosting bootstrap. The following standalone experiment can serve as an independent reference.
@@ -12,8 +30,4 @@ Start with the [pre-research vision](docs/vision.md), then read the [error handl
 
 The [dot product specification](SPEC.md) separates two obligations. Equal vector lengths make the operation well-typed. Returning the exact sum of products makes the implementation correct. A program that always returns zero could pass the first check and fail the second.
 
-This repository starts with a specification and acceptance tests. The interpreter and compiler are future work.
-
-1. Review the [architecture questions](docs/design.md) and [working agreement](AGENTS.md).
-2. Use the [three Codex task prompts](docs/workflow.md) to review the spec, implement the reference evaluator and independently check it.
-3. Run `bash -n tests/check.sh` to check the harness syntax. Once the first implementation adds `dot.cpp`, run `bash tests/check.sh` from the repository root.
+Run `bash tests/check.sh` for the independent C++17 reference implementation.

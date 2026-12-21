@@ -1,0 +1,38 @@
+# Nabla 0.1 working specification
+
+The [grammar](grammar.ebnf) describes the first self-hosting subset. Treat examples outside this directory and the conformance suite as proposals. The [task graph](tasks.md) separates planned features from executable ones.
+
+## Current rules
+
+- One ASCII module. Spaces, tabs, LF and CR separate tokens. Two slashes start a comment to LF. Identifiers are case sensitive. Avoid keywords and runtime names as identifiers.
+- Define functions before use. Direct recursion works. Every path should return an integer. A program defines exactly one zero-argument main. Its low eight result bits become the process status.
+- Blocks introduce local scopes. Bindings require initializers. Use let for immutable values and var for reassignment. Avoid shadowing and reads during initialization. Parameters are passed by value.
+- Decimal literals range from 0 through 9223372036854775807. Write subtraction for negative values. Binary arithmetic on i64 wraps in two's complement on the supported GCC host. Operators associate left within each binary level. Comparisons and logical operations yield 0 or 1. Only zero is false. Logical AND and OR short-circuit left to right.
+- The current backend inherits C operand and argument ordering. Put effectful calls in separate statements. Do not depend on the evaluation order of sibling operands. C comparisons produce int intermediates, so assign their results to i64 before chaining arithmetic. Full 0.1 should evaluate arguments left to right with explicit temporaries.
+- Runtime input is buffered on first use, up to 1 MiB through EOF. at(k) reads a byte relative to the cursor or returns negative one outside the input. step() advances unless at EOF. starts("text") checks a prefix. emit("text") and put(byte) write stdout. These mutation and output calls return zero. fail("reason") reports E001 with the zero-based byte offset and exits 1. IO failure or oversized input exits 74. Text literals have no escapes.
+- check includes C compilation and linking. Scanner and parser errors use E001. Names, arity, assignments, missing returns and many type errors currently rely on GCC diagnostics on generated C. Warnings treated as errors can reject unused locals. The parser accepts some syntax outside the grammar and does not enforce every source restriction. Use trusted sources only.
+
+## Target 0.1 syntax, pending implementation
+
+```nabla
+module scan
+use std.alloc.Arena;
+
+pub type Span { start: usize, end: usize }
+enum ScanError { UnexpectedByte(usize), Exhausted }
+trait Source<T: Type> { read: (&T, usize) -> u8 }
+type Token<T: Type> { span: Span, value: T }
+
+pub fn scan(input: &[u8], arena: &mut Arena) -> ScanError!Span {
+    region scratch using arena {
+        let start = try first_token(input);
+        return Span { start: start, end: start + 1 };
+    }
+}
+```
+
+Nominal declarations create distinct identities. An alias preserves identity. Match must cover each enum case. Generics specialize at concrete arguments. Closures capture borrows unless explicitly moved. A returned borrow cannot outlive its source. Raw dereference requires unsafe. Infer usage and allow explicit 0/erased and 1/linear constraints. Distinguish a region's lifetime from allocator selection.
+
+Try forwards typed failures and exits through cleanup. Keep error translation separate where possible. A retry that changes a numerical algorithm must stay visible. Restrict initial compile-time evaluation to pure bounded expressions and reject runtime-only dependencies. Resolve explicit interface arguments before unique inferred implementations. Ambiguity requires a diagnostic.
+
+The default foundation will distinguish Prop and Type. The seed has no proof checker. Future foundations supply their own elaboration and logical checks. Safe executable lowering must retain sufficient evidence for shared resource verification. See the [ownership study](../docs/research/ownership.md).

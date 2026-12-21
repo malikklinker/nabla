@@ -1,0 +1,26 @@
+(* Executable bootstrap subset. Terminals are case sensitive. *)
+program    = function, { function } ;
+function   = "fn", name, "(", [ param, { ",", param } ], ")", "->", "i64",
+             ( block | ":=", expression, ";" ) ;
+param      = name, ":", "i64" ;
+block      = "{", { statement }, "}" ;
+statement  = ("let" | "var"), name, "=", expression, ";"
+           | name, "=", expression, ";"
+           | call, ";"
+           | "return", expression, ";"
+           | "if", "(", expression, ")", block, [ "else", block ]
+           | "while", "(", expression, ")", block ;
+expression = and, { "||", and } ;
+and        = equality, { "&&", equality } ;
+equality   = comparison, { ("==" | "!="), comparison } ;
+comparison = sum, { ("<" | ">" | "<=" | ">="), sum } ;
+sum        = product, { ("+" | "-"), product } ;
+product    = atom, { "*", atom } ;
+atom       = { "!" }, ( integer | name | call | "(", expression, ")" ) ;
+call       = name, "(", [ expression, { ",", expression } ], ")"
+           | ("starts" | "emit" | "fail"), "(", text, ")" ;
+name       = letter, { letter | digit } ;
+letter     = ? ASCII letter or underscore ? ;
+digit      = ? ASCII decimal digit ? ;
+integer    = "0" | ? digit 1 through 9 ?, { digit } ;
+text       = '"', { ? printable ASCII except double quote and backslash ? }, '"' ;

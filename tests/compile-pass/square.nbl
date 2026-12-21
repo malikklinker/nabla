@@ -1,0 +1,7 @@
+fn square(x: i64) -> i64 := x * x;
+
+fn main() -> i64 {
+    let x = square(6) + 2 * 3;
+    if (x == 42) { emit("42"); put(10); return 0; }
+    return 1;
+}
