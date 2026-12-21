@@ -1,0 +1,24 @@
+module validate;
+use target;
+
+opaque type Validated { source: CheckedSource, target: CheckedBranch }
+
+// Compare each path's entire observable behavior for this restricted language.
+fn agrees(expr: Source, truth: i64, arm: Arm) -> i64 {
+    let evaluates_rhs = match expr.op { Logic.And => truth, Logic.Or => !truth };
+    return match arm {
+        Arm.Return(n) => !evaluates_rhs && n == truth,
+        Arm.Write(b) => evaluates_rhs && b == expr.byte
+    };
+}
+
+fn validate(input: CheckedSource, candidate: CheckedBranch) -> Invalid!Validated {
+    let expr = inspect(input);
+    let branch = inspect_branch(candidate);
+    if (!agrees(expr,0,branch.zero) || !agrees(expr,1,branch.nonzero)) {
+        fail Invalid.WrongBranch;
+    }
+    return Validated(input,candidate);
+}
+
+fn validated_branch(pair: Validated) -> Branch := inspect_branch(pair.target);
