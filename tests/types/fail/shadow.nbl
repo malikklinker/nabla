@@ -1,0 +1,10 @@
+type Span { start: i64, end: i64 }
+
+fn main() -> i64 {
+    let span = Span(1, 2);
+    if (span.start) {
+        let span = Span(3, 4);
+        return span.end;
+    }
+    return span.end;
+}

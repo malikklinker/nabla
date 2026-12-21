@@ -1,0 +1,6 @@
+type Span { start: i64, end: i64 }
+
+fn main() -> i64 {
+    let span = Span(7);
+    return span.start;
+}

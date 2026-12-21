@@ -1,0 +1,115 @@
+module types;
+use symbols;
+
+// ID 0 denotes i64. Other IDs are offsets into a sequence of declarations
+// starting at byte 1. Each header holds source offset, member count and
+// enum flag. Each member holds source offset and field type (0 for variants).
+fn member_count(types: i64, id: i64) -> i64 {
+    if (!id) { return 0; }
+    return load64(types,id + 8);
+}
+
+fn variant_count(types: i64, id: i64) -> i64 {
+    if (id && load64(types,id + 16)) { return member_count(types,id); }
+    return 0;
+}
+
+fn field_type(types: i64, id: i64, index: i64) -> i64 {
+    return load64(types,id + 24 + index * 16 + 8);
+}
+
+fn matches_identifier(start: i64) -> i64 {
+    var i = 0;
+    while (word(at(i))) {
+        if (source_byte(start + i) != at(i)) { return 0; }
+        i = i + 1;
+    }
+    return !word(source_byte(start + i));
+}
+
+fn find_type(types: i64) -> i64 {
+    var id = 1;
+    while (id < bytes_len(types)) {
+        let start = load64(types,id);
+        if (start < 0) { return 0; }
+        if (matches_identifier(start)) { return id; }
+        id = id + 24 + member_count(types,id) * 16;
+    }
+    return 0;
+}
+
+fn read_type(types: i64) -> i64 {
+    if (starts("i64") && !word(at(3))) { return advance(3); }
+    let id = find_type(types);
+    if (!id) { fail("expected i64"); }
+    while (word(at(0))) { step(); }
+    skip();
+    return id;
+}
+
+fn emit_type(types: i64, id: i64) -> i64 {
+    if (!id) { return emit("I"); }
+    emit("T");
+    return decimal(id);
+}
+
+fn find_member(types: i64, id: i64) -> i64 {
+    var i = 0;
+    while (i < member_count(types,id)) {
+        if (matches_identifier(load64(types,id + 24 + i * 16))) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn member_index(types: i64, id: i64) -> i64 {
+    let index = find_member(types,id);
+    if (index < 0) { fail("unknown member"); }
+    while (word(at(0))) { step(); }
+    skip();
+    return index;
+}
+
+fn type_decl(symbols: i64, types: i64, is_enum: i64) -> i64 {
+    let start = cursor();
+    bind_name(symbols,250);
+    require(123);
+    if (at(0) == 125) { fail("expected member"); }
+
+    if (!bytes_len(types)) { bytes_resize(types,1); }
+    let id = bytes_len(types);
+    bytes_resize(types,id + 24);
+    // Hide this declaration from read_type until all fields have types.
+    store64(types,id,0 - 1);
+    store64(types,id + 16,is_enum);
+    emit("typedef struct { ");
+    if (is_enum) { emit("I tag; "); }
+    var count = 0;
+    while (at(0) != 125) {
+        if (!letter(at(0))) { fail("expected member"); }
+        if (find_member(types,id) >= 0) { fail("duplicate member"); }
+        let entry = bytes_len(types);
+        bytes_resize(types,entry + 16);
+        store64(types,entry,cursor());
+        while (word(at(0))) { step(); }
+        skip();
+        if (!is_enum) {
+            require(58);
+            let field = read_type(types);
+            store64(types,entry + 8,field);
+            emit_type(types,field);
+            emit(" f");
+            decimal(count);
+            emit("; ");
+        }
+        count = count + 1;
+        store64(types,id + 8,count);
+        if (at(0) != 125) { require(44); }
+    }
+    require(125);
+    store64(types,id,start);
+    emit("} ");
+    emit_type(types,id);
+    emit(";");
+    return put(10);
+}

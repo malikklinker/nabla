@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export LC_ALL=C
+export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+unset NABLA_LIBRARY
 root=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 compile_c() {
-    "${CC:-cc}" -std=gnu11 -O1 -Wall -Werror -Wshadow -Wno-overflow -fwrapv \
-        -include "$root/bootstrap/runtime.h" "$1" -o "$2"
+    local source=$1 output=$2
+    shift 2
+    "${CC:-cc}" "$@" -std=gnu11 -O1 -Wall -Werror -Wshadow -Wno-overflow -fwrapv \
+        -include "$root/bootstrap/runtime.h" "$source" -o "$output"
 }
 
 build_compiler() {
+    python3 "$root/tools/modules.py" "$root/compiler/main.nbl" > "$tmp/compiler.nbl"
     rustc --edition=2021 "$root/bootstrap/seed.rs" -o "$tmp/seed"
-    "$tmp/seed" < "$root/compiler/main.nbl" > "$tmp/first.c"
+    "$tmp/seed" < "$tmp/compiler.nbl" > "$tmp/first.c"
     compile_c "$tmp/first.c" "$tmp/first"
-    "$tmp/first" < "$root/compiler/main.nbl" > "$tmp/second.c"
+    "$tmp/first" < "$tmp/compiler.nbl" > "$tmp/second.c"
     compile_c "$tmp/second.c" "$tmp/second"
 }
 
 verify() {
-    "$tmp/second" < "$root/compiler/main.nbl" > "$tmp/third.c"
+    "$tmp/second" < "$tmp/compiler.nbl" > "$tmp/third.c"
     cmp "$tmp/second.c" "$tmp/third.c"
     echo 'Bootstrap fixed point verified (generated C)'
 }
@@ -52,6 +56,8 @@ case "${1:-}" in
         source tests/conformance.sh
         source tests/numeric/check.sh
         source tests/storage/check.sh
+        python3 tests/modules/test_modules.py
+        source tests/types/check.sh
         bash tests/check.sh ;;
     run|check|emit-c|build)
         if [[ $1 == build ]]; then
@@ -61,7 +67,13 @@ case "${1:-}" in
             [[ $# == 2 ]] || usage
         fi
         build_compiler
-        translate "$tmp/second" "$2"
+        if [[ $1 == check ]]; then
+            python3 "$root/tools/modules.py" --check "$tmp/second" "$2" > "$tmp/program.c"
+            compile_c "$tmp/program.c" "$tmp/program.o" -c
+        else
+            python3 "$root/tools/modules.py" --compile "$tmp/second" "$2" > "$tmp/program.c"
+            compile_c "$tmp/program.c" "$tmp/program"
+        fi
         case "$1" in
             run) "$tmp/program" ;;
             emit-c) cat "$tmp/program.c" ;;

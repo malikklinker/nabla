@@ -1,0 +1,5 @@
+type Span { start: i64, end: i64 }
+type Range { start: i64, end: i64 }
+
+fn length(span: Span) -> i64 { return span.end - span.start; }
+fn main() -> i64 { return length(Range(1, 2)); }

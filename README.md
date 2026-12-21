@@ -18,9 +18,19 @@ On Linux with Bash, rustc, GCC, G++, Python 3.6+ and diff installed, run from th
 
 The example prints 42. The compiler is [written in Nabla](compiler/main.nbl) and rebuilds itself through a small Rust translator and C runtime. Each command builds in a fresh temporary directory. Use `./nabla emit-c FILE` to inspect the generated translation unit. Compile it with the runtime and flags in the driver.
 
-This early subset supports i64 functions, expressions, local variables, branches, loops, byte IO and [checked byte buffers](spec/storage.md). The frontend reports source locations for syntax and name errors. Some diagnostics still come from GCC. Use trusted source files.
+This early subset supports i64 functions, expressions, local variables, branches, loops, modules, nominal records, payload-free enums, exhaustive match expressions, byte IO and [checked byte buffers](spec/storage.md). The frontend reports source locations for syntax and name errors. Some diagnostics still come from GCC. Use trusted source files.
 
 Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
+
+## Try imports and pattern matching
+
+```sh
+./nabla check tests/types/imports/shapes.nbl
+./nabla run tests/types/imports/main.nbl
+./nabla run tests/types/nested.nbl
+```
+
+The first two commands check a library and run a client that imports its Span record. The last prints `AD` using a match expression that returns a nested record. See the [language examples](spec/README.md#modules-and-nominal-types).
 
 ## Editor support
 

@@ -1,0 +1,4 @@
+module a;
+use b;
+
+fn main() -> i64 { return 0; }

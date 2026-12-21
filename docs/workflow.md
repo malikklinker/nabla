@@ -1,6 +1,6 @@
 # Agent development on Codex Cloud
 
-Start at the [working grammar and semantics](../spec/README.md) and [work queue](../spec/tasks.md). Pin a main commit. Select a task whose dependencies have landed. For B6, split module fixtures and compiler changes into separate write scopes. Share a fixture format before coordinating any changes to the driver.
+Start at the [working grammar and semantics](../spec/README.md) and [work queue](../spec/tasks.md). Pin a main commit. Select a task whose dependencies have landed. B7 and B8 can prototype independently. Agree on representation and fixtures before changing shared expression nodes. Share a fixture format before coordinating any changes to the driver.
 
 ## Task prompts
 

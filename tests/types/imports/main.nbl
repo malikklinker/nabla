@@ -1,0 +1,11 @@
+module main;
+use shapes;
+
+fn length(span: Span) -> i64 {
+    return span.end - span.start;
+}
+
+fn main() -> i64 {
+    let span = Span(7, 23);
+    return length(span) - 16;
+}

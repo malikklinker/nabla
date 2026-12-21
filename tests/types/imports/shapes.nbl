@@ -1,0 +1,3 @@
+module shapes;
+
+type Span { start: i64, end: i64 }

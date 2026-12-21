@@ -1,428 +1,87 @@
-// Nabla seed compiler. Read stdin, stream C to stdout.
-// at(0) is the next byte, at(1) is one byte of lookahead.
-fn digit(c: i64) -> i64 {
-    return c >= 48 && c <= 57;
-}
+module main;
+use statements;
 
-fn letter(c: i64) -> i64 {
-    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-}
-
-fn word(c: i64) -> i64 {
-    return letter(c) || digit(c);
-}
-
-fn skip() -> i64 {
-    while (at(0) == 32 || at(0) == 9 || at(0) == 10 || at(0) == 13 || starts("//")) {
-        if (starts("//")) {
-            while (at(0) >= 0 && at(0) != 10) { step(); }
-        } else { step(); }
+fn read_function(symbols: i64, tree: i64) -> i64 {
+    let types = load64(symbols,0);
+    let signatures = load64(symbols,8);
+    let entrypoint = starts("main") && !word(at(4));
+    let slot = bind_name(symbols,0);
+    let scope = bytes_len(symbols);
+    let signature = bytes_len(signatures);
+    store64(symbols,slot + 32,signature);
+    var count = 0;
+    require(40);
+    var more = at(0) != 41;
+    while (more) {
+        let param = bind_name(symbols,254);
+        require(58);
+        let param_type = read_type(types);
+        store64(symbols,param + 24,param_type);
+        count = count + 1;
+        if (count > 250) { fail("too many parameters"); }
+        bytes_resize(signatures,signature + count * 8);
+        store64(signatures,signature + count * 8 - 8,param_type);
+        more = take(44);
     }
-    return 0;
-}
+    require(41);
+    store64(symbols,slot,count);
+    if (entrypoint && count != 0) { fail("main takes no arguments"); }
+    if (!starts("->")) { fail("expected return type"); }
+    advance(2);
+    let result = read_type(types);
+    if (entrypoint && result) { fail("main must return i64"); }
+    store64(symbols,slot + 24,result);
 
-fn advance(count: i64) -> i64 {
+    emit_type(types,result);
+    emit(" ");
+    emit_name(symbols,slot);
+    emit("(");
+    if (!count) { emit("void"); }
     var i = 0;
     while (i < count) {
-        step();
+        let arg = scope + i * 40;
+        if (i) { emit(", "); }
+        emit_type(types,symbol_type(symbols,arg));
+        emit(" ");
+        emit_name(symbols,arg);
         i = i + 1;
     }
-    return skip();
-}
-
-fn take(c: i64) -> i64 {
-    if (at(0) != c) { return 0; }
-    advance(1);
-    return 1;
-}
-
-fn require(c: i64) -> i64 {
-    if (!take(c)) { fail("expected delimiter"); }
-    return 0;
-}
-
-fn name() -> i64 {
-    if (!letter(at(0))) { fail("expected name"); }
-    emit("n_");
-    while (word(at(0))) {
-        put(at(0));
-        step();
-    }
-    return skip();
-}
-
-fn integer() -> i64 {
-    if (at(0) == 48 && digit(at(1))) { fail("leading zero"); }
-    var value = 0;
-    while (digit(at(0))) {
-        let d = at(0) - 48;
-        if (value > 922337203685477580 || (value == 922337203685477580 && d > 7)) {
-            fail("integer exceeds i64");
-        }
-        value = value * 10 + d;
-        step();
-    }
-    return 0;
-}
-
-fn text_arg() -> i64 {
-    if (at(0) != 34) { fail("expected text literal"); }
-    step();
-    while (at(0) != 34) {
-        if (at(0) < 32 || at(0) > 126 || at(0) == 92) { fail("invalid text"); }
-        step();
-    }
-    return step();
-}
-
-// Stack of live declarations. Each entry is a kind byte, a name and a zero.
-// 0..250 = function arity, 251 = text intrinsic, 252 = initializing,
-// 253 = immutable, 254 = assignable. 255 denotes a failed lookup.
-fn lookup(symbols: i64) -> i64 {
-    if (!letter(at(0))) { fail("expected name"); }
-    if (starts("cursor") && !word(at(6))) { return 0; }
-    if (starts("decimal") && !word(at(7))) { return 1; }
-    if (starts("span") && !word(at(4))) { return 2; }
-    if (starts("source_slice") && !word(at(12))) { return 2; }
-    if (starts("load64") && !word(at(6))) { return 2; }
-    if (starts("store64") && !word(at(7))) { return 3; }
-    if (starts("step") && !word(at(4))) { return 0; }
-    if ((starts("at") && !word(at(2))) || (starts("put") && !word(at(3))) ||
-        (starts("bytes_new") && !word(at(9))) || (starts("bytes_len") && !word(at(9)))) {
-        return 1;
-    }
-    if ((starts("bytes_get") && !word(at(9))) ||
-        (starts("bytes_resize") && !word(at(12)))) { return 2; }
-    if (starts("bytes_set") && !word(at(9))) { return 3; }
-    if ((starts("starts") && !word(at(6))) || (starts("emit") && !word(at(4))) ||
-        (starts("fail") && !word(at(4)))) { return 251; }
-
-    var entry = 0;
-    while (entry < bytes_len(symbols)) {
-        var i = entry + 1;
-        var same = 1;
-        while (bytes_get(symbols,i) != 0) {
-            if (bytes_get(symbols,i) != at(i - entry - 1)) { same = 0; }
-            i = i + 1;
-        }
-        if (same && !word(at(i - entry - 1))) { return bytes_get(symbols,entry); }
-        entry = i + 1;
-    }
-    return 255;
-}
-
-fn declare(symbols: i64, kind: i64) -> i64 {
-    if (lookup(symbols) != 255) { fail("duplicate or shadowed name"); }
-    let entry = bytes_len(symbols);
-    var size = 0;
-    while (word(at(size))) { size = size + 1; }
-    bytes_resize(symbols,entry + size + 2);
-    bytes_set(symbols,entry,kind);
-    var i = 0;
-    while (i < size) {
-        bytes_set(symbols,entry + 1 + i,at(i));
-        i = i + 1;
-    }
-    name();
-    return entry;
-}
-
-fn resolve(symbols: i64) -> i64 {
-    let kind = lookup(symbols);
-    if (kind == 255) { fail("unknown name"); }
-    if (kind == 252) { fail("read during initialization"); }
-    return kind;
-}
-
-// One expression arena. Node handles are byte offsets. Offset 0 is null.
-// Fields: tag, start, end (exclusive), payload, child, sibling, op end.
-// Tags: 1 integer, 2 variable, 3 call, 4 text, 5 group, 6 not,
-// 7 binary. For calls payload ends the name. For binary nodes it starts
-// the operator. Children are linked in lexical order.
-fn node(tree: i64, tag: i64, start: i64, end: i64) -> i64 {
-    let id = bytes_len(tree);
-    if (id > 1048576 - 56) { fail("expression arena exhausted"); }
-    bytes_resize(tree,id + 56);
-    store64(tree,id,tag);
-    store64(tree,id + 8,start);
-    store64(tree,id + 16,end);
-    return id;
-}
-
-fn precedence() -> i64 {
-    if (starts("||")) { return 1; }
-    if (starts("&&")) { return 2; }
-    if (starts("==") || starts("!=")) { return 3; }
-    if (starts("<") || starts(">")) { return 4; }
-    if (starts("+") || starts("-")) { return 5; }
-    if (starts("*")) { return 6; }
-    return 0;
-}
-
-fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
-    if (depth > 256) { fail("expression nesting limit"); }
-    let start = cursor();
-    var left = 0;
-    if (take(33)) {
-        let operand = parse(symbols,tree,7,depth + 1);
-        left = node(tree,6,start,load64(tree,operand + 16));
-        store64(tree,left + 32,operand);
-    } else {
-        if (take(40)) {
-            let inner = parse(symbols,tree,1,depth + 1);
-            left = node(tree,5,start,cursor() + 1);
-            store64(tree,left + 32,inner);
-            require(41);
-        } else {
-            if (digit(at(0))) {
-                integer();
-                left = node(tree,1,start,cursor());
-                skip();
-            } else {
-                let kind = resolve(symbols);
-                while (word(at(0))) { step(); }
-                let end = cursor();
-                skip();
-                if (take(40)) {
-                    if (kind > 251) { fail("value is not callable"); }
-                    left = node(tree,3,start,0);
-                    store64(tree,left + 24,end);
-                    if (kind == 251) {
-                        let quote = cursor();
-                        text_arg();
-                        let literal = node(tree,4,quote,cursor());
-                        store64(tree,left + 32,literal);
-                        skip();
-                    } else {
-                        var count = 0;
-                        var link = left + 32;
-                        if (at(0) != 41) {
-                            var more = 1;
-                            while (more) {
-                                let arg = parse(symbols,tree,1,depth + 1);
-                                store64(tree,link,arg);
-                                link = arg + 40;
-                                count = count + 1;
-                                more = take(44);
-                            }
-                        }
-                        if (count != kind) { fail("wrong argument count"); }
-                    }
-                    store64(tree,left + 16,cursor() + 1);
-                    require(41);
-                } else {
-                    if (kind <= 251) { fail("expected function call"); }
-                    left = node(tree,2,start,end);
-                }
-            }
-        }
-    }
-
-    // Raising the right-hand minimum makes each binary level left associative.
-    while (precedence() >= minimum) {
-        let level = precedence();
-        let op = cursor();
-        step();
-        if (level <= 3 || (level == 4 && at(0) == 61)) { step(); }
-        let stop = cursor();
-        skip();
-        let right = parse(symbols,tree,level + 1,depth + 1);
-        let parent = node(tree,7,start,load64(tree,right + 16));
-        store64(tree,parent + 24,op);
-        store64(tree,parent + 48,stop);
-        store64(tree,parent + 32,left);
-        store64(tree,left + 40,right);
-        left = parent;
-    }
-    return left;
-}
-
-fn temp(id: i64) -> i64 {
-    emit("t");
-    return decimal(id);
-}
-
-// Emit inside the expression's own dynamic scope, including loop tests.
-// GNU statement expressions sequence effects without hoisting skipped calls.
-fn lower(tree: i64, id: i64, depth: i64) -> i64 {
-    if (depth > 256) { fail("expression nesting limit"); }
-    let tag = load64(tree,id);
-    let start = load64(tree,id + 8);
-    let end = load64(tree,id + 16);
-    let payload = load64(tree,id + 24);
-    let child = load64(tree,id + 32);
-    span(start,end);
-    if (tag == 1 || tag == 2 || tag == 4) {
-        if (tag == 2) { emit("n_"); }
-        source_slice(start,end);
-        if (tag == 1) { emit("LL"); }
-        return 0;
-    }
-    if (tag == 3) {
-        var arg = child;
-        let bind = child != 0 && load64(tree,child) != 4;
-        if (bind) {
-            emit("({ ");
-            while (arg != 0) {
-                emit("I "); temp(arg); emit(" = ");
-                lower(tree,arg,depth + 1);
-                emit("; ");
-                arg = load64(tree,arg + 40);
-            }
-        }
-        emit("n_");
-        source_slice(start,payload);
-        emit("(");
-        arg = child;
-        while (arg != 0) {
-            if (bind) { temp(arg); }
-            else { lower(tree,arg,depth + 1); }
-            arg = load64(tree,arg + 40);
-            if (arg != 0) { emit(", "); }
-        }
-        emit(")");
-        if (bind) { emit("; })"); }
-        return 0;
-    }
-    if (tag == 5 || tag == 6) {
-        emit("((I)(");
-        if (tag == 6) { emit("!"); }
-        lower(tree,child,depth + 1);
-        emit("))");
-        return 0;
-    }
-    let right = load64(tree,child + 40);
-    emit("({ I "); temp(child); emit(" = ");
-    lower(tree,child,depth + 1);
-    emit("; (I)("); temp(child); emit(" ");
-    source_slice(payload,load64(tree,id + 48));
-    emit(" ");
-    lower(tree,right,depth + 1);
-    emit("); })");
-    return 0;
-}
-
-fn expression(symbols: i64, tree: i64) -> i64 {
-    bytes_resize(tree,8);
-    let root = parse(symbols,tree,1,0);
-    return lower(tree,root,0);
-}
-
-fn block(symbols: i64, tree: i64) -> i64 {
-    let scope = bytes_len(symbols);
-    require(123);
-    emit("{");
-    put(10);
-    while (!take(125)) {
-        let loop = starts("while") && !word(at(5));
-        if (loop || (starts("if") && !word(at(2)))) {
-            if (loop) { emit("while("); advance(5); }
-            else { emit("if("); advance(2); }
-            require(40);
-            expression(symbols,tree);
-            require(41);
-            emit(")");
-            block(symbols,tree);
-            if (!loop && starts("else") && !word(at(4))) {
-                advance(4);
-                emit("else ");
-                block(symbols,tree);
-            }
-        } else {
-            let immutable = starts("let") && !word(at(3));
-            if (immutable || (starts("var") && !word(at(3)))) {
-                advance(3);
-                if (immutable) { emit("const "); }
-                emit("I ");
-                let slot = declare(symbols,252);
-                require(61);
-                emit(" = ");
-                expression(symbols,tree);
-                bytes_set(symbols,slot,254 - immutable);
-            } else {
-                if (starts("return") && !word(at(6))) {
-                    advance(6);
-                    emit("return ");
-                    expression(symbols,tree);
-                } else {
-                    if (!letter(at(0))) { fail("expected statement"); }
-                    let target = resolve(symbols);
-                    if (target <= 251) {
-                        expression(symbols,tree);
-                    } else {
-                        if (target != 254) { fail("cannot assign to let"); }
-                        name();
-                        require(61);
-                        emit(" = ");
-                        expression(symbols,tree);
-                    }
-                }
-            }
-            require(59);
-            emit(";");
-            put(10);
-        }
-    }
+    emit(") ");
+    if (starts(":=")) {
+        advance(2);
+        emit("{ return ");
+        expression(symbols,tree,result);
+        require(59);
+        emit("; }");
+        put(10);
+    } else { block(symbols,tree,result); }
     bytes_resize(symbols,scope);
-    emit("}");
-    return put(10);
-}
-
-fn scalar() -> i64 {
-    if (!starts("i64") || word(at(3))) { fail("expected i64"); }
-    return advance(3);
+    return entrypoint;
 }
 
 fn main() -> i64 {
-    let symbols = bytes_new(0);
+    let symbols = bytes_new(16);
     let tree = bytes_new(8);
+    let types = bytes_new(0);
+    store64(symbols,0,types);
+    store64(symbols,8,bytes_new(0));
     var found = 0;
     skip();
     while (at(0) >= 0) {
-        if (!starts("fn") || word(at(2))) { fail("expected fn"); }
-        advance(2);
-        emit("I ");
-        let entrypoint = starts("main") && !word(at(4));
-        let slot = declare(symbols,0);
-        let scope = bytes_len(symbols);
-        var count = 0;
-        require(40);
-        emit("(");
-        if (take(41)) {
-            emit("void");
-        } else {
-            var another = 1;
-            while (another) {
-                emit("I ");
-                declare(symbols,254);
-                count = count + 1;
-                if (count > 250) { fail("too many parameters"); }
-                require(58);
-                scalar();
-                another = take(44);
-                if (another) { emit(", "); }
+        // A file boundary is valid only between complete declarations.
+        if (at(0) == 12) { advance(1); }
+        else {
+            let is_enum = starts("enum") && !word(at(4));
+            if (is_enum || (starts("type") && !word(at(4)))) {
+                advance(4);
+                type_decl(symbols,types,is_enum);
+            } else {
+                if (!starts("fn") || word(at(2))) { fail("expected fn"); }
+                advance(2);
+                if (read_function(symbols,tree)) { found = 1; }
             }
-            require(41);
         }
-        bytes_set(symbols,slot,count);
-        if (entrypoint) {
-            if (count != 0) { fail("main takes no arguments"); }
-            found = 1;
-        }
-        if (!starts("->")) { fail("expected return type"); }
-        advance(2);
-        scalar();
-        emit(") ");
-        if (starts(":=")) {
-            advance(2);
-            emit("{ return ");
-            expression(symbols,tree);
-            require(59);
-            emit("; }");
-            put(10);
-        } else { block(symbols,tree); }
-        bytes_resize(symbols,scope);
     }
-    if (!found) { fail("missing main"); }
+    if (!found && !library_mode()) { fail("missing main"); }
     return 0;
 }

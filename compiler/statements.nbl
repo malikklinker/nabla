@@ -1,0 +1,65 @@
+module statements;
+use lower;
+
+fn block(symbols: i64, tree: i64, result: i64) -> i64 {
+    let scope = bytes_len(symbols);
+    require(123);
+    emit("{");
+    put(10);
+    while (!take(125)) {
+        let loop = starts("while") && !word(at(5));
+        if (loop || (starts("if") && !word(at(2)))) {
+            if (loop) { emit("while("); advance(5); }
+            else { emit("if("); advance(2); }
+            require(40);
+            expression(symbols,tree,0);
+            require(41);
+            emit(")");
+            block(symbols,tree,result);
+            if (!loop && starts("else") && !word(at(4))) {
+                advance(4);
+                emit("else ");
+                block(symbols,tree,result);
+            }
+        } else {
+            let immutable = starts("let") && !word(at(3));
+            if (immutable || (starts("var") && !word(at(3)))) {
+                advance(3);
+                if (immutable) { emit("const "); }
+                emit("__auto_type ");
+                let slot = bind_name(symbols,252);
+                emit_name(symbols,slot);
+                require(61);
+                emit(" = ");
+                let inferred = expression(symbols,tree,0 - 1);
+                store64(symbols,slot + 24,inferred);
+                store64(symbols,slot,254 - immutable);
+            } else {
+                if (starts("return") && !word(at(6))) {
+                    advance(6);
+                    emit("return ");
+                    expression(symbols,tree,result);
+                } else {
+                    if (!letter(at(0))) { fail("expected statement"); }
+                    let target = resolve(symbols);
+                    if (target <= 251) {
+                        expression(symbols,tree,0 - 1);
+                    } else {
+                        if (target != 254) { fail("cannot assign to let"); }
+                        let slot = named_entry(symbols);
+                        name();
+                        require(61);
+                        emit(" = ");
+                        expression(symbols,tree,symbol_type(symbols,slot));
+                    }
+                }
+            }
+            require(59);
+            emit(";");
+            put(10);
+        }
+    }
+    bytes_resize(symbols,scope);
+    emit("}");
+    return put(10);
+}

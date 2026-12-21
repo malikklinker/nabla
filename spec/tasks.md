@@ -1,6 +1,6 @@
 # Bootstrap work queue
 
-Use one task per branch. IDs below are dependencies, not a schedule. Independent tasks can start together against the same main revision. Coordinate edits to compiler/main.nbl through one integrator until modules land.
+Use one task per branch. IDs below are dependencies, not a schedule. Independent tasks can start together against the same main revision. Coordinate changes to the interfaces between compiler modules through one integrator.
 
 | ID | Needs | Scope | Acceptance test |
 | --- | --- | --- | --- |
@@ -11,7 +11,7 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 | B4 | Done | Cursor locations | Preserve offsets through comments. Report E001 line, column and code without exposing temporary C paths |
 | B5a | Done | Scoped symbol table | Reject shadowing, unknown names, wrong arity and uninitialized reads before GCC |
 | B5b | Done | Expression tree with source spans | Preserve spans across lowering. Verify left-to-right evaluation and short-circuiting with observable effects |
-| B6 | B5b | Modules, nominal records, enums and match | Compile imported Span. Reject import cycles, type confusion and missing variants |
+| B6 | Done | Modules, nominal records, enums and match | Compile imported Span. Reject import cycles, type confusion and missing variants |
 | B7 | B6 | Typed errors and cleanup | Inject read and parse failures. Release every acquired resource exactly once |
 | B8 | B6 | Generics, closures and interfaces | Specialize map, reject ambiguous evidence and escaping captures |
 | B9 | B7, B8 | References, slices, regions, allocators and unsafe pointers | Reject stale arena borrow. Run two simultaneous allocations. Audit unchecked paths |

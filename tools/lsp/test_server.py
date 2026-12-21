@@ -3,8 +3,9 @@ import io
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from server import position, receive, send
+from server import analyze, local_path, position, receive, selection, send
 
 assert position("∇😀".encode(), 7) == {"line": 0, "character": 3}
 
@@ -63,3 +64,41 @@ assert receive(stream)["error"]["code"] == -32601
 assert receive(stream) == {"jsonrpc": "2.0", "id": 1, "result": None}
 assert receive(stream) is None
 print("LSP stdio session passed")
+
+for invalid in ("file://remote/tmp/a.nbl", "file:relative.nbl", "file:///tmp/%00",
+                "file:///tmp/%2e%2e/a.nbl", "file:///tmp/%FF", "file://[bad"):
+    assert local_path(invalid) is None, invalid
+
+with TemporaryDirectory(prefix="nabla editor ") as directory:
+    root = Path(directory) / "app.nbl"
+    root.write_bytes(b"invalid on disk")
+    dep = Path(directory) / "lib.nbl"
+    library = "module lib; fn value() -> i64 := 45;"
+    dep.write_text(library)
+    compiler = sys.argv[1]
+    assert analyze(compiler, library, dep.as_uri())[0] == []
+    assert analyze(compiler, library.split("; ", 1)[1], dep.as_uri())[0]
+    header = "// 😀\r\nmodule app;\nuse lib;\n"
+    body = "fn main() -> i64 := value() + 2;"
+    diagnostics, document = analyze(compiler, header + body, root.as_uri())
+    assert not diagnostics, diagnostics
+    point = {"line": 3, "character": body.index("2")}
+    node = selection(document, point)
+    assert node["range"]["start"] == point
+    assert node["parent"]["range"]["start"] == {"line": 3, "character": body.index("value")}
+    diagnostics, document = analyze(compiler, header + body.replace("2", "@"), root.as_uri())
+    assert document is None and diagnostics[0]["range"]["start"] == point, diagnostics
+    for uri in (root.as_uri().replace("file:", "untitled:"),
+                root.as_uri().replace("file://", "file://remote")):
+        assert analyze(compiler, header + body, uri)[0][0]["code"] == "E003"
+    dep.write_text("module lib; use nested;")
+    nested = Path(directory) / "nested.nbl"
+    diagnostics, _ = analyze(compiler, header + body, root.as_uri())
+    assert diagnostics[0]["code"] == "E003", diagnostics
+    broken = "module nested; fn value() -> i64 := @;"
+    nested.write_text(broken)
+    diagnostics, _ = analyze(compiler, header + body, root.as_uri())
+    error = diagnostics[0]
+    assert error["range"]["start"] == {"line": 2, "character": 0}, error
+    assert f"nested.nbl byte {broken.index('@')}" in error["message"], error
+print("LSP module checks passed")

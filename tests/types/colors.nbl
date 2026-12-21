@@ -1,0 +1,11 @@
+enum Color { Red, Blue }
+
+fn code(color: Color) -> i64 {
+    return match color { Color.Blue => 66, Color.Red => 82 };
+}
+
+fn main() -> i64 {
+    put(code(Color.Red));
+    put(code(Color.Blue));
+    return 0;
+}
