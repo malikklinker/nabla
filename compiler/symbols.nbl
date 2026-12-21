@@ -1,6 +1,24 @@
 module symbols;
 use scanner;
 
+// Allocate once, after the expression tree. Template frames copy this
+// header and share all five buffers with the enclosing compilation.
+fn init_tables(symbols: i64) -> i64 {
+    let types = bytes_new(0);
+    store64(symbols,0,types);
+    store64(symbols,8,bytes_new(0));
+    store64(symbols,16,bytes_new(0));
+    store64(symbols,56,bytes_new(0));
+    store64(symbols,80,bytes_new(0));
+    return 0;
+}
+
+fn type_table(symbols: i64) -> i64 { return load64(symbols,0); }
+fn signature_table(symbols: i64) -> i64 { return load64(symbols,8); }
+fn defer_stack(symbols: i64) -> i64 { return load64(symbols,16); }
+fn instance_queue(symbols: i64) -> i64 { return load64(symbols,56); }
+fn binary_entries(symbols: i64) -> i64 { return load64(symbols,80); }
+
 fn intrinsic() -> i64 {
     if (starts("stage") && !word(at(5))) { return 1; }
     if (starts("seek") && !word(at(4))) { return 1; }

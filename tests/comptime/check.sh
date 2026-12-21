@@ -52,6 +52,12 @@
         "$tmp/program" </dev/null > "$tmp/fold.actual"
         diff -u "$tmp/fold.expected" "$tmp/fold.actual"
         reject_constant E102 "$overflow fn main() -> i64 := 0;"
+        reject_constant E102 'fn main() -> i64 := size_of(i64, 0 - 1);'
+        reject_constant E102 'fn main() -> i64 := size_of(i64, 1152921504606846976);'
+        reject_constant E102 'fn main() -> i64 := size_of(i64, 2305843009213693952);'
+        reject_constant E102 'type P { x: i64, y: i64 } fn main() -> i64 := size_of(P, 576460752303423488);'
+        reject_constant E100 'fn main() -> i64 := size_of(i64, 0 && at(0));'
+        reject_constant E100 'fn main() -> i64 { let n = 2; return size_of(i64, n); }'
         reject_constant E100 'fn main() -> i64 := comptime(at(0));'
         reject_constant E100 'fn main() -> i64 := comptime(0 && at(0));'
         reject_constant E100 'fn main() -> i64 { let n = 42; return comptime(n); }'

@@ -22,6 +22,8 @@ This early subset supports i64 functions, expressions, local variables, branches
 
 Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
 
+A full Git checkout also supports `./nabla --previous test` to rebuild through a [pinned previous compiler](docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler). See the [hosted arena](spec/arena.md), [growable i64 vector](spec/vector.md) and [checked compile-time layout queries](spec/comptime.md).
+
 ## Try imports and pattern matching
 
 ```sh

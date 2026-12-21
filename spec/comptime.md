@@ -5,7 +5,7 @@ type Point { x: i64, y: i64 }
 type Sample { position: Point, weight: i64 }
 
 fn main() -> i64 {
-    decimal(comptime(128 * size_of(Sample)));
+    decimal(size_of(Sample, 128));
     put(10);
     return offset_of(Sample, weight) - 16;
 }
@@ -24,6 +24,7 @@ Only the listed expressions are eligible. Variables, function calls, matches and
 The queries also work outside comptime. Supply a concrete type visible at the query. All current hosted values have eight-byte alignment. An i64 occupies eight bytes. A record stores its fields in declaration order. A tagged enum contains an eight-byte tag followed by space for its largest payload, if any. A result uses the same representation. These rules describe the current GNU C host and make no promise for GPU storage layouts.
 
 - `size_of(Point)` yields 16.
+- `size_of(Point, 2 + 1)` yields 48. The optional element count is evaluated under the same rules as `comptime`, even outside an explicit `comptime`. Zero gives zero bytes. Negative counts and byte sizes exceeding signed i64 report E102. Arithmetic *inside* the count still wraps. Only the final multiplication by the element stride is checked. For example, `size_of(i64, 2305843009213693952)` reports E102 while `comptime(size_of(i64) * 2305843009213693952)` wraps to zero.
 - `align_of(Point)` yields 8.
 - `offset_of(Point, y)` yields 8. E101 rejects a non-record owner.
 

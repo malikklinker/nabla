@@ -18,3 +18,28 @@ See the [task graph](../../spec/tasks.md) for extension rules and remaining mile
 Follow the imports from main through callbacks, templates, statements, exits, lower, cleanup, expressions, instances, evidence, results, types, symbols and scanner. The scanner handles byte input. Symbols stores source spans and signature offsets. Types emits distinct C structs for records and tagged enums. Results interns a tagged union per error and success type pair. Cleanup stores deferred call sites on a lexical stack. Exits captures arguments and emits cleanup before returning. Expressions checks nominal IDs while parsing. Lower emits positional initializers and a switch for exhaustive matches. Statements checks local bindings, assignments and returns. Main parses function signatures and coordinates top-level declarations.
 
 The seed translator still reads a single expanded stream and only supports the older implementation subset. Keep compiler code within that subset until a previous-stage release can bootstrap newer constructs. Applications can use records and match today.
+
+## Rebuild through a pinned compiler
+
+Run `./nabla --previous bootstrap --verify` in a full Git checkout. The
+driver extracts only the compiler, tools, bootstrap sources and driver from
+commit `3a57e06e4de44c6a064645fbe8495dfc5d7f517e` into a temporary directory.
+It builds that compiler using its own loader, Rust seed and C runtime, then
+checks the SHA-256 of the C it emits for its own source against the value
+pinned in the current driver. This route also needs Git, tar and sha256sum.
+It never fetches code or changes the checkout. A missing commit or digest
+mismatch stops the build. The digest checks reproducibility on the documented
+host. The pinned source and local build tools must still be trusted.
+
+The pinned executable translates today's expanded compiler source. GCC
+compiles that output with today's runtime. Both subsequent generations
+are built from the current source. New compiler code must use syntax and
+intrinsics understood by the pinned compiler. For example, a record is
+available, but the two-argument size_of query must wait for a newer pin.
+
+Run `./nabla --previous test` to exercise both current generations via
+this route. While the current source still fits the Rust translator, also
+run `./nabla test` and `bash tests/bootstrap/compare.sh`. The comparison
+requires identical generated C across the two routes. Before adopting
+syntax beyond the translator, make the pinned route the default and
+move the direct-seed comparison to the last compatible revision.

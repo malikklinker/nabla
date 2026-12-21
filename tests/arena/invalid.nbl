@@ -1,0 +1,53 @@
+use arena;
+
+fn layout_error(reason: ArenaError) -> i64 {
+    return match reason {
+        ArenaError.InvalidLayout => 1,
+        ArenaError.Exhausted => 0,
+        ArenaError.Stale => 0,
+        ArenaError.Bounds => 0,
+        ArenaError.InvalidByte => 0,
+        ArenaError.Retired => 0
+    };
+}
+
+// Every operation must reject a malformed owner before reading or changing data.
+fn rejected(owner: Arena, valid: ByteSlice) -> i64 {
+    let bad = ByteSlice(owner, valid.epoch, 0, 1);
+    let read = match slice_read(bad, 0) { Ok(v) => 0, Err(e) => layout_error(e) };
+    if (!read) { return 1; }
+    let write = match slice_write(bad, 0, 99) { Ok(v) => 0, Err(e) => layout_error(e) };
+    if (!write) { return 2; }
+    let src = match slice_copy(valid, bad) { Ok(v) => 0, Err(e) => layout_error(e) };
+    if (!src) { return 3; }
+    let dst = match slice_copy(bad, valid) { Ok(v) => 0, Err(e) => layout_error(e) };
+    if (!dst) { return 4; }
+    let alloc = match arena_alloc(owner, 1, 1) { Ok(v) => 0, Err(e) => layout_error(e) };
+    if (!alloc) { return 5; }
+    let reset = match arena_reset(owner) { Ok(v) => 0, Err(e) => layout_error(e) };
+    if (!reset) { return 6; }
+    return 0;
+}
+
+fn invalid_owners() -> ArenaError!i64 {
+    let pool = try arena_new(8);
+    let data = try arena_alloc(pool, 2, 1);
+    try slice_write(data, 0, 42);
+    try slice_write(data, 1, 65);
+    let tail = try subslice(data, 1, 1);
+    if (rejected(Arena(pool.storage, 1), tail)) { return 11; }
+    if (rejected(Arena(pool.storage, 9223372036854775807), tail)) { return 12; }
+    if (rejected(Arena(pool.storage, 0 - 1), tail)) { return 13; }
+    if (rejected(Arena(0, 1), tail)) { return 14; }
+    if (rejected(Arena(9, 1), tail)) { return 15; }
+    let short = bytes_new(7);
+    if (rejected(Arena(short, 8), tail) || bytes_len(short) != 7) { return 16; }
+    let corrupt = try arena_new(8);
+    store64(corrupt.storage, 0, 0 - 1);
+    if (rejected(corrupt, tail) || load64(corrupt.storage, 0) != 0 - 1) { return 17; }
+    if (arena_used(pool) != 2 || try slice_read(data, 0) != 42) { return 18; }
+    if (try slice_read(tail, 0) != 65) { return 19; }
+    return 0;
+}
+
+fn main() -> i64 := match invalid_owners() { Ok(status) => status, Err(e) => 100 };

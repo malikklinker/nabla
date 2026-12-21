@@ -7,7 +7,7 @@ fn register_binary(symbols: i64) -> i64 {
     if (!starts("Binary") || word(at(6))) { fail("expected Binary"); }
     advance(6);
     require(60);
-    let concrete = read_type(load64(symbols,0));
+    let concrete = read_type(type_table(symbols));
     require(62);
     if (!starts("using") || word(at(5))) { fail("expected using"); }
     advance(5);
@@ -18,7 +18,7 @@ fn register_binary(symbols: i64) -> i64 {
         diag_range(start,end);
         fail("unregistered Binary implementation");
     }
-    let signatures = load64(symbols,8);
+    let signatures = signature_table(symbols);
     let signature = load64(symbols,slot + 32);
     if (load64(symbols,slot) != 2 || symbol_type(symbols,slot) != concrete ||
         load64(signatures,signature) || load64(signatures,signature + 16) ||
@@ -28,7 +28,7 @@ fn register_binary(symbols: i64) -> i64 {
         diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
         fail("wrong Binary implementation signature");
     }
-    let entries = load64(symbols,80);
+    let entries = binary_entries(symbols);
     var pos = 0;
     while (pos < bytes_len(entries)) {
         if (load64(entries,pos + 8) == slot) {
@@ -51,7 +51,7 @@ fn choose_binary(symbols: i64, concrete: i64, start: i64, end: i64, forward: i64
     let explicit = starts("using") && !word(at(5));
     if (explicit) { advance(5); }
     if (!explicit && forward && load64(symbols,88)) { return load64(symbols,88); }
-    let entries = load64(symbols,80);
+    let entries = binary_entries(symbols);
     var pos = 0;
     var chosen = 0;
     // Delayed specialization may see registrations after this call.

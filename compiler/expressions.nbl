@@ -62,7 +62,7 @@ fn find_arm(tree: i64, subject: i64, index: i64) -> i64 {
 }
 
 fn read_arm(symbols: i64, tree: i64, subject: i64) -> i64 {
-    let types = load64(symbols,0);
+    let types = type_table(symbols);
     let tag = expr_type(tree,subject);
     let start = cursor();
     let variant = pattern(types,tag);
@@ -110,7 +110,7 @@ fn check_arms(tree: i64, subject: i64) -> i64 {
 
 fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
     if (depth > 256) { fail("expression nesting limit"); }
-    let types = load64(symbols,0);
+    let types = type_table(symbols);
     let start = cursor();
     if (at(0) == 124) { fail("escaping closure"); }
     var left = 0;
@@ -174,7 +174,12 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         require(41);
     }
     if (!left && layout_keyword()) {
-        let value = layout_query(types);
+        let sized = starts("size_of");
+        var value = layout_query(types);
+        if (sized && take(44)) {
+            let count_node = parse(symbols,tree,1,depth + 1);
+            value = array_size(tree,count_node,value);
+        }
         left = node(tree,15,start,cursor() + 1);
         store64(tree,left + 24,value);
         require(41);
@@ -209,7 +214,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         var concrete = 0;
         if (slot && kind <= 250 && !nominal) {
             let info = load64(symbols,slot + 32);
-            if (load64(load64(symbols,8),info)) {
+            if (load64(signature_table(symbols),info)) {
                 if (!take(60)) {
                     diag_range(start,end);
                     fail("expected explicit type argument");
@@ -217,11 +222,11 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                 let forward = load64(symbols,64) && matches_identifier(load64(symbols,64));
                 concrete = argument_type(symbols);
                 var method = 0;
-                if (load64(load64(symbols,8),info) < 0) {
+                if (load64(signature_table(symbols),info) < 0) {
                     method = choose_binary(symbols,concrete,start,end,forward);
                 }
                 require(62);
-                callback = load64(load64(symbols,8),info + 8) < 0;
+                callback = load64(signature_table(symbols),info + 8) < 0;
                 if (!callback) { instance = specialize(symbols,slot,concrete,start,end,method); }
             }
         }
@@ -254,7 +259,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                 }
                 if (instance) {
                     store64(tree,left + 24,0 - instance);
-                    store64(tree,left + 56,load64(load64(symbols,56),instance + 16));
+                    store64(tree,left + 56,load64(instance_queue(symbols),instance + 16));
                 }
                 if (callback) {
                     store64(tree,left,14);
@@ -300,7 +305,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                             } else {
                                 if (slot) {
                                     let signature = load64(symbols,slot + 32);
-                                    let params = load64(symbols,8);
+                                    let params = signature_table(symbols);
                                     expected = substitute(load64(params,signature + 32 + count * 16),concrete);
                                     if (expected != expr_type(tree,arg)) {
                                         let annotation = load64(params,signature + 40 + count * 16);

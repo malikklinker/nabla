@@ -18,7 +18,7 @@ fn argument_type(symbols: i64) -> i64 {
         advance(after_name() - cursor());
         return load64(symbols,72);
     }
-    return read_type(load64(symbols,0));
+    return read_type(type_table(symbols));
 }
 
 fn substitute(declared: i64, concrete: i64) -> i64 {
@@ -40,9 +40,9 @@ fn callee(start: i64, end: i64) -> i64 {
 // Queue records are (function slot, concrete type, result, call start, end, evidence slot).
 // Reserve before lowering any body so direct recursion reuses its entry.
 fn specialize(symbols: i64, slot: i64, concrete: i64, start: i64, end: i64, method: i64) -> i64 {
-    let work = load64(symbols,56);
-    let types = load64(symbols,0);
-    let signatures = load64(symbols,8);
+    let work = instance_queue(symbols);
+    let types = type_table(symbols);
+    let signatures = signature_table(symbols);
     let signature = load64(symbols,slot + 32);
     var id = 1;
     while (id < bytes_len(work)) {

@@ -46,6 +46,34 @@ fn constant_value(tree: i64, id: i64, depth: i64) -> i64 {
     return fail("runtime dependency in comptime");
 }
 
+// The bootstrap subset has no division. Read the count from bit 62
+// down, keeping size = width * the prefix processed so far. Check each
+// step before doubling, since a wrapped product could look valid.
+fn array_size(tree: i64, count_node: i64, width: i64) -> i64 {
+    var count = constant_value(tree,count_node,0);
+    if (count < 0) {
+        diag_range(load64(tree,count_node + 8),load64(tree,count_node + 16));
+        return fail("negative array count");
+    }
+    var size = 0;
+    var bits = 63;
+    while (bits > 0) {
+        var extra = 0;
+        if (count >= 4611686018427387904) {
+            count = count - 4611686018427387904;
+            extra = width;
+        }
+        if (size > 9223372036854775807 - size - extra) {
+            diag_range(load64(tree,count_node + 8),load64(tree,count_node + 16));
+            return fail("type layout overflow");
+        }
+        size = size + size + extra;
+        count = count + count;
+        bits = bits - 1;
+    }
+    return size;
+}
+
 fn layout_query(types: i64) -> i64 {
     let offset = starts("offset_of");
     let alignment = starts("align_of");

@@ -29,7 +29,8 @@ product    = atom, { "*", atom } ;
 atom       = { "!" | "try" }, ( integer | constant | name | call | constructor | match | "(", expression, ")" ),
              { ".", name } ;
 constant   = "comptime", "(", expression, ")"
-           | ( "size_of" | "align_of" ), "(", typename, ")"
+           | "size_of", "(", typename, [ ",", expression ], ")"
+           | "align_of", "(", typename, ")"
            | "offset_of", "(", typename, ",", name, ")" ;
 match      = "match", expression, "{", arm, { ",", arm }, [ "," ], "}" ;
 constructor = name, ".", name, [ "(", expression, ")" ] ;

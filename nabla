@@ -13,9 +13,30 @@ compile_c() {
         -include "$root/bootstrap/runtime.h" "$source" -o "$output"
 }
 
+# Build the last seed-compatible compiler in isolation with its own runtime.
+build_previous() {
+    local revision=3a57e06e4de44c6a064645fbe8495dfc5d7f517e
+    local digest=68d10a612604d784991f23eee290ee45d1c2b35cfe10ed4ea6ac483f57015f7b
+    local old="$tmp/previous"
+    if ! git -C "$root" cat-file -e "$revision^{commit}" 2>/dev/null; then
+        echo "Missing bootstrap commit $revision. Use a full Git checkout." >&2
+        exit 1
+    fi
+    mkdir "$old"
+    git -C "$root" archive "$revision" nabla compiler bootstrap tools | tar -x -C "$old"
+    "$old/nabla" build "$old/compiler/main.nbl" -o "$tmp/seed"
+    python3 "$old/tools/modules.py" "$old/compiler/main.nbl" |
+        "$tmp/seed" > "$tmp/previous.c"
+    (cd "$tmp" && echo "$digest  previous.c" | sha256sum -c -)
+}
+
 build_compiler() {
     python3 "$root/tools/modules.py" "$root/compiler/main.nbl" > "$tmp/compiler.nbl"
-    rustc --edition=2021 "$root/bootstrap/seed.rs" -o "$tmp/seed"
+    if (( previous )); then
+        build_previous >&2
+    else
+        rustc --edition=2021 "$root/bootstrap/seed.rs" -o "$tmp/seed"
+    fi
     "$tmp/seed" < "$tmp/compiler.nbl" > "$tmp/first.c"
     compile_c "$tmp/first.c" "$tmp/first"
     "$tmp/first" < "$tmp/compiler.nbl" > "$tmp/second.c"
@@ -34,9 +55,15 @@ translate() {
 }
 
 usage() {
-    echo 'usage: ./nabla lsp | test | bootstrap --verify | {check|run|emit-c} FILE | build FILE -o OUTPUT' >&2
+    echo 'usage: ./nabla [--previous] lsp | test | bootstrap --verify | {check|run|emit-c} FILE | build FILE -o OUTPUT' >&2
     exit 2
 }
+
+previous=0
+if [[ ${1:-} == --previous ]]; then
+    previous=1
+    shift
+fi
 
 case "${1:-}" in
     lsp)
@@ -60,6 +87,7 @@ case "${1:-}" in
         source tests/native/check.sh
         source tests/storage/check.sh
         source tests/arena/check.sh
+        source tests/vector/check.sh
         python3 tests/modules/test_modules.py "$tmp/second"
         source tests/types/check.sh
         source tests/comptime/check.sh

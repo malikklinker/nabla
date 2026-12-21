@@ -48,10 +48,10 @@ fn skip_template() -> i64 {
 }
 
 fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64) -> i64 {
-    let types = load64(symbols,0);
+    let types = type_table(symbols);
     let count = load64(symbols,slot);
     store64(symbols,24,result);
-    let buffering = bytes_len(load64(symbols,56));
+    let buffering = bytes_len(instance_queue(symbols));
     if (buffering) { stage(1); }
     emit_type(types,result);
     emit(" ");
@@ -84,10 +84,10 @@ fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64)
 // Restore only declarations visible before this template, plus itself.
 // Saved bindings keep the original source spans even for imported bodies.
 fn instantiate(symbols: i64, tree: i64) -> i64 {
-    let work = load64(symbols,56);
+    let work = instance_queue(symbols);
     if (bytes_len(work) <= 1) { return 0; }
     let frame = bytes_new(0);
-    let signatures = load64(symbols,8);
+    let signatures = signature_table(symbols);
     var id = 1;
     while (id < bytes_len(work)) {
         let slot = load64(work,id);

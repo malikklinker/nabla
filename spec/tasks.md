@@ -15,8 +15,14 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 | B7 | Done | Typed errors and cleanup | Inject read and parse failures. Release every acquired resource exactly once |
 | B8 | Done | [Explicit specialization, immediate callbacks and Binary](specialization.md) | Specialize map, reject ambiguous evidence and escaping captures |
 | B9 | B7, B8 | References, slices, regions, allocators and unsafe pointers | Reject stale arena borrow. Run two simultaneous allocations. Audit unchecked paths |
-| B10 | B8 | Compile-time expressions and reflection | Compute array layout and reject a compile-time read from stdin |
+| B10 | Done | [Constant expressions and hosted layout](comptime.md) | Compute array layout and reject a compile-time read from stdin |
 | B11 | B9, B10 | stdlib and compiler migration | Replace seed byte intrinsics where practical. Rebuild through the previous compiler and compare conformance |
+
+## Remaining bootstrap work
+
+- B9 has a [hosted arena](arena.md) with checked generations and owner validation. Rejecting a stale borrow before C emission, exclusive references, regions and unsafe access rules remain open.
+- B11 can now [rebuild through a pinned compiler](../docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler). The [i64 vector](vector.md) supports checked stacks. Compiler table accessors in compiler/symbols.nbl preserve the existing shared buffer layout. The compiler still uses raw handles.
+- Next, test a typed table record through the pinned route. Preserve shared identities when copying a template frame. A deep copy would hide pending instantiations from the outer compiler. Switch the default bootstrap route before committing syntax beyond the Rust seed.
 
 The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Keep it as a separate reference for the native subset.
 

@@ -47,7 +47,7 @@ fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
     let start = cursor();
     if ((starts("try") && !word(at(3))) || resolve(symbols) <= 251) {
         let ignored = expression(symbols,tree,0 - 1);
-        if (is_result(load64(symbols,0),ignored)) {
+        if (is_result(type_table(symbols),ignored)) {
             diag_range(start,cursor());
             fail("unhandled result");
         }
@@ -83,7 +83,7 @@ fn check_reads(symbols: i64, scope: i64) -> i64 {
 
 fn block(symbols: i64, tree: i64, result: i64, depth: i64) -> i64 {
     if (depth > 256) { fail("block nesting limit"); }
-    let stack = load64(symbols,16);
+    let stack = defer_stack(symbols);
     let mark = bytes_len(stack);
     let scope = bytes_len(symbols);
     require(123);

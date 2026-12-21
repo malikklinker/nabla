@@ -31,6 +31,6 @@ fn unwind(stack: i64, until: i64) -> i64 {
 
 fn reset_tree(symbols: i64, tree: i64) -> i64 {
     bytes_resize(tree,16);
-    store64(tree,0,load64(symbols,0));
+    store64(tree,0,type_table(symbols));
     return store64(tree,8,symbols);
 }

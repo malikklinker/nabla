@@ -23,5 +23,9 @@ fn main() -> i64 {
     show(offset_of(Packet, data));
     show(offset_of(Packet, end));
     show(comptime(offset_of(Packet, end) + size_of(Point)));
+    show(size_of(Point, 2 + 1));
+    show(comptime(size_of(Packet, align_of(Data))));
+    show(size_of(Data, 0));
+    show(size_of(i64, 1152921504606846975));
     return 0;
 }

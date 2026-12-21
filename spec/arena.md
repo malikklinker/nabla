@@ -29,6 +29,10 @@ This prints A. A subslice aliases its parent. Passing a slice by value copies th
 
 ## Trust boundary and verification
 
-Checks run at access time. Callers must use library-issued values and avoid direct operations on the backing buffer. Public constructors and raw host intrinsics can bypass this discipline. The compiler has no static borrow check, exclusive mutable reference, device lifetime or concurrency rule here. The next ownership test should reject a reset followed by a read of an earlier slice before code generation.
+Allocation, reset and slice operations check the owner before mutating data. They return `InvalidLayout` for a handle outside the eight hosted slots, an out-of-range capacity, a missing or truncated header, a negative stored generation or a payload longer than the declared capacity. For example, after allocating two bytes in `pool`, a read through a view with owner `Arena(pool.storage, 1)` fails even at index zero. For a valid owner, slice checks test the generation first, then the view against the used payload and the requested range against the view.
 
-Run `./nabla test` to compare both compiler generations against the [trace](../tests/arena/trace.nbl) and [integer and byte-copy model](../tests/arena/model.py). Generated C for the arena revision of compiler/main.nbl has SHA-256 `9cc43155bd677921a19fa2e90a31d0c35ddae6d52168d2459204785fa3156f85` on the documented bootstrap host.
+Use only library-issued arenas and slices. An unissued handle inside the slot range still triggers E002 when queried. `arena_used` is a raw length query that requires a valid arena. The header stores only the generation, so the library cannot authenticate a plausible replacement capacity, distinguish allocation boundaries within the payload or stop callers from forging an epoch. Direct buffer writes can invalidate these checks.
+
+Checks run at access time. The compiler has no static borrow check, exclusive mutable reference, device lifetime or concurrency rule here. The next ownership test should reject a reset followed by a read of an earlier slice before code generation.
+
+Run `./nabla test` to compare both compiler generations against the [trace](../tests/arena/trace.nbl), [malformed owner cases](../tests/arena/invalid.nbl) and [integer and byte-copy model](../tests/arena/model.py). Generated C for the arena revision of compiler/main.nbl has SHA-256 `9cc43155bd677921a19fa2e90a31d0c35ddae6d52168d2459204785fa3156f85` on the documented bootstrap host.

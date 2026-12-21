@@ -2,11 +2,11 @@ module exits;
 use lower;
 
 fn register_defer(symbols: i64, tree: i64) -> i64 {
-    let stack = load64(symbols,16);
+    let stack = defer_stack(symbols);
     let slot = bytes_len(stack);
     reset_tree(symbols,tree);
     let call = parse(symbols,tree,1,0);
-    if (load64(tree,call) != 3 || is_result(load64(symbols,0),expr_type(tree,call))) {
+    if (load64(tree,call) != 3 || is_result(type_table(symbols),expr_type(tree,call))) {
         diag_range(load64(tree,call + 8),load64(tree,call + 16));
         fail("defer requires an infallible function call");
     }
@@ -28,8 +28,8 @@ fn register_defer(symbols: i64, tree: i64) -> i64 {
 }
 
 fn exit_value(symbols: i64, tree: i64, result: i64, failed: i64) -> i64 {
-    let types = load64(symbols,0);
-    let stack = load64(symbols,16);
+    let types = type_table(symbols);
+    let stack = defer_stack(symbols);
     let fallible = is_result(types,result);
     if (failed && !fallible) { fail("fail requires a fallible function"); }
     var expected = result;
