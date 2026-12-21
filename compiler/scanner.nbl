@@ -1,0 +1,77 @@
+module scanner;
+// Nabla seed compiler. Read stdin, stream C to stdout.
+// at(0) is the next byte, at(1) is one byte of lookahead.
+fn digit(c: i64) -> i64 {
+    return c >= 48 && c <= 57;
+}
+
+fn letter(c: i64) -> i64 {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn word(c: i64) -> i64 {
+    return letter(c) || digit(c);
+}
+
+fn skip() -> i64 {
+    while (at(0) == 32 || at(0) == 9 || at(0) == 10 || at(0) == 13 || starts("//")) {
+        if (starts("//")) {
+            while (at(0) >= 0 && at(0) != 10 && at(0) != 12) { step(); }
+        } else { step(); }
+    }
+    return 0;
+}
+
+fn advance(count: i64) -> i64 {
+    var i = 0;
+    while (i < count) {
+        step();
+        i = i + 1;
+    }
+    return skip();
+}
+
+fn take(c: i64) -> i64 {
+    if (at(0) != c) { return 0; }
+    advance(1);
+    return 1;
+}
+
+fn require(c: i64) -> i64 {
+    if (!take(c)) { fail("expected delimiter"); }
+    return 0;
+}
+
+fn name() -> i64 {
+    if (!letter(at(0))) { fail("expected name"); }
+    emit("n_");
+    while (word(at(0))) {
+        put(at(0));
+        step();
+    }
+    return skip();
+}
+
+fn integer() -> i64 {
+    if (at(0) == 48 && digit(at(1))) { fail("leading zero"); }
+    var value = 0;
+    while (digit(at(0))) {
+        let d = at(0) - 48;
+        if (value > 922337203685477580 || (value == 922337203685477580 && d > 7)) {
+            fail("integer exceeds i64");
+        }
+        value = value * 10 + d;
+        step();
+    }
+    return 0;
+}
+
+fn text_arg() -> i64 {
+    if (at(0) != 34) { fail("expected text literal"); }
+    step();
+    while (at(0) != 34) {
+        if (at(0) < 32 || at(0) > 126 || at(0) == 92) { fail("invalid text"); }
+        step();
+    }
+    return step();
+}

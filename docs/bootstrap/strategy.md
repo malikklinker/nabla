@@ -1,6 +1,6 @@
 # Bootstrap chain
 
-1. Rust translates the trusted [compiler source](../../compiler/main.nbl) to first.c. The seed rewrites tokens and typed signatures. It does not parse arbitrary user programs.
+1. The Python loader expands imports starting at `compiler/main.nbl`. Rust translates the trusted [compiler source](../../compiler/main.nbl) to first.c. The seed rewrites tokens and typed signatures. It does not parse arbitrary user programs.
 2. GCC builds the first compiler with [runtime.h](../../bootstrap/runtime.h). This is a Nabla program implementing its own scanner, expression and statement parsing, and C emission.
 3. The first compiler translates its own source to second.c. GCC builds the second compiler, used by the CLI.
 4. The second compiler translates the same source to third.c. Compare second.c and third.c byte for byte. Both executables run the conformance corpus.
@@ -9,6 +9,12 @@ The runtime supplies byte input, bounded storage, output, diagnostics and progra
 
 ## Reproduction
 
-On Linux x86-64 with Rust 1.85.1 and GCC 14.2.0, run `./nabla test` then `./nabla emit-c compiler/main.nbl | sha256sum`. The generated C digest for the expression tree revision is `7e5f53ad741595a8f76d5bdd5c7e5ee2756aa48d7873db12be8f1f184074e7a3`. Record the Git revision and versions when comparing results. A source change can legitimately change this digest. The fixed point compares generations of the same source.
+On Linux x86-64 with Rust 1.85.1 and GCC 14.2.0, run `./nabla test` then `./nabla emit-c compiler/main.nbl | sha256sum`. The generated C digest for the module revision is `78ba50ea65af2329af3cc3f36bdcfe71cde763bc67aca721506dd6dc1dc0a096`. Record the Git revision and versions when comparing results. A source change can legitimately change this digest. The fixed point compares generations of the same source.
 
 See the [task graph](../../spec/tasks.md) for extension rules and remaining milestones.
+
+## Compiler modules
+
+Follow the imports from main through statements, lower, expressions, types, symbols and scanner. The scanner handles byte input. Symbols stores source spans and signature offsets. Types emits distinct C structs for records and enum tags. Expressions checks nominal IDs while parsing. Lower emits positional initializers and a switch for exhaustive matches. Statements checks local bindings, assignments and returns. Main parses function signatures and coordinates top-level declarations.
+
+The seed translator still reads a single expanded stream and only supports the older implementation subset. Keep compiler code within that subset until a previous-stage release can bootstrap newer constructs. Applications can use records and match today.

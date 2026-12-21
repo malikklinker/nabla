@@ -1,0 +1,110 @@
+module lower;
+use expressions;
+
+fn temp(id: i64) -> i64 {
+    emit("t");
+    return decimal(id);
+}
+
+// Emit inside the expression's own dynamic scope, including loop tests.
+// GNU statement expressions sequence effects without hoisting skipped calls.
+fn lower(tree: i64, id: i64, depth: i64) -> i64 {
+    if (depth > 256) { fail("expression nesting limit"); }
+    let tag = load64(tree,id);
+    let start = load64(tree,id + 8);
+    let end = load64(tree,id + 16);
+    let payload = load64(tree,id + 24);
+    let child = load64(tree,id + 32);
+    span(start,end);
+    if (tag == 1 || tag == 2 || tag == 4) {
+        if (tag == 2) { emit("n_"); }
+        source_slice(start,end);
+        if (tag == 1) { emit("LL"); }
+        return 0;
+    }
+    if (tag == 9) {
+        emit("(");
+        lower(tree,child,depth + 1);
+        emit(").f");
+        decimal(payload);
+        return 0;
+    }
+    if (tag == 10) {
+        emit("(T"); decimal(expr_type(tree,id)); emit("){");
+        decimal(payload); emit("}");
+        return 0;
+    }
+    if (tag == 11) {
+        // A switch evaluates its subject once and runs only the selected arm.
+        emit("({ ");
+        let result = expr_type(tree,id);
+        if (result) { emit("T"); decimal(result); } else { emit("I"); }
+        emit(" "); temp(id); emit("; switch ((");
+        lower(tree,child,depth + 1);
+        emit(").tag) { ");
+        var arm = load64(tree,child + 40);
+        while (arm) {
+            span(load64(tree,arm + 8),load64(tree,arm + 16));
+            emit("case "); decimal(load64(tree,arm + 24));
+            emit(": "); temp(id); emit(" = ");
+            lower(tree,load64(tree,arm + 32),depth + 1);
+            emit("; break; ");
+            arm = load64(tree,arm + 40);
+        }
+        emit("default: abort(); } "); temp(id); emit("; })");
+        return 0;
+    }
+    if (tag == 3 || tag == 8) {
+        var arg = child;
+        let bind = child != 0 && load64(tree,child) != 4;
+        if (bind) {
+            emit("({ ");
+            while (arg != 0) {
+                emit("__auto_type "); temp(arg); emit(" = ");
+                lower(tree,arg,depth + 1);
+                emit("; ");
+                arg = load64(tree,arg + 40);
+            }
+        }
+        if (tag == 8) {
+            emit("(T"); decimal(expr_type(tree,id)); emit("){");
+        } else {
+            emit("n_"); source_slice(start,payload); emit("(");
+        }
+        arg = child;
+        while (arg != 0) {
+            if (bind) { temp(arg); }
+            else { lower(tree,arg,depth + 1); }
+            arg = load64(tree,arg + 40);
+            if (arg != 0) { emit(", "); }
+        }
+        if (tag == 8) { emit("}"); } else { emit(")"); }
+        if (bind) { emit("; })"); }
+        return 0;
+    }
+    if (tag == 5 || tag == 6) {
+        emit("(");
+        if (tag == 6) { emit("(I)!"); }
+        emit("(");
+        lower(tree,child,depth + 1);
+        emit("))");
+        return 0;
+    }
+    let right = load64(tree,child + 40);
+    emit("({ I "); temp(child); emit(" = ");
+    lower(tree,child,depth + 1);
+    emit("; (I)("); temp(child); emit(" ");
+    source_slice(payload,load64(tree,id + 48));
+    emit(" ");
+    lower(tree,right,depth + 1);
+    emit("); })");
+    return 0;
+}
+
+fn expression(symbols: i64, tree: i64, expected: i64) -> i64 {
+    bytes_resize(tree,8);
+    let root = parse(symbols,tree,1,0);
+    if (expected >= 0) { check_type(tree,root,expected); }
+    lower(tree,root,0);
+    return expr_type(tree,root);
+}

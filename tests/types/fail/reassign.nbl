@@ -1,0 +1,8 @@
+type Span { start: i64, end: i64 }
+type Range { start: i64, end: i64 }
+
+fn main() -> i64 {
+    var span = Span(1, 2);
+    span = Range(3, 4);
+    return span.end;
+}

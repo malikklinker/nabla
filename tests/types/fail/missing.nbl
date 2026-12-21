@@ -1,0 +1,6 @@
+enum Color { Red, Blue }
+
+fn main() -> i64 {
+    let color = Color.Red;
+    return match color { Color.Red => 1 };
+}

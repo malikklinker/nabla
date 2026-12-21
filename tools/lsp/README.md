@@ -1,6 +1,6 @@
 # Nabla language server
 
-From a trusted checkout, run `./nabla lsp` or give your editor the absolute path to the driver with argument `lsp`. The driver builds the compiler once. Restart the server after changing the compiler itself. Requirements match the bootstrap build plus Python 3.6 or newer. No extra Python packages are needed.
+From a trusted checkout, run `./nabla lsp` or give your editor the absolute path to the driver with argument `lsp`. The driver builds the compiler once. Restart the server after changing the compiler itself. Requirements match the bootstrap build plus Python 3.8 or newer. No extra Python packages are needed.
 
 ## Neovim 0.11+
 
@@ -21,7 +21,11 @@ Open a file containing `fn main() -> i64 := 1`. The missing semicolon should pro
 
 ## Scope
 
-The server negotiates full text synchronization and publishes versioned diagnostics for open and changed documents. Closing clears them. Each check passes the unsaved buffer directly to the second-generation frontend on stdin. Generated C is discarded. No program from the editor is linked or executed. The frontend currently stops at the first error and accepts up to 1 MiB. Checks run sequentially with a five-second timeout. GCC-only diagnostics are unavailable.
+The server negotiates full text synchronization and publishes versioned diagnostics for open and changed documents. Closing clears them. Each check passes the unsaved buffer with resolved imports to the second-generation frontend on stdin. Generated C is discarded. No program from the editor is linked or executed. The frontend currently stops at the first error and accepts up to 1 MiB. Checks run sequentially with a five-second timeout. GCC-only diagnostics are unavailable.
+
+A local file can import saved siblings with `use lib;`. Other URI schemes and remote authorities cannot read imports. Each check uses the latest text of the document being checked and reads its dependencies from disk. Save dependency changes and edit or reopen the importing file to refresh it. Only a document declaring `module name;` may omit `main` in the editor.
+
+The 1 MiB limit covers the whole import graph. Selection ranges and diagnostics use the open document's coordinates. A compiler error within an imported file marks the corresponding direct `use` and reports the dependency filename and zero-based byte offset. Errors at a file boundary can point into the next file when the parser consumes whitespace across the boundary.
 
 GitHub Linguist reads `.gitattributes` to highlight Nabla as Rust. Local editors manage highlighting separately. VS Code can use `"files.associations": {"*.nbl": "rust"}` for temporary coloring, though this may activate Rust tooling. A client for the Nabla server should select files by extension if using that association.
 

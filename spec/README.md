@@ -4,13 +4,37 @@ The [grammar](grammar.ebnf) describes the first self-hosting subset. Treat examp
 
 ## Current rules
 
-- One ASCII module. Spaces, tabs, LF and CR separate tokens. Two slashes start a comment to LF. Identifiers are case sensitive. Avoid keywords and runtime names as identifiers.
+- ASCII identifiers. Spaces, tabs, LF and CR separate tokens. Two slashes start a comment to LF. Identifiers are case sensitive. Avoid keywords as identifiers. Locals may hide a runtime intrinsic. Top-level names may not.
 - Define functions before use. Direct recursion works. The seed permits up to 250 parameters per function. Every path should return an integer. A program defines exactly one zero-argument main. Its low eight result bits become the process status.
 - Blocks introduce local scopes. Bindings require initializers. Use let for immutable values and var for reassignment. The compiler rejects shadowing any live binding, redeclaring runtime names and reading a name in its own initializer. A nested name becomes available for reuse after its block ends. Parameters are passed by value.
 - Decimal literals range from 0 through 9223372036854775807. Write subtraction for negative values. Binary arithmetic on i64 wraps in two's complement on the supported GCC host. Operators associate left within each binary level. Comparisons and logical operations yield 0 or 1. Only zero is false. Logical AND and OR short-circuit left to right.
 - Evaluate binary operands and call arguments exactly once, left to right, except for a skipped right operand of && or ||. A while condition runs again before each iteration. All expression results use i64, including comparisons. For example, pair(mark(65), mark(66)) must print AB if mark writes and returns its argument. Direct C call emission previously allowed BA.
 - Runtime input is buffered on first use, up to 1 MiB through EOF. at(k) reads a byte relative to the cursor or returns negative one outside the input. step() advances unless at EOF. starts("text") checks a prefix. emit("text") and put(byte) write stdout. These mutation and output calls return zero. fail("reason") reports E001 with the zero-based byte offset and exits 1. IO failure or oversized input exits 74. Text literals have no escapes.
-- check includes C compilation and linking. Scanner and parser errors use E001. E001 includes the current one-based line and byte column, an excerpt and a caret. LF advances the line and each tab counts as one byte. Name lookup, call arity and immutable bindings are checked in Nabla. Missing returns and some invalid expressions still rely on GCC diagnostics on generated C. Warnings treated as errors can reject unused locals. The parser accepts some syntax outside the grammar and does not enforce every source restriction. Use trusted sources only.
+- check compiles the generated C to an object. Running or building also links it. Scanner and parser errors use E001. E001 includes the current one-based line and byte column, an excerpt and a caret. LF advances the line and each tab counts as one byte. Name lookup, call arity and immutable bindings are checked in Nabla. Missing returns and some invalid expressions still rely on GCC diagnostics on generated C. Warnings treated as errors can reject unused locals. The parser accepts some syntax outside the grammar and does not enforce every source restriction. Use trusted sources only.
+
+## Modules and nominal types
+
+```nabla
+// shapes.nbl
+module shapes;
+type Span { start: i64, end: i64 }
+enum Edge { Start, End }
+fn get(s: Span, edge: Edge) -> i64 {
+    return match edge { Edge.Start => s.start, Edge.End => s.end };
+}
+```
+
+```nabla
+// main.nbl
+use shapes;
+fn main() -> i64 := get(Span(3, 7), Edge.End) - 7;
+```
+
+The optional module label identifies a library for check and the LSP. Executables require a zero-parameter main returning i64. Imports precede declarations. The shared Python loader maps `use math.shapes;` to `math/shapes.nbl` relative to the importing file. It visits dependencies first in source order, includes each path once and rejects cycles, missing files, traversal and symlink components with E003. The combined input including separators must fit in 1 MiB. Labels are descriptive. File paths determine identity. Imported and transitive declarations share one scope without private names or aliases. Duplicate declarations fail. The Rust seed consumes the same expanded compiler source.
+
+Records require one or more named fields with previously declared types. Constructors take arguments in field order. Use dot access for projections. Reassign a whole mutable value to replace it. Recursive layouts, field mutation and named constructor arguments are future work. Two declarations with identical layouts are distinct. Locals infer types from their initializers. Parameters and results have explicit types. Operators and conditions still require i64.
+
+Enums have one or more payload-free variants. Qualify each variant with its type name. A match is an expression. Evaluate its subject once, require exactly one arm per variant and evaluate only the selected arm. All arms must agree on their result type. There are no wildcards, guards or payload bindings yet.
 
 ## Compiler storage
 
@@ -18,14 +42,14 @@ See [the byte buffer ABI](storage.md) for the checked storage intrinsics. The co
 
 ## Expression lowering
 
-The precedence parser allocates a tree per expression in a second bounded buffer. Nodes record half-open UTF-8 byte spans, children and operator locations. Groups keep their own spans. The buffer is reused after lowering. The current limits are 18,724 nodes per expression and depth 256 below the root. Resource limits are bootstrap constraints.
+The precedence parser allocates a tree per expression in a second bounded buffer. Nodes record half-open UTF-8 byte spans, children and operator locations. Groups keep their own spans. The buffer is reused after lowering. The current limits are 16,383 nodes per expression and depth 256 below the root. Resource limits are bootstrap constraints.
 
 Generated GNU C11 uses statement expressions to bind arguments in order and save each binary left operand before evaluating its right. Keep the right operand of a logical operator inside the condition. Hoisting it would change the behavior of `0 && fail("unreachable")`. Expression spans survive as `/*@start:end*/` comments and can be requested separately by the language server.
 
 ## Target 0.1 syntax, pending implementation
 
 ```nabla
-module scan
+module scan;
 use std.alloc.Arena;
 
 pub type Span { start: usize, end: usize }

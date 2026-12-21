@@ -1,0 +1,12 @@
+enum Color { Red, Blue }
+
+fn observe(color: Color) -> Color {
+    put(63);
+    return color;
+}
+
+fn main() -> i64 {
+    var color = Color.Red;
+    color = Color.Blue;
+    return match observe(color) { Color.Red => put(82), Color.Blue => put(66) };
+}

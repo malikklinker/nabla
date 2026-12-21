@@ -4,6 +4,25 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from modules import ModuleError, parse_header, resolve
+
+
+def local_path(uri):
+    """Allow sibling lookup only for absolute, local file URIs."""
+    try:
+        parts = urlsplit(uri)
+        path = unquote(parts.path, errors="strict")
+    except ValueError:
+        return None
+    if (parts.scheme != "file" or parts.netloc.lower() not in ("", "localhost")
+            or parts.query or parts.fragment or not path.startswith("/")
+            or path.startswith("//") or "\x00" in path or ".." in Path(path).parts):
+        return None
+    return Path(path)
 
 
 def position(source, offset):
@@ -14,14 +33,20 @@ def position(source, offset):
             "character": len(line.encode("utf-16-le")) // 2}
 
 
-def analyze(compiler, text):
+def analyze(compiler, text, uri=""):
     source = text.encode("utf-8")
     offset = 0
     code = "frontend"
     try:
-        result = subprocess.run([compiler], input=source, stdout=subprocess.DEVNULL,
+        ranges = []
+        combined, prefix = resolve(local_path(uri), source, ranges)
+        env = dict(os.environ, NABLA_REPORT_SPANS="1")
+        env.pop("NABLA_LIBRARY", None)
+        if parse_header(source)[1] is not None:
+            env["NABLA_LIBRARY"] = "1"
+        result = subprocess.run([compiler], input=combined, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, timeout=5,
-                                env=dict(os.environ, NABLA_REPORT_SPANS="1"))
+                                env=env)
         lines = result.stderr.decode("utf-8", errors="replace").splitlines()
         spans = []
         first = ""
@@ -30,16 +55,30 @@ def analyze(compiler, text):
             if not match:
                 first = line
                 break
-            spans.append(tuple(map(int, match.groups())))
+            start, end = map(int, match.groups())
+            if prefix <= start <= end <= prefix + len(source):
+                spans.append((start - prefix, end - prefix))
         if result.returncode == 0:
             return [], (source, spans)
         # Centralize the compatibility adapter until the frontend emits structured spans.
         match = re.fullmatch(r"(E\d+) byte (\d+)(?: \([^)]*\))?: (.*)", first)
         if match:
             code, byte, message = match.groups()
-            offset = min(int(byte), len(source))
+            byte = int(byte)
+            if byte >= prefix:
+                offset = min(byte - prefix, len(source))
+            else:
+                # Publish on the importing buffer only. Include the separator
+                # in the search so an error at dependency EOF maps correctly.
+                for start, end, path, use in ranges:
+                    if start <= byte <= end:
+                        offset = use
+                        message = f"{path.name} byte {byte - start}: {message}"
+                        break
         else:
             message = first or "Nabla frontend failed"
+    except ModuleError as error:
+        code, offset, message = "E003", error.offset, str(error)
     except subprocess.TimeoutExpired:
         message = "Nabla frontend timed out"
     start = position(source, offset)
@@ -148,7 +187,7 @@ def serve(compiler):
             else:
                 text = doc["text"]
             versions[uri] = version
-            diagnostics, documents[uri] = analyze(compiler, text)
+            diagnostics, documents[uri] = analyze(compiler, text, uri)
             report.update(version=version, diagnostics=diagnostics)
         send(sys.stdout.buffer, {"method": "textDocument/publishDiagnostics", "params": report})
 

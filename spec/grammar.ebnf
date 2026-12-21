@@ -1,8 +1,12 @@
 (* Executable bootstrap subset. Terminals are case sensitive. *)
-program    = function, { function } ;
-function   = "fn", name, "(", [ param, { ",", param } ], ")", "->", "i64",
+program    = [ "module", name, ";" ], { "use", name, { ".", name }, ";" },
+             { record | enumeration | function } ;
+record     = "type", name, "{", param, { ",", param }, [ "," ], "}" ;
+enumeration = "enum", name, "{", name, { ",", name }, [ "," ], "}" ;
+typename   = "i64" | name ;
+function   = "fn", name, "(", [ param, { ",", param } ], ")", "->", typename,
              ( block | ":=", expression, ";" ) ;
-param      = name, ":", "i64" ;
+param      = name, ":", typename ;
 block      = "{", { statement }, "}" ;
 statement  = ("let" | "var"), name, "=", expression, ";"
            | name, "=", expression, ";"
@@ -16,7 +20,10 @@ equality   = comparison, { ("==" | "!="), comparison } ;
 comparison = sum, { ("<" | ">" | "<=" | ">="), sum } ;
 sum        = product, { ("+" | "-"), product } ;
 product    = atom, { "*", atom } ;
-atom       = { "!" }, ( integer | name | call | "(", expression, ")" ) ;
+atom       = { "!" }, ( integer | name | call | match | "(", expression, ")" ),
+             { ".", name } ;
+match      = "match", expression, "{", arm, { ",", arm }, [ "," ], "}" ;
+arm        = name, ".", name, "=>", expression ;
 call       = name, "(", [ expression, { ",", expression } ], ")"
            | ("starts" | "emit" | "fail"), "(", text, ")" ;
 name       = letter, { letter | digit } ;

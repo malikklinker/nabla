@@ -127,6 +127,17 @@ I n_bytes_set(I handle, I index, I value) {
 }
 
 // Source spans use half-open byte offsets. Never copy past the input.
+I n_source_byte(I offset) {
+    read_input();
+    if (offset < 0 || (uint64_t)offset >= length) return -1;
+    return input[offset];
+}
+
+I n_library_mode(void) {
+    const char *mode = getenv("NABLA_LIBRARY");
+    return mode && strcmp(mode, "1") == 0;
+}
+
 I n_cursor(void) { return (I)pos; }
 
 // The LSP reads the optional side channel, never generated C or string literals.

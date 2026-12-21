@@ -1,0 +1,16 @@
+type Span { start: i64, end: i64 }
+type Pair { left: Span, right: Span }
+enum Side { Left, Right }
+
+fn select_span(pair: Pair, side: Side) -> Span {
+    return match side { Side.Left => pair.left, Side.Right => pair.right };
+}
+
+fn main() -> i64 {
+    let pair = Pair(Span(65, 66), Span(67, 68));
+    let left = select_span(pair, Side.Left);
+    let right = select_span(pair, Side.Right);
+    put(left.start);
+    put(right.end);
+    return 0;
+}
