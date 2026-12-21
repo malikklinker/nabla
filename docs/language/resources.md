@@ -21,3 +21,5 @@ using allocator = &mut scratch {
 Try one function body parameterized by an IO implementation. Compare blocking, suspended and deterministic test execution. Surface potential suspension, cancellation and captures even if callers need no async-specific signature. A scoped task borrowing an arena must finish or complete cancellation before release. Test one failing sibling while another owns a buffer.
 
 **Open.** Which handles can cross threads? How is progress guaranteed when a blocking operation runs in a worker pool? How should cancellation interact with cleanup and the [error policy](errors.md)? Keep task scheduling independent of permission to reorder arithmetic.
+
+See the [ownership experiment](../research/ownership.md) for the proposed foundation interface and checked arena traces.
