@@ -79,12 +79,21 @@ PYTHON
                 exit 1
             fi
         done
+        translate "$compiler" <(sed 's/array_size(/size_of(/g' "$dir/specialized.nbl")
+        "$tmp/program" </dev/null > "$tmp/actual"
+        diff -u "$tmp/specialized.expected" "$tmp/actual"
         translate "$compiler" "$tmp/chain.nbl"
         "$tmp/program" </dev/null
         translate "$compiler" "$tmp/fold.nbl"
         "$tmp/program" </dev/null > "$tmp/fold.actual"
         diff -u "$tmp/fold.expected" "$tmp/fold.actual"
         reject_constant E102 "$overflow fn main() -> i64 := 0;"
+        reject_constant E102 'fn main() -> i64 := size_of(i64, 0 - 1);'
+        reject_constant E102 'fn main() -> i64 := size_of(i64, 1152921504606846976);'
+        reject_constant E102 'fn main() -> i64 := size_of(i64, 2305843009213693952);'
+        reject_constant E102 'type P { x: i64, y: i64 } fn main() -> i64 := size_of(P, 576460752303423488);'
+        reject_constant E100 'fn main() -> i64 := size_of(i64, 0 && at(0));'
+        reject_constant E100 'fn main() -> i64 { let n = 2; return size_of(i64, n); }'
         reject_constant E100 'const N = 0 && at(0); fn main() -> i64 := 0;' 'at(0)'
         reject_constant E010 'const N = Later; const Later = 1; fn main() -> i64 := N;'
         reject_constant E012 'const Count = Count + 1; fn main() -> i64 := 0;' Count

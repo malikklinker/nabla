@@ -19,7 +19,9 @@ int main(void) {
         sizeof(Point), _Alignof(Point), offsetof(Point, x), offsetof(Point, y),
         sizeof(Flag), sizeof(Data), _Alignof(Data),
         sizeof(Packet), _Alignof(Packet), offsetof(Packet, data), offsetof(Packet, end),
-        offsetof(Packet, end) + sizeof(Point)
+        offsetof(Packet, end) + sizeof(Point),
+        sizeof(Point[3]), sizeof(Packet[_Alignof(Data)]),
+        0, INT64_MAX - (INT64_MAX % sizeof(int64_t))
     };
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i)
         printf("%zu\n", values[i]);

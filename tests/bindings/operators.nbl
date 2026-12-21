@@ -1,0 +1,15 @@
+module operators;
+
+fn operation(x: i64, y: i64) -> i64 := x + y;
+impl Binary<i64> using operation;
+
+fn pair<T: Binary>(x: T, y: T) -> T := combine(x, y);
+fn inferred(x: i64, y: i64) -> i64 := pair<i64>(x, y);
+
+fn operation2(x: i64, y: i64) -> i64 := x * y;
+impl Binary<i64> using operation2;
+
+fn triple<T: Binary>(x: T, y: T, z: T) -> T {
+    let partial = pair<T>(x, y);
+    return combine(partial, z);
+}

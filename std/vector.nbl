@@ -1,0 +1,48 @@
+module vector;
+
+// The first word holds the shared length. Copies see the same stack.
+type I64Vector { storage: i64 }
+enum VectorError { Bounds, Full }
+
+fn vector_new() -> I64Vector := I64Vector(bytes_new(8));
+fn vector_len(vec: I64Vector) -> i64 := load64(vec.storage, 0);
+
+// One 1 MiB buffer holds 131072 words, including the length.
+fn vector_push(vec: I64Vector, value: i64) -> VectorError!i64 {
+    let index = vector_len(vec);
+    if (index >= 131071) { fail VectorError.Full; }
+    bytes_resize(vec.storage, 8 + (index + 1) * 8);
+    store64(vec.storage, 8 + index * 8, value);
+    store64(vec.storage, 0, index + 1);
+    return index;
+}
+
+// Check before scaling. A large untrusted index can wrap to a valid offset.
+fn vector_offset(vec: I64Vector, index: i64) -> VectorError!i64 {
+    if (index < 0 || index >= vector_len(vec)) { fail VectorError.Bounds; }
+    return 8 + index * 8;
+}
+
+fn vector_get(vec: I64Vector, index: i64) -> VectorError!i64 {
+    let offset = try vector_offset(vec, index);
+    return load64(vec.storage, offset);
+}
+
+fn vector_set(vec: I64Vector, index: i64, value: i64) -> VectorError!i64 {
+    let offset = try vector_offset(vec, index);
+    return store64(vec.storage, offset, value);
+}
+
+// Restore a saved length at scope exit.
+fn vector_truncate(vec: I64Vector, length: i64) -> VectorError!i64 {
+    if (length < 0 || length > vector_len(vec)) { fail VectorError.Bounds; }
+    bytes_resize(vec.storage, 8 + length * 8);
+    return store64(vec.storage, 0, length);
+}
+
+fn vector_pop(vec: I64Vector) -> VectorError!i64 {
+    let index = vector_len(vec) - 1;
+    let value = try vector_get(vec, index);
+    try vector_truncate(vec, index);
+    return value;
+}

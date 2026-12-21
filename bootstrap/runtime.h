@@ -146,6 +146,7 @@ static const struct {
     {"cannot assign to let", "E013", "Change `let` to `var` at the binding to allow reassignment."},
     {"runtime dependency in comptime", "E100", "Use literals, layout queries and pure integer operators, or evaluate this expression at runtime."},
     {"offset_of requires a record", "E101", "Pass a record type and one of its field names."},
+    {"negative array count", "E102", "Supply a nonnegative constant element count."},
     {"type layout overflow", "E102", "Reduce the array length or the number or size of fields in this type."},
     {"negative array length", "E103", "Use a nonnegative constant element count."},
     {"stale arena borrow", "E110", "Use the slice before resetting its arena or allocate a new slice after reset."},

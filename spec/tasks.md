@@ -18,8 +18,16 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 | B10 | Done | [Compile-time expressions and reflection](comptime.md) | Compute array layout and reject a compile-time read from stdin |
 | B11 | B9, B10 | [Shared scanner operations and previous-stage rebuild](../docs/bootstrap/strategy.md#previous-stage-rebuild), bundled std imports and stdlib migration | Replace seed byte intrinsics where practical. Rebuild through the previous compiler and compare conformance |
 
+## Remaining bootstrap work
+
+- B9 has a [hosted arena](arena.md) with checked generations and owner validation. The compiler rejects known stale borrows and supports lexical regions. General lifetime analysis, exclusive references and unsafe access rules remain open.
+- B11 uses a [frozen compiler](../docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler) by default. Compiler state, symbol headers, individual bindings and expression nodes have declared layouts. The compiler imports [std.names](names.md). Raw handles remain. [Vectors](vector.md), [text views](text.md) and [interned strings](interner.md) are available to clients.
+- [Binding tests](../tests/bindings/check.sh) cover scope reuse, imported specializations, full name pools and diagnostic spans. Binary registrations share storage with signatures.
+- [Signatures and parameters](../compiler/signatures.nbl), specialization records, type headers and members, tree headers and deferred calls now use named layouts. The native suite checks the last of 250 parameters with two Binary implementations.
+- Next, separate type checking from C emission. The compiler still replays template bodies and emits C while processing declarations.
+
 The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Keep it as a separate reference for the native subset.
 
 ## Bootstrap evolution
 
-Until the seed is frozen, keep compiler source inside the intersection of the Rust translator and current Nabla grammar. Add syntax to the compiler and fixtures before using it in compiler source. Preserve a reproducible previous-stage release before moving beyond the Rust translator. Never patch generated C to make the fixed point pass.
+Keep current compiler source compatible with the frozen Nabla compiler. Add syntax to the compiler and fixtures before using it in compiler source. Verify both stages before advancing the pin. Never patch generated C to make the fixed point pass.

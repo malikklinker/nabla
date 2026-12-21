@@ -87,6 +87,8 @@ checks. The pass does not infer effects across functions or prove reachability.
 
 ## Trust boundary and verification
 
+Allocation, reset and slice operations check the owner before mutating data. They return `InvalidLayout` for a handle outside the eight hosted slots, an out-of-range capacity, a missing or truncated header, a negative stored generation or a payload longer than the declared capacity. For example, after allocating two bytes in `pool`, a read through a view with owner `Arena(pool.storage, 1)` fails even at index zero. For a valid owner, slice checks test the generation first, then the view against the used payload and the requested range against the view.
+
 The hosted library opts into these operation names and effects with the exact
 first line `// @nabla-arena-v1`. The loader preserves that comment when it masks
 module headers. The compiler associates effects with declarations in that file,
@@ -96,9 +98,6 @@ Removing it disables this static check. The compiler uses the unused tail of the
 bounded signature buffer for the per-function event log. The Rust seed still
 only translates compiler code and does not check user borrows.
 
-Runtime generation and bounds checks remain in place. Callers must use
-library-issued values and avoid direct operations on the backing buffer.
-Public constructors and raw host intrinsics can bypass this discipline.
 Exclusive references, device lifetimes and concurrency remain open.
 
 The [borrow tests](../tests/arena/borrow.sh) compare successful output and
@@ -110,4 +109,6 @@ and stale assignments. The [then](../tests/arena/borrow-fail/allocated-then.nbl)
 and [else](../tests/arena/borrow-fail/allocated-else.nbl) cases diagnose
 stale allocations on the only continuing arm.
 
-Run `./nabla test` to compare both compiler generations against the [trace](../tests/arena/trace.nbl) and [integer and byte-copy model](../tests/arena/model.py). Generated C for the arena revision of compiler/main.nbl has SHA-256 `9cc43155bd677921a19fa2e90a31d0c35ddae6d52168d2459204785fa3156f85` on the documented bootstrap host.
+The public constructors allow forged views. Use only library-issued arenas and slices. An unissued handle inside the slot range still triggers E002 when queried. `arena_used` is a raw length query that requires a valid arena. The header stores only the generation, so the library cannot authenticate a plausible replacement capacity, distinguish allocation boundaries within the payload or stop callers from forging an epoch. Direct buffer writes can invalidate these checks.
+
+Run `./nabla test` to compare both compiler generations against the [trace](../tests/arena/trace.nbl), [malformed owner cases](../tests/arena/invalid.nbl) and [integer and byte-copy model](../tests/arena/model.py). Generated C for the arena revision of compiler/main.nbl has SHA-256 `9cc43155bd677921a19fa2e90a31d0c35ddae6d52168d2459204785fa3156f85` on the documented bootstrap host.

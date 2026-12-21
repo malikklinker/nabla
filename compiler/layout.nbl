@@ -3,9 +3,11 @@ use types;
 
 // Consume the 63 nonnegative count bits most significant first. The seed
 // has no division or shifts. Size is width times the prefix consumed so far.
-fn array_bytes(width: i64, count: i64, start: i64, end: i64) -> i64 {
+fn array_bytes(width: i64, count: i64, start: i64, end: i64, array: i64) -> i64 {
     if (count < 0) {
         diag_range(start,end);
+        // Keep the original negative-count diagnostic for size_of(T, n).
+        if (!array) { return fail("negative array count"); }
         return fail("negative array length");
     }
     let high = 4611686018427387904;

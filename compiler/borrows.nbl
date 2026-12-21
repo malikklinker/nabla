@@ -6,7 +6,7 @@ fn arena_module() -> i64 {
 }
 
 // Only declarations in the marked hosted library supply these effects.
-// Ordinary signatures have a spare word at +24 (templates store bindings).
+// Ordinary signatures use Signature.saved for the effect instead of template bindings.
 fn arena_effect() -> i64 {
     if (starts("region_alloc") && !word(at(12))) { return 7; }
     if (starts("region_ref") && !word(at(10))) { return 7; }
@@ -28,28 +28,30 @@ fn arena_effect() -> i64 {
 // a scoped log of triples (binding slot, origin, reset location). A fresh
 // arena points to itself, a slice points to its arena, and aliases refer
 // directly to the original event. A reset records its arena and source.
+type BorrowEvent { slot: i64, origin: i64, reset: i64 }
+
 fn borrow_event(log: i64, slot: i64, origin: i64, reset: i64) -> i64 {
     let event = bytes_len(log);
-    bytes_resize(log,event + 24);
-    store64(log,event,slot);
-    store64(log,event + 8,origin);
-    store64(log,event + 16,reset);
+    bytes_resize(log,event + size_of(BorrowEvent));
+    store64(log,event + offset_of(BorrowEvent,slot),slot);
+    store64(log,event + offset_of(BorrowEvent,origin),origin);
+    store64(log,event + offset_of(BorrowEvent,reset),reset);
     return event;
 }
 
 fn local_origin(symbols: i64, slot: i64) -> i64 {
-    let log = load64(symbols,8);
+    let log = signature_table(symbols);
     var event = bytes_len(log);
-    while (event > load64(symbols,112)) {
-        event = event - 24;
-        if (load64(log,event) == slot) { return load64(log,event + 8); }
+    while (event > load64(symbols,offset_of(SymbolHeader,borrow_base))) {
+        event = event - size_of(BorrowEvent);
+        if (load64(log,event + offset_of(BorrowEvent,slot)) == slot) { return load64(log,event + offset_of(BorrowEvent,origin)); }
     }
     return 0;
 }
 
 fn ungroup(tree: i64, id: i64) -> i64 {
     var node_id = id;
-    while (load64(tree,node_id) == 5) { node_id = load64(tree,node_id + 32); }
+    while (load64(tree,node_id + offset_of(ExprNode,tag)) == 5) { node_id = load64(tree,node_id + offset_of(ExprNode,child)); }
     return node_id;
 }
 
@@ -57,22 +59,22 @@ fn ungroup(tree: i64, id: i64) -> i64 {
 // explicitly matched results, retain the library's dynamic checks.
 fn borrow_origin(tree: i64, id: i64) -> i64 {
     let value = ungroup(tree,id);
-    let tag = load64(tree,value);
-    if (tag == 2 || tag == 13) { return load64(tree,value + 24); }
+    let tag = load64(tree,value + offset_of(ExprNode,tag));
+    if (tag == 2 || tag == 13) { return load64(tree,value + offset_of(ExprNode,payload)); }
     return 0;
 }
 
 fn check_slice(log: i64, tree: i64, arg: i64) -> i64 {
     let view = borrow_origin(tree,arg);
     if (view <= 0) { return 0; }
-    let owner = load64(log,view + 8);
+    let owner = load64(log,view + offset_of(BorrowEvent,origin));
     var event = bytes_len(log);
-    while (event > view + 24) {
-        event = event - 24;
-        let reset = load64(log,event + 16);
-        if (reset && !load64(log,event) && load64(log,event + 8) == owner) {
+    while (event > view + size_of(BorrowEvent)) {
+        event = event - size_of(BorrowEvent);
+        let reset = load64(log,event + offset_of(BorrowEvent,reset));
+        if (reset && !load64(log,event + offset_of(BorrowEvent,slot)) && load64(log,event + offset_of(BorrowEvent,origin)) == owner) {
             let name_id = ungroup(tree,arg);
-            diag_range(load64(tree,name_id + 8),load64(tree,name_id + 16));
+            diag_range(load64(tree,name_id + offset_of(ExprNode,start)),load64(tree,name_id + offset_of(ExprNode,end)));
             diag_related(reset,reset + 11);
             fail("stale arena borrow");
         }
@@ -86,8 +88,8 @@ fn check_escape(symbols: i64, tree: i64, root: i64, destination: i64) -> i64 {
     let origin = borrow_origin(tree,root);
     if (origin < 0 && destination < 0 - origin) {
         let slot = 0 - origin;
-        diag_range(load64(tree,root + 8),load64(tree,root + 16));
-        diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
+        diag_range(load64(tree,root + offset_of(ExprNode,start)),load64(tree,root + offset_of(ExprNode,end)));
+        diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
         fail("escaping region borrow");
     }
     return 0;
@@ -97,7 +99,7 @@ fn check_escape(symbols: i64, tree: i64, root: i64, destination: i64) -> i64 {
 // projection produces an unknown value. Copies retain their original event.
 fn assign_origin(symbols: i64, slot: i64, origin: i64) -> i64 {
     if (origin || local_origin(symbols,slot)) {
-        borrow_event(load64(symbols,8),slot,origin,0);
+        borrow_event(signature_table(symbols),slot,origin,0);
     }
     return 0;
 }
@@ -105,15 +107,15 @@ fn assign_origin(symbols: i64, slot: i64, origin: i64) -> i64 {
 // The condition and body may see a different assignment on the back edge.
 // Forget mutable facts before checking either. Immutable aliases survive.
 fn enter_loop(symbols: i64) -> i64 {
-    let log = load64(symbols,8);
+    let log = signature_table(symbols);
     let end = bytes_len(log);
-    var event = load64(symbols,112);
+    var event = load64(symbols,offset_of(SymbolHeader,borrow_base));
     while (event < end) {
-        let slot = load64(log,event);
-        if (slot > 0 && load64(symbols,slot) == 254) {
+        let slot = load64(log,event + offset_of(BorrowEvent,slot));
+        if (slot > 0 && symbol_kind(symbols,slot) == 254) {
             assign_origin(symbols,slot,0);
         }
-        event = event + 24;
+        event = event + size_of(BorrowEvent);
     }
     return 0;
 }
@@ -121,8 +123,8 @@ fn enter_loop(symbols: i64) -> i64 {
 fn last_write(log: i64, begin: i64, end: i64, slot: i64) -> i64 {
     var event = end;
     while (event > begin) {
-        event = event - 24;
-        if (load64(log,event) == slot) { return event; }
+        event = event - size_of(BorrowEvent);
+        if (load64(log,event + offset_of(BorrowEvent,slot)) == slot) { return event; }
     }
     return 0;
 }
@@ -133,8 +135,8 @@ fn last_write(log: i64, begin: i64, end: i64, slot: i64) -> i64 {
 fn toggle_arm(log: i64, begin: i64, end: i64) -> i64 {
     var event = begin;
     while (event < end) {
-        store64(log,event,0 - 1 - load64(log,event));
-        event = event + 24;
+        store64(log,event + offset_of(BorrowEvent,slot),0 - 1 - load64(log,event + offset_of(BorrowEvent,slot)));
+        event = event + size_of(BorrowEvent);
     }
     return 0;
 }
@@ -144,8 +146,8 @@ fn toggle_arm(log: i64, begin: i64, end: i64) -> i64 {
 fn leave_scope(log: i64, begin: i64, scope: i64) -> i64 {
     var event = begin;
     while (event < bytes_len(log)) {
-        if (load64(log,event) >= scope) { store64(log,event,0); }
-        event = event + 24;
+        if (load64(log,event + offset_of(BorrowEvent,slot)) >= scope) { store64(log,event + offset_of(BorrowEvent,slot),0); }
+        event = event + size_of(BorrowEvent);
     }
     return 0;
 }
@@ -156,21 +158,21 @@ fn leave_scope(log: i64, begin: i64, scope: i64) -> i64 {
 fn park_range(log: i64, mark: i64, begin: i64, end: i64, scope: i64) -> i64 {
     var event = begin;
     while (event < end) {
-        let slot = load64(log,event);
-        let owner = load64(log,event + 8);
-        let reset = load64(log,event + 16);
+        let slot = load64(log,event + offset_of(BorrowEvent,slot));
+        let owner = load64(log,event + offset_of(BorrowEvent,origin));
+        let reset = load64(log,event + offset_of(BorrowEvent,reset));
         if (reset && owner < mark) {
-            store64(log,event,0 - 1);
+            store64(log,event + offset_of(BorrowEvent,slot),0 - 1);
         } else {
-            if (slot > 0 && slot < scope && !last_write(log,event + 24,end,slot)) {
-                store64(log,event,0 - slot);
-                if (owner >= mark) { store64(log,event + 8,0); }
+            if (slot > 0 && slot < scope && !last_write(log,event + size_of(BorrowEvent),end,slot)) {
+                store64(log,event + offset_of(BorrowEvent,slot),0 - slot);
+                if (owner >= mark) { store64(log,event + offset_of(BorrowEvent,origin),0); }
             } else {
-                store64(log,event,0);
-                store64(log,event + 16,0);
+                store64(log,event + offset_of(BorrowEvent,slot),0);
+                store64(log,event + offset_of(BorrowEvent,reset),0);
             }
         }
-        event = event + 24;
+        event = event + size_of(BorrowEvent);
     }
     return 0;
 }
@@ -179,20 +181,20 @@ fn park_range(log: i64, mark: i64, begin: i64, end: i64, scope: i64) -> i64 {
 // consuming its counterpart. Unpaired writes must agree with the incoming
 // value, which local_origin still sees because both arms are parked.
 fn merge_writes(symbols: i64, mark: i64, split: i64) -> i64 {
-    let log = load64(symbols,8);
+    let log = signature_table(symbols);
     var event = bytes_len(log);
     while (event > mark) {
-        event = event - 24;
-        let slot = load64(log,event);
-        if (slot < 0 && !load64(log,event + 16)) {
+        event = event - size_of(BorrowEvent);
+        let slot = load64(log,event + offset_of(BorrowEvent,slot));
+        if (slot < 0 && !load64(log,event + offset_of(BorrowEvent,reset))) {
             var other = 0;
             if (event >= split) { other = last_write(log,mark,split,slot); }
             var origin = 0;
             if (other) {
-                origin = load64(log,other + 8);
-                store64(log,other,0);
+                origin = load64(log,other + offset_of(BorrowEvent,origin));
+                store64(log,other + offset_of(BorrowEvent,slot),0);
             } else { origin = local_origin(symbols,0 - slot); }
-            if (load64(log,event + 8) != origin) { store64(log,event + 8,0); }
+            if (load64(log,event + offset_of(BorrowEvent,origin)) != origin) { store64(log,event + offset_of(BorrowEvent,origin),0); }
         }
     }
     return 0;
@@ -201,8 +203,8 @@ fn merge_writes(symbols: i64, mark: i64, split: i64) -> i64 {
 fn reset_in_arm(log: i64, begin: i64, end: i64, owner: i64) -> i64 {
     var event = begin;
     while (event < end) {
-        if (load64(log,event + 16) && load64(log,event + 8) == owner) { return 1; }
-        event = event + 24;
+        if (load64(log,event + offset_of(BorrowEvent,reset)) && load64(log,event + offset_of(BorrowEvent,origin)) == owner) { return 1; }
+        event = event + size_of(BorrowEvent);
     }
     return 0;
 }
@@ -212,27 +214,27 @@ fn reset_in_arm(log: i64, begin: i64, end: i64, owner: i64) -> i64 {
 fn join_arms(log: i64, mark: i64, split: i64, yes: i64, no: i64) -> i64 {
     var event = split;
     while (event < bytes_len(log)) {
-        if (load64(log,event + 16) && !yes &&
-            !reset_in_arm(log,mark,split,load64(log,event + 8))) {
-            store64(log,event,0);
+        if (load64(log,event + offset_of(BorrowEvent,reset)) && !yes &&
+            !reset_in_arm(log,mark,split,load64(log,event + offset_of(BorrowEvent,origin)))) {
+            store64(log,event + offset_of(BorrowEvent,slot),0);
         }
-        event = event + 24;
+        event = event + size_of(BorrowEvent);
     }
     var out = mark;
     event = mark;
     while (event < bytes_len(log)) {
-        let slot = load64(log,event);
-        let reset = load64(log,event + 16);
+        let slot = load64(log,event + offset_of(BorrowEvent,slot));
+        let reset = load64(log,event + offset_of(BorrowEvent,reset));
         let keep_first = event < split && !yes && (!reset || no);
         let keep_second = event >= split && !no;
         if (slot && (keep_first || keep_second)) {
-            if (reset) { store64(log,out,0); }
-            else { store64(log,out,0 - slot); }
-            store64(log,out + 8,load64(log,event + 8));
-            store64(log,out + 16,reset);
-            out = out + 24;
+            if (reset) { store64(log,out + offset_of(BorrowEvent,slot),0); }
+            else { store64(log,out + offset_of(BorrowEvent,slot),0 - slot); }
+            store64(log,out + offset_of(BorrowEvent,origin),load64(log,event + offset_of(BorrowEvent,origin)));
+            store64(log,out + offset_of(BorrowEvent,reset),reset);
+            out = out + size_of(BorrowEvent);
         }
-        event = event + 24;
+        event = event + size_of(BorrowEvent);
     }
     return bytes_resize(log,out);
 }
@@ -241,12 +243,12 @@ fn join_arms(log: i64, mark: i64, split: i64, yes: i64, no: i64) -> i64 {
 // reset succeeded. A failed reset exits the function without a next use.
 fn try_origin(symbols: i64, tree: i64, operand: i64) -> i64 {
     let call = ungroup(tree,operand);
-    if (load64(tree,call) != 3) { return 0; }
-    let effect = 0 - load64(tree,call + 48);
+    if (load64(tree,call + offset_of(ExprNode,tag)) != 3) { return 0; }
+    let effect = 0 - load64(tree,call + offset_of(ExprNode,extra));
     if (effect <= 0) { return 0; }
-    let log = load64(symbols,8);
+    let log = signature_table(symbols);
     if (effect == 1) { return borrow_event(log,0,bytes_len(log),0); }
-    let arg = load64(tree,call + 32);
+    let arg = load64(tree,call + offset_of(ExprNode,child));
     if (!arg) { return 0; }
     if (effect == 7) { return borrow_origin(tree,arg); }
     if (effect > 7) { return 0; }
@@ -254,13 +256,13 @@ fn try_origin(symbols: i64, tree: i64, operand: i64) -> i64 {
         let owner = borrow_origin(tree,arg);
         if (!owner) { return 0; }
         if (effect == 2) { return borrow_event(log,0,owner,0); }
-        borrow_event(log,0,owner,load64(tree,call + 8));
+        borrow_event(log,0,owner,load64(tree,call + offset_of(ExprNode,start)));
         return 0;
     }
     let view = check_slice(log,tree,arg);
     if (effect == 4) { return view; }
-    if (effect == 6 && load64(tree,arg + 40)) {
-        check_slice(log,tree,load64(tree,arg + 40));
+    if (effect == 6 && load64(tree,arg + offset_of(ExprNode,sibling))) {
+        check_slice(log,tree,load64(tree,arg + offset_of(ExprNode,sibling)));
     }
     return 0;
 }

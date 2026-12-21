@@ -1,0 +1,32 @@
+use std.names;
+
+fn main() -> i64 {
+    let pool = names_new();
+    if (name_intern(pool, 0, 1) != 1) { return 1; }
+    while (at(0) >= 0 && !(starts("//Ar ") && at(5) == 66)) { step(); }
+    if (at(0) < 0) { return 2; }
+    let mark = cursor();
+    let p = mark + 2;
+    // Insert the later spelling first. A colliding entry goes at the head.
+    if (name_intern(pool, p + 6, p + 8) != p + 7) { return 3; }
+    if (name_intern(pool, p + 3, p + 5) != p + 4) { return 4; }
+    if (name_intern(pool, p, p + 2) != p + 7) { return 5; }
+    if (name_intern(pool, p + 9, p + 11) != p + 4) { return 6; }
+    if (name_intern(pool, p + 12, p + 15) != p + 13) { return 7; }
+    if (name_intern(pool, p, p) || name_intern(pool, 0 - 1, p) ||
+        name_intern(pool, p, 9223372036854775807)) { return 8; }
+
+    let full = names_new();
+    let first = p + 18;
+    var start = first;
+    var i = 0;
+    while (i < 40960) {
+        if (name_intern(full, start, start + 6) != start + 1) { return 9; }
+        start = start + 7;
+        i = i + 1;
+    }
+    if (name_intern(full, start, start + 6) != 0) { return 10; }
+    if (name_intern(full, start + 7, start + 13) != first + 1) { return 11; }
+    if (cursor() != mark) { return 12; }
+    return 0;
+}

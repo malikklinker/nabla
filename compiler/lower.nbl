@@ -17,11 +17,12 @@ fn result_temp(id: i64) -> i64 {
 // GNU statement expressions sequence effects without hoisting skipped calls.
 fn lower(tree: i64, id: i64, depth: i64) -> i64 {
     if (depth > 256) { fail("expression nesting limit"); }
-    let tag = load64(tree,id);
-    let start = load64(tree,id + 8);
-    let end = load64(tree,id + 16);
-    let payload = load64(tree,id + 24);
-    let child = load64(tree,id + 32);
+    let entry = read_node(tree,id);
+    let tag = entry.tag;
+    let start = entry.start;
+    let end = entry.end;
+    let payload = entry.payload;
+    let child = entry.child;
     span(start,end);
     if (tag == 15) { return emit_constant(payload); }
     if (tag == 1 || tag == 2 || tag == 4) {
@@ -32,21 +33,21 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
     }
     if (tag == 14) {
         // One evaluation, even for an unused or multiply referenced binder.
-        let stop = load64(tree,id + 48);
+        let stop = entry.extra;
         emit("({ const __auto_type n_"); source_slice(payload,stop); emit(" = ");
         lower(tree,child,depth + 1);
         emit("; (void)n_"); source_slice(payload,stop); emit("; ");
-        lower(tree,load64(tree,child + 40),depth + 1);
+        lower(tree,load64(tree,child + offset_of(ExprNode,sibling)),depth + 1);
         emit("; })");
         return 0;
     }
     if (tag == 13) {
-        let symbols = load64(tree,8);
+        let symbols = load64(tree,offset_of(TreeHeader,symbols));
         emit("({ __auto_type "); result_temp(id); emit(" = ");
         lower(tree,child,depth + 1);
         emit("; if ("); result_temp(id); emit(".tag) { ");
-        unwind(load64(symbols,16),0);
-        emit("return (T"); decimal(load64(symbols,24));
+        unwind(defer_stack(symbols),0);
+        emit("return (T"); decimal(load64(symbols,offset_of(SymbolHeader,result)));
         emit("){.tag=1, .f1="); result_temp(id); emit(".f1}; } ");
         result_temp(id); emit(".f0; })");
         return 0;
@@ -76,36 +77,36 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         emit(" "); result_temp(id); emit("; __auto_type "); temp(child); emit(" = ");
         lower(tree,child,depth + 1);
         emit("; switch ("); temp(child); emit(".tag) { ");
-        var arm = load64(tree,child + 40);
+        var arm = load64(tree,child + offset_of(ExprNode,sibling));
         while (arm) {
-            span(load64(tree,arm + 8),load64(tree,arm + 16));
-            emit("case "); decimal(load64(tree,arm + 24));
+            span(load64(tree,arm + offset_of(ExprNode,start)),load64(tree,arm + offset_of(ExprNode,end)));
+            emit("case "); decimal(load64(tree,arm + offset_of(ExprNode,payload)));
             emit(": { ");
-            let binder = load64(tree,arm + 48);
+            let binder = load64(tree,arm + offset_of(ExprNode,extra));
             if (binder) {
-                let stop = load64(tree,arm + 56);
+                let stop = load64(tree,arm + offset_of(ExprNode,result));
                 emit("const __auto_type n_"); source_slice(binder,stop);
-                emit(" = "); temp(child); emit(".f"); decimal(load64(tree,arm + 24));
+                emit(" = "); temp(child); emit(".f"); decimal(load64(tree,arm + offset_of(ExprNode,payload)));
                 emit("; (void)n_"); source_slice(binder,stop); emit("; ");
             }
             result_temp(id); emit(" = ");
-            lower(tree,load64(tree,arm + 32),depth + 1);
+            lower(tree,load64(tree,arm + offset_of(ExprNode,child)),depth + 1);
             emit("; break; } ");
-            arm = load64(tree,arm + 40);
+            arm = load64(tree,arm + offset_of(ExprNode,sibling));
         }
         emit("default: abort(); } "); result_temp(id); emit("; })");
         return 0;
     }
     if (tag == 3 || tag == 8) {
         var arg = child;
-        let bind = child != 0 && load64(tree,child) != 4;
+        let bind = child != 0 && load64(tree,child + offset_of(ExprNode,tag)) != 4;
         if (bind) {
             emit("({ ");
             while (arg != 0) {
                 emit("__auto_type "); temp(arg); emit(" = ");
                 lower(tree,arg,depth + 1);
                 emit("; ");
-                arg = load64(tree,arg + 40);
+                arg = load64(tree,arg + offset_of(ExprNode,sibling));
             }
         }
         if (tag == 8) {
@@ -117,7 +118,7 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         while (arg != 0) {
             if (bind) { temp(arg); }
             else { lower(tree,arg,depth + 1); }
-            arg = load64(tree,arg + 40);
+            arg = load64(tree,arg + offset_of(ExprNode,sibling));
             if (arg != 0) { emit(", "); }
         }
         if (tag == 8) { emit("}"); } else { emit(")"); }
@@ -132,11 +133,11 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         emit("))");
         return 0;
     }
-    let right = load64(tree,child + 40);
+    let right = load64(tree,child + offset_of(ExprNode,sibling));
     emit("({ I "); temp(child); emit(" = ");
     lower(tree,child,depth + 1);
     emit("; (I)("); temp(child); emit(" ");
-    source_slice(payload,load64(tree,id + 48));
+    source_slice(payload,entry.extra);
     emit(" ");
     lower(tree,right,depth + 1);
     emit("); })");

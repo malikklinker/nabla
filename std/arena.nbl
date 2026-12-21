@@ -14,8 +14,22 @@ fn arena_new(capacity: i64) -> ArenaError!Arena {
 
 fn arena_used(arena: Arena) -> i64 := bytes_len(arena.storage) - 8;
 
-fn arena_reset(arena: Arena) -> ArenaError!i64 {
+// Validate the hosted representation before touching the generation or
+// subtracting from capacity. The ABI cannot test issuance within slots 1..8.
+fn arena_epoch(arena: Arena) -> ArenaError!i64 {
+    if (arena.storage < 1 || arena.storage > 8 ||
+        arena.capacity < 0 || arena.capacity > 1048568) {
+        fail ArenaError.InvalidLayout;
+    }
+    let used = arena_used(arena);
+    if (used < 0 || used > arena.capacity) { fail ArenaError.InvalidLayout; }
     let epoch = load64(arena.storage, 0);
+    if (epoch < 0) { fail ArenaError.InvalidLayout; }
+    return epoch;
+}
+
+fn arena_reset(arena: Arena) -> ArenaError!i64 {
+    let epoch = try arena_epoch(arena);
     if (epoch == 9223372036854775807) { fail ArenaError.Retired; }
     store64(arena.storage, 0, epoch + 1);
     return bytes_resize(arena.storage, 8);
@@ -39,17 +53,18 @@ fn arena_alloc(arena: Arena, count: i64, alignment: i64) -> ArenaError!ByteSlice
     while (power < alignment) { power = power * 2; }
     if (power != alignment) { fail ArenaError.InvalidLayout; }
 
+    let epoch = try arena_epoch(arena);
     let used = arena_used(arena);
     var start = arena_floor(used, alignment);
     if (start < used) { start = start + alignment; }
     if (count > arena.capacity - start) { fail ArenaError.Exhausted; }
     bytes_resize(arena.storage, 8 + start + count);
-    return ByteSlice(arena, load64(arena.storage, 0), start, count);
+    return ByteSlice(arena, epoch, start, count);
 }
 
 // Subtract before adding to keep a hostile count or index from wrapping.
 fn slice_check(view: ByteSlice, start: i64, count: i64) -> ArenaError!i64 {
-    if (load64(view.owner.storage, 0) != view.epoch) { fail ArenaError.Stale; }
+    if (try arena_epoch(view.owner) != view.epoch) { fail ArenaError.Stale; }
     if (view.offset < 0 || view.length < 0 ||
         view.length > arena_used(view.owner) - view.offset) { fail ArenaError.Bounds; }
     if (start < 0 || count < 0 || count > view.length - start) { fail ArenaError.Bounds; }

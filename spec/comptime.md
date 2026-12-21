@@ -26,13 +26,14 @@ At module scope, `const Name = expression;` checks and folds an i64 initializer 
 
 Constants share the namespace of functions and types. A later declaration may use earlier constants, including imported ones. Forward references, self-references, shadowing and reassignment are errors. A generic body sees only constants in scope at its definition. Local `let` bindings are still runtime values.
 
-Substituting the folded value preserves result and effects because eligible initializers are pure and immutable. Allowing `const N = at(0);` would make the compiler depend on runtime input. E100 rejects it even in a skipped operand such as `0 && at(0)`. The Rust seed only translates compiler source, which does not use this declaration syntax.
+Substituting the folded value preserves result and effects because eligible initializers are pure and immutable. Allowing `const N = at(0);` would make the compiler depend on runtime input. E100 rejects it even in a skipped operand such as `0 && at(0)`. The Rust seed only translates the frozen compiler, which does not use this declaration syntax.
 
 ## Layout
 
 The queries also work outside comptime. Supply a concrete type visible at the query. All current hosted values have eight-byte alignment. An i64 occupies eight bytes. A record stores its fields in declaration order. A tagged enum contains an eight-byte tag followed by space for its largest payload, if any. A result uses the same representation. These rules describe the current GNU C host and make no promise for GPU storage layouts.
 
 - `size_of(Point)` yields 16.
+- `size_of(Point, 2 + 1)` yields 48.
 - `align_of(Point)` yields 8.
 - `offset_of(Point, y)` yields 8. E101 rejects a non-record owner.
 - `array_size(Point, 2 + 3)` yields 80. The element stride is the hosted size of Point.
@@ -45,7 +46,7 @@ The caller can supply a type declared after the generic function. An explicit ty
 
 ### Checked array byte counts
 
-`array_size(T, count)` takes a visible concrete type and a pure i64 constant expression. No explicit `comptime` is required. The count follows ordinary wrapping i64 expression rules. E100 rejects runtime dependencies even in skipped operands. A negative result reports E103. Zero elements occupy zero bytes.
+`array_size(T, count)` takes a visible concrete type and a pure i64 constant expression. No explicit `comptime` is required. The count follows ordinary wrapping i64 expression rules. E100 rejects runtime dependencies even in skipped operands. A negative result reports E103. Zero elements occupy zero bytes. The two-argument spelling `size_of(T, count)` uses the same rules and retains E102 for negative counts for compatibility.
 
 The compiler checks the final multiplication separately. It emits the exact byte count if it fits signed i64 and reports E102 otherwise. For example, `array_size(i64, 2305843009213693952)` is an error even though multiplying that length by eight with ordinary i64 arithmetic yields zero. Replacing ordinary multiplication with this query preserves the result only for nonnegative constant counts whose byte count fits. This query introduces no array values or storage.
 

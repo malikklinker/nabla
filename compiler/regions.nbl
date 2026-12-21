@@ -4,20 +4,20 @@ use exits;
 // Locate the ordinary unary hooks marked by the hosted library. A
 // same-named unmarked declaration cannot supply an implicit operation.
 fn region_hook(symbols: i64, effect: i64) -> i64 {
-    let log = load64(symbols,8);
+    let log = signature_table(symbols);
     var slot = bytes_len(symbols);
-    while (slot > 128) {
-        slot = slot - 40;
-        if (load64(symbols,slot) == 1) {
-            let signature = load64(symbols,slot + 32);
-            if (!load64(log,signature) && load64(log,signature + 24) == effect) { return slot; }
+    while (slot > size_of(SymbolHeader)) {
+        slot = slot - size_of(SymbolEntry);
+        if (symbol_kind(symbols,slot) == 1) {
+            let signature = symbol_detail(symbols,slot);
+            if (!signature_formal(log,signature) && load64(log,signature + offset_of(Signature,saved)) == effect) { return slot; }
         }
     }
     return 0;
 }
 
 fn region_param(symbols: i64, slot: i64) -> i64 {
-    return load64(load64(symbols,8),load64(symbols,slot + 32) + 32);
+    return parameter_at(signature_table(symbols),symbol_detail(symbols,slot),0).declared;
 }
 
 // Lower to an immutable binding initialized by try, followed by an
@@ -26,7 +26,7 @@ fn begin_region(symbols: i64, tree: i64, result: i64) -> i64 {
     let start = cursor();
     let open_slot = region_hook(symbols,8);
     let close_slot = region_hook(symbols,9);
-    let types = load64(symbols,0);
+    let types = type_table(symbols);
     let opened = symbol_type(symbols,open_slot);
     if (!open_slot || !close_slot || !is_result(types,opened) ||
         !is_result(types,result) || field_type(types,result,1) != field_type(types,opened,1) ||
@@ -43,23 +43,23 @@ fn begin_region(symbols: i64, tree: i64, result: i64) -> i64 {
     let allocator = parse(symbols,tree,1,0);
     check_type(tree,allocator,region_param(symbols,open_slot));
     let call = node(tree,3,start,cursor());
-    store64(tree,call + 24,load64(symbols,open_slot + 16));
-    store64(tree,call + 32,allocator);
-    store64(tree,call + 48,load64(symbols,open_slot + 8));
-    store64(tree,call + 56,opened);
+    store64(tree,call + offset_of(ExprNode,payload),symbol_end(symbols,open_slot));
+    store64(tree,call + offset_of(ExprNode,child),allocator);
+    store64(tree,call + offset_of(ExprNode,extra),symbol_start(symbols,open_slot));
+    store64(tree,call + offset_of(ExprNode,result),opened);
     let acquire = node(tree,13,start,cursor());
-    store64(tree,acquire + 32,call);
-    store64(tree,acquire + 56,field_type(types,opened,0));
+    store64(tree,acquire + offset_of(ExprNode,child),call);
+    store64(tree,acquire + offset_of(ExprNode,result),field_type(types,opened,0));
     emit("{ const __auto_type "); emit_name(symbols,slot); emit(" = ");
     lower(tree,acquire,0);
-    store64(symbols,slot,253);
-    store64(symbols,slot + 24,expr_type(tree,acquire));
-    borrow_event(load64(symbols,8),slot,0 - slot,0);
-    let stack = load64(symbols,16);
+    store64(symbols,slot + offset_of(SymbolEntry,kind),253);
+    store64(symbols,slot + offset_of(SymbolEntry,result),expr_type(tree,acquire));
+    borrow_event(signature_table(symbols),slot,0 - slot,0);
+    let stack = defer_stack(symbols);
     let entry = bytes_len(stack);
     emit("; __auto_type "); capture_name(entry,0); emit(" = "); emit_name(symbols,slot); emit("; ");
-    bytes_resize(stack,entry + 24);
-    store64(stack,entry,load64(symbols,close_slot + 8));
-    store64(stack,entry + 8,load64(symbols,close_slot + 16));
-    return store64(stack,entry + 16,1);
+    bytes_resize(stack,entry + size_of(DeferredCall));
+    store64(stack,entry + offset_of(DeferredCall,start),symbol_start(symbols,close_slot));
+    store64(stack,entry + offset_of(DeferredCall,end),symbol_end(symbols,close_slot));
+    return store64(stack,entry + offset_of(DeferredCall,count),1);
 }

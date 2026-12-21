@@ -1,5 +1,44 @@
 module symbols;
 use scanner;
+use std.names;
+
+// The symbol buffer starts with this header. Keep the three unused binding
+// fields contiguous so instantiation can copy the diagnostic as one range.
+type SymbolHeader {
+    types: i64, signatures: i64, cleanup: i64, result: i64,
+    unused_start: i64, unused_end: i64, unused_type: i64,
+    instances: i64, formal: i64, concrete: i64, names: i64,
+    implementation: i64, combine_alias: i64, binder: i64,
+    borrow_base: i64, arena: i64
+}
+
+type CompilerTables {
+    types: i64, signatures: i64, cleanup: i64, instances: i64, names: i64
+}
+
+type TreeHeader { types: i64, symbols: i64 }
+type CompilerState { symbols: i64, tree: i64, tables: CompilerTables }
+
+// Allocate once. Instantiation copies the header, sharing these handles
+// while keeping a private stack of name bindings for each template.
+fn new_compiler() -> CompilerState {
+    let symbols = bytes_new(size_of(SymbolHeader));
+    let tree = bytes_new(size_of(TreeHeader));
+    // The signature buffer begins with the Binary registration list head.
+    let tables = CompilerTables(bytes_new(0), bytes_new(size_of(i64)), bytes_new(0), bytes_new(0), names_new());
+    store64(symbols,offset_of(SymbolHeader, types),tables.types);
+    store64(symbols,offset_of(SymbolHeader, signatures),tables.signatures);
+    store64(symbols,offset_of(SymbolHeader, cleanup),tables.cleanup);
+    store64(symbols,offset_of(SymbolHeader, instances),tables.instances);
+    store64(symbols,offset_of(SymbolHeader, names),tables.names);
+    return CompilerState(symbols,tree,tables);
+}
+
+fn type_table(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, types)); }
+fn signature_table(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, signatures)); }
+fn defer_stack(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, cleanup)); }
+fn instance_queue(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, instances)); }
+fn name_table(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, names)); }
 
 fn intrinsic() -> i64 {
     if (starts("stage") && !word(at(5))) { return 1; }
@@ -33,31 +72,58 @@ fn intrinsic() -> i64 {
     return 255;
 }
 
-// Header offsets in bytes:
-// 0 types, 8 signatures, 16 cleanup, 24 return type, 32..48 first unused binding,
-// 56 specialization queue, 64 formal spelling, 72 concrete type, 80 registry,
-// 88 chosen implementation, 96 combine alias, 104 innermost callback binder,
-// 112 borrow log base, 120 hosted arena module flag.
-// Each following 40-byte record contains
-// kind, identifier start/end, nominal type ID, signature offset, local read
-// flag or folded integer value.
+// SymbolEntry records follow the header. The detail field holds the
+// signature offset for a function, read flag for a local, or folded
+// integer value for a module constant (kind 256).
 // Function arities 0..250, text builtin 251, pending initialization
-// 252, immutable 253, assignable 254, missing 255, module constant 256.
-// Types also use 250 and are distinguished by the type table.
-fn named_entry(symbols: i64) -> i64 {
-    if (load64(symbols,96) && starts("combine") && !word(at(7))) { return load64(symbols,96); }
-    let size = after_name() - cursor();
+// 252, immutable 253, assignable 254, missing 255. Types also use 250
+// and are distinguished by the type table.
+type SymbolEntry {
+    kind: i64, start: i64, end: i64, result: i64, detail: i64, name_id: i64
+}
+
+fn symbol_kind(symbols: i64, slot: i64) -> i64 {
+    return load64(symbols,slot + offset_of(SymbolEntry, kind));
+}
+
+fn symbol_start(symbols: i64, slot: i64) -> i64 {
+    return load64(symbols,slot + offset_of(SymbolEntry, start));
+}
+
+fn symbol_end(symbols: i64, slot: i64) -> i64 {
+    return load64(symbols,slot + offset_of(SymbolEntry, end));
+}
+
+fn symbol_detail(symbols: i64, slot: i64) -> i64 {
+    return load64(symbols,slot + offset_of(SymbolEntry, detail));
+}
+
+// The pool identifies spellings, never declarations. Reused spellings
+// still resolve against the current frame, from newest binding to oldest.
+fn lookup_binding(symbols: i64, key: i64, stop: i64) -> i64 {
+    let alias = load64(symbols,offset_of(SymbolHeader, combine_alias));
+    if (alias && starts("combine") && !word(at(7))) { return alias; }
     var slot = bytes_len(symbols);
-    while (slot > 128) {
-        slot = slot - 40;
-        let start = load64(symbols,slot + 8);
-        if (slot != load64(symbols,96) && load64(symbols,slot + 16) - start == size) {
-            var i = 0;
-            while (i < size && source_byte(start + i) == at(i)) { i = i + 1; }
-            if (i == size) { return slot; }
+    while (slot > size_of(SymbolHeader)) {
+        slot = slot - size_of(SymbolEntry);
+        if (slot != alias && load64(symbols,slot + offset_of(SymbolEntry,name_id)) == key) {
+            if (key) { return slot; }
+            // Full pool. Compare uninterned names by their original bytes.
+            let start = symbol_start(symbols,slot);
+            let size = stop - cursor();
+            if (symbol_end(symbols,slot) - start == size) {
+                var i = 0;
+                while (i < size && source_byte(start + i) == at(i)) { i = i + 1; }
+                if (i == size) { return slot; }
+            }
         }
     }
     return 0;
+}
+
+fn named_entry(symbols: i64) -> i64 {
+    let stop = after_name();
+    return lookup_binding(symbols,name_intern(name_table(symbols),cursor(),stop),stop);
 }
 
 fn layout_keyword() -> i64 {
@@ -68,10 +134,12 @@ fn layout_keyword() -> i64 {
 fn bind_name(symbols: i64, kind: i64) -> i64 {
     if (!letter(at(0))) { fail("expected name"); }
     // Locals may hide a hosted intrinsic, never a live source declaration.
-    if (((kind < 252 || kind == 256) && intrinsic() != 255) || named_entry(symbols) != 0) {
-        diag_range(cursor(),after_name());
-        let previous = named_entry(symbols);
-        if (previous) { diag_related(load64(symbols,previous + 8),load64(symbols,previous + 16)); }
+    let stop = after_name();
+    let key = name_intern(name_table(symbols),cursor(),stop);
+    let previous = lookup_binding(symbols,key,stop);
+    if (((kind < 252 || kind == 256) && intrinsic() != 255) || previous != 0) {
+        diag_range(cursor(),stop);
+        if (previous) { diag_related(symbol_start(symbols,previous),symbol_end(symbols,previous)); }
         fail("duplicate or shadowed name");
     }
     if ((starts("try") && !word(at(3))) || (starts("defer") && !word(at(5))) ||
@@ -80,22 +148,23 @@ fn bind_name(symbols: i64, kind: i64) -> i64 {
     }
     if (layout_keyword() || (starts("comptime") && !word(at(8)))) { fail("reserved name"); }
     let slot = bytes_len(symbols);
-    bytes_resize(symbols,slot + 40);
-    store64(symbols,slot,kind);
-    store64(symbols,slot + 8,cursor());
-    store64(symbols,slot + 16,after_name());
-    advance(load64(symbols,slot + 16) - cursor());
+    bytes_resize(symbols,slot + size_of(SymbolEntry));
+    store64(symbols,slot + offset_of(SymbolEntry, kind),kind);
+    store64(symbols,slot + offset_of(SymbolEntry, start),cursor());
+    store64(symbols,slot + offset_of(SymbolEntry, end),stop);
+    store64(symbols,slot + offset_of(SymbolEntry, name_id),key);
+    advance(symbol_end(symbols,slot) - cursor());
     return slot;
 }
 
 fn emit_name(symbols: i64, slot: i64) -> i64 {
     emit("n_");
-    return source_slice(load64(symbols,slot + 8),load64(symbols,slot + 16));
+    return source_slice(symbol_start(symbols,slot),symbol_end(symbols,slot));
 }
 
 fn symbol_type(symbols: i64, slot: i64) -> i64 {
     if (slot == 0) { return 0; }
-    return load64(symbols,slot + 24);
+    return load64(symbols,slot + offset_of(SymbolEntry, result));
 }
 
 // Compare the common prefix and suffix around one insertion, deletion,
@@ -125,19 +194,19 @@ fn suggest_name(symbols: i64, size: i64) -> i64 {
     let call = at(next) == 40;
     var candidate = 0;
     var slot = bytes_len(symbols);
-    while (slot > 128) {
-        slot = slot - 40;
-        let kind = load64(symbols,slot);
-        let start = load64(symbols,slot + 8);
-        let length = load64(symbols,slot + 16) - start;
-        if (slot != load64(symbols,96) && kind != 252 && ((kind <= 250) == call || (kind == 250 && at(next) == 46)) &&
+    while (slot > size_of(SymbolHeader)) {
+        slot = slot - size_of(SymbolEntry);
+        let kind = symbol_kind(symbols,slot);
+        let start = symbol_start(symbols,slot);
+        let length = symbol_end(symbols,slot) - start;
+        if (slot != load64(symbols,offset_of(SymbolHeader, combine_alias)) && kind != 252 && ((kind <= 250) == call || (kind == 250 && at(next) == 46)) &&
             one_edit(start,length,size)) {
             if (candidate) { return 0; }
             candidate = slot;
         }
     }
     if (candidate) {
-        diag_related(load64(symbols,candidate + 8),load64(symbols,candidate + 16));
+        diag_related(symbol_start(symbols,candidate),symbol_end(symbols,candidate));
     }
     return 0;
 }
@@ -151,10 +220,10 @@ fn resolve(symbols: i64) -> i64 {
         suggest_name(symbols,after_name() - cursor());
         fail("unknown name");
     }
-    let kind = load64(symbols,slot);
+    let kind = symbol_kind(symbols,slot);
     if (kind == 252) {
         diag_range(cursor(),after_name());
-        diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
+        diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
         fail("read during initialization");
     }
     return kind;

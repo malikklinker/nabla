@@ -1,0 +1,37 @@
+module signatures;
+
+// Each signature is followed by its parameters in declaration order.
+// A zero formal is monomorphic, a negative spelling requires Binary.
+// A negative body denotes an immediate callback. Saved bindings are
+// SymbolEntry records copied into the same buffer after the parameters.
+type Signature { formal: i64, body: i64, error_enum: i64, saved: i64 }
+type Parameter { declared: i64, annotation: i64 }
+
+fn signature_formal(signatures: i64, signature: i64) -> i64 {
+    return load64(signatures,signature + offset_of(Signature,formal));
+}
+
+fn signature_body(signatures: i64, signature: i64) -> i64 {
+    return load64(signatures,signature + offset_of(Signature,body));
+}
+
+fn signature_error(signatures: i64, signature: i64) -> i64 {
+    return load64(signatures,signature + offset_of(Signature,error_enum));
+}
+
+fn parameter_offset(signature: i64, index: i64) -> i64 {
+    return signature + size_of(Signature) + index * size_of(Parameter);
+}
+
+fn append_parameter(signatures: i64, param: Parameter) -> i64 {
+    let pos = bytes_len(signatures);
+    bytes_resize(signatures,pos + size_of(Parameter));
+    store64(signatures,pos + offset_of(Parameter,declared),param.declared);
+    return store64(signatures,pos + offset_of(Parameter,annotation),param.annotation);
+}
+
+fn parameter_at(signatures: i64, signature: i64, index: i64) -> Parameter {
+    let pos = parameter_offset(signature,index);
+    return Parameter(load64(signatures,pos + offset_of(Parameter,declared)),
+                     load64(signatures,pos + offset_of(Parameter,annotation)));
+}

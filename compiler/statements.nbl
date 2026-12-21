@@ -13,10 +13,10 @@ fn binding(symbols: i64, tree: i64, immutable: i64) -> i64 {
     let root = parse(symbols,tree,1,0);
     let inferred = expr_type(tree,root);
     let origin = borrow_origin(tree,root);
-    if (origin) { borrow_event(load64(symbols,8),slot,origin,0); }
+    if (origin) { borrow_event(signature_table(symbols),slot,origin,0); }
     lower(tree,root,0);
-    store64(symbols,slot + 24,inferred);
-    return store64(symbols,slot,254 - immutable);
+    store64(symbols,slot + offset_of(SymbolEntry,result),inferred);
+    return store64(symbols,slot + offset_of(SymbolEntry,kind),254 - immutable);
 }
 
 // Only the legacy abort intrinsic takes a string literal.
@@ -52,17 +52,17 @@ fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
     let start = cursor();
     if ((starts("try") && !word(at(3))) || resolve(symbols) <= 251) {
         let ignored = expression(symbols,tree,0 - 1);
-        if (is_result(load64(symbols,0),ignored)) {
+        if (is_result(type_table(symbols),ignored)) {
             diag_range(start,cursor());
             fail("unhandled result");
         }
         return 0;
     }
     let slot = named_entry(symbols);
-    if (load64(symbols,slot) != 254) {
+    if (symbol_kind(symbols,slot) != 254) {
         diag_range(start,after_name());
-        diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
-        if (load64(symbols,slot) == 256) { fail("cannot assign to constant"); }
+        diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
+        if (symbol_kind(symbols,slot) == 256) { fail("cannot assign to constant"); }
         fail("cannot assign to let");
     }
     name();
@@ -81,22 +81,22 @@ fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
 // outside a block takes priority over an unused binding inside it.
 fn check_reads(symbols: i64, scope: i64) -> i64 {
     var slot = scope;
-    while (slot < bytes_len(symbols) && !load64(symbols,40)) {
-        if (!load64(symbols,slot + 32)) {
-            store64(symbols,32,load64(symbols,slot + 8));
-            store64(symbols,40,load64(symbols,slot + 16));
-            store64(symbols,48,symbol_type(symbols,slot));
+    while (slot < bytes_len(symbols) && !load64(symbols,offset_of(SymbolHeader, unused_end))) {
+        if (!symbol_detail(symbols,slot)) {
+            store64(symbols,offset_of(SymbolHeader, unused_start),symbol_start(symbols,slot));
+            store64(symbols,offset_of(SymbolHeader, unused_end),symbol_end(symbols,slot));
+            store64(symbols,offset_of(SymbolHeader, unused_type),symbol_type(symbols,slot));
         }
-        slot = slot + 40;
+        slot = slot + size_of(SymbolEntry);
     }
     return 0;
 }
 
 fn block(symbols: i64, tree: i64, result: i64, depth: i64) -> i64 {
     if (depth > 256) { fail("block nesting limit"); }
-    let stack = load64(symbols,16);
+    let stack = defer_stack(symbols);
     let mark = bytes_len(stack);
-    let log = load64(symbols,8);
+    let log = signature_table(symbols);
     let scope = bytes_len(symbols);
     require(123);
     emit("{");
