@@ -1,0 +1,5 @@
+type First { value: i64 }
+type Other { value: i64 }
+type Alias = First;
+fn get(item: Alias) -> i64 := item.value;
+fn main() -> i64 := get(Other(0));

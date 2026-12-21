@@ -1,0 +1,13 @@
+// None of these unrelated operations invalidates anything.
+enum Error { Bad }
+fn arena_new(n: i64) -> Error!i64 := n;
+fn arena_alloc(a: i64) -> Error!i64 := a;
+fn arena_reset(a: i64) -> Error!i64 := a;
+fn slice_read(n: i64) -> Error!i64 := n;
+fn probe() -> Error!i64 {
+    let pool = try arena_new(65);
+    let data = try arena_alloc(pool);
+    try arena_reset(pool);
+    return put(try slice_read(data));
+}
+fn main() -> i64 := match probe() { Ok(n) => n, Err(e) => 1 };

@@ -1,0 +1,17 @@
+// The client declares its types after the generic layout queries.
+fn bytes<T>() -> i64 := array_size(T, 3);
+fn shape<T>() -> i64 := comptime(size_of(T) + align_of(T));
+fn position<T>() -> i64 := offset_of(T, data);
+
+type Pair { x: i64, y: i64 }
+type Packet { header: Pair, data: i64 }
+enum Entry { Empty, Full(Packet) }
+
+fn main() -> i64 {
+    decimal(bytes<i64>()); put(10);
+    decimal(bytes<Pair>()); put(10);
+    decimal(bytes<Entry>()); put(10);
+    decimal(shape<Entry>()); put(10);
+    decimal(position<Packet>()); put(10);
+    return 0;
+}

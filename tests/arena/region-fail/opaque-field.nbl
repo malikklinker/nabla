@@ -1,0 +1,3 @@
+use std.region;
+fn bypass(view: RegionSlice) -> ByteSlice := view.data;
+fn main() -> i64 := 0;

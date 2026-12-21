@@ -1,0 +1,24 @@
+use arena;
+
+enum Action { Reset, Keep, Ignore }
+
+fn probe(flag: i64) -> ArenaError!i64 {
+    let pool = try arena_new(1);
+    let data = try arena_alloc(pool, 1, 1);
+    try slice_write(data, 0, 65);
+    let other = try arena_new(1);
+    if (flag) { try arena_reset(pool); } else { try arena_reset(other); }
+    if (flag) { try arena_reset(pool); }
+    else { put(try slice_read(data, 0)); }
+    let outcome = match Action.Keep {
+        Action.Reset => try arena_reset(pool),
+        Action.Keep => try slice_read(data, 0),
+        Action.Ignore => try arena_reset(pool)
+    };
+    if (outcome != 65) { return 3; }
+    if (flag && try arena_reset(pool)) { return 1; }
+    while (flag) { try arena_reset(pool); return 2; }
+    return try slice_read(data, 0) - 65;
+}
+
+fn main() -> i64 := match probe(0) { Ok(n) => n, Err(e) => 1 };

@@ -6,7 +6,7 @@ use expressions;
 type DeferredCall { start: i64, end: i64, count: i64 }
 
 fn call_start(tree: i64, id: i64) -> i64 {
-    if (load64(tree,id + offset_of(ExprNode,extra))) { return load64(tree,id + offset_of(ExprNode,extra)); }
+    if (load64(tree,id + offset_of(ExprNode,extra)) > 0) { return load64(tree,id + offset_of(ExprNode,extra)); }
     return load64(tree,id + offset_of(ExprNode,start));
 }
 

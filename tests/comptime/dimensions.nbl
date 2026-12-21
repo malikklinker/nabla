@@ -1,0 +1,7 @@
+module dimensions;
+
+const Rows = 3;
+const Columns = 2 + 2;
+const Count = Rows * Columns;
+type Pair { x: i64, y: i64 }
+const PairBytes = array_size(Pair, Count);

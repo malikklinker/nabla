@@ -36,7 +36,11 @@ fn exit_value(symbols: i64, tree: i64, result: i64, failed: i64) -> i64 {
     if (fallible) { expected = field_type(types,result,failed); }
     // Evaluate before cleanup. Scope the temporary even on adjacent exits.
     emit("{ __auto_type exit_value = ");
-    expression(symbols,tree,expected);
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    check_type(tree,root,expected);
+    check_escape(symbols,tree,root,0);
+    lower(tree,root,0);
     emit("; ");
     unwind(stack,0);
     emit("return ");

@@ -1,6 +1,38 @@
 module layout;
 use types;
 
+// Consume the 63 nonnegative count bits most significant first. The seed
+// has no division or shifts. Size is width times the prefix consumed so far.
+fn array_bytes(width: i64, count: i64, start: i64, end: i64, array: i64) -> i64 {
+    if (count < 0) {
+        diag_range(start,end);
+        // Keep the original negative-count diagnostic for size_of(T, n).
+        if (!array) { return fail("negative array count"); }
+        return fail("negative array length");
+    }
+    let high = 4611686018427387904;
+    let limit = 9223372036854775807;
+    var rest = count;
+    var size = 0;
+    var bits = 63;
+    while (bits) {
+        var extra = 0;
+        if (rest >= high) {
+            rest = rest - high;
+            extra = width;
+        }
+        // Check 2 * size + extra before either addition can wrap.
+        if (size > limit - size - extra) {
+            diag_range(start,end);
+            return fail("type layout overflow");
+        }
+        size = size + size + extra;
+        rest = rest + rest;
+        bits = bits - 1;
+    }
+    return size;
+}
+
 // Every bootstrap value is aligned to eight bytes and occupies a multiple
 // of eight bytes. The caller has resolved a valid field or payload index.
 // Prefix sums fit because finish_layout checked the entire declaration.

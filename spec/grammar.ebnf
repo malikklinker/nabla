@@ -1,7 +1,9 @@
 (* Executable bootstrap subset. Terminals are case sensitive. *)
 program    = [ "module", name, ";" ], { "use", name, { ".", name }, ";" },
-             { record | enumeration | function | implementation | forwarding } ;
-record     = "type", name, "{", param, { ",", param }, [ "," ], "}" ;
+             { declaration | record | alias | enumeration | function | implementation | forwarding } ;
+declaration = "const", name, "=", expression, ";" ;
+alias      = "type", name, "=", typename, ";" ;
+record     = [ "opaque" ], "type", name, "{", param, { ",", param }, [ "," ], "}" ;
 enumeration = "enum", name, "{", variant, { ",", variant }, [ "," ], "}" ;
 variant    = name, [ "(", typename, ")" ] ;
 typename   = "i64" | name ;
@@ -19,6 +21,7 @@ statement  = ("let" | "var"), name, "=", expression, ";"
            | "fail", expression, ";"
            | "return", expression, ";"
            | "if", "(", expression, ")", block, [ "else", block ]
+           | "region", name, "using", expression, block
            | "while", "(", expression, ")", block ;
 expression = and, { "||", and } ;
 and        = equality, { "&&", equality } ;
@@ -31,6 +34,7 @@ atom       = { "!" | "try" }, ( integer | constant | name | call | constructor |
 constant   = "comptime", "(", expression, ")"
            | "size_of", "(", typename, [ ",", expression ], ")"
            | "align_of", "(", typename, ")"
+           | "array_size", "(", typename, ",", expression, ")"
            | "offset_of", "(", typename, ",", name, ")" ;
 match      = "match", expression, "{", arm, { ",", arm }, [ "," ], "}" ;
 constructor = name, ".", name, [ "(", expression, ")" ] ;

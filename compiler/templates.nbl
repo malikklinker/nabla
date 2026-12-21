@@ -48,6 +48,8 @@ fn skip_template() -> i64 {
 }
 
 fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64) -> i64 {
+    let signatures = signature_table(symbols);
+    store64(symbols,offset_of(SymbolHeader,borrow_base),bytes_len(signatures));
     let types = type_table(symbols);
     let count = symbol_kind(symbols,slot);
     store64(symbols,offset_of(SymbolHeader, result),result);
@@ -78,6 +80,7 @@ fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64)
         put(10);
     } else { block(symbols,tree,result,0); }
     if (buffering) { stage(2); }
+    bytes_resize(signatures,load64(symbols,offset_of(SymbolHeader,borrow_base)));
     return 0;
 }
 

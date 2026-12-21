@@ -162,7 +162,8 @@ def declaration(combined, target):
     """Return a declaration byte span, or None outside supported references."""
     stream = (m for m in TOKEN.finditer(combined) if not m[0].startswith(b"//"))
     current = next(stream, None)
-    names, variants, binders = {}, {}, {}
+    names, variants, binders, aliases = {}, {}, {}, {}
+    pending_regions = {}
     scopes = [{}]  # signature, then one dictionary per brace pair
     inline = False
     depth = 0
@@ -173,18 +174,22 @@ def declaration(combined, target):
         following = next(stream, None)
         word = current[0]
         after = following[0] if following else b""
-        if not kind and word in (b"fn", b"type", b"enum"):
+        if not kind and word in (b"fn", b"type", b"enum", b"const"):
             kind = word
         elif kind and not owner:
             owner = word
             names[word] = current.span()
+        elif kind == b"type" and previous == b"=":
+            aliases[owner] = aliases.get(word, word)
         elif kind == b"enum" and previous in (b"{", b","):
             variants[owner, word] = current.span()
 
         if kind == b"fn" and NAME.fullmatch(word):
             # A closure argument and a match arm both end at the next
             # separator or closing delimiter at their own nesting depth.
-            if before == b"," and previous == after == b"|":
+            if previous == b"region" and after == b"using":
+                pending_regions[depth] = (word, current.span())
+            elif before == b"," and previous == after == b"|":
                 binders[depth] = (word, current.span())
             elif previous == b"<" and before == owner and third == b"fn":
                 scopes[0][word] = current.span()
@@ -195,7 +200,7 @@ def declaration(combined, target):
             if not NAME.fullmatch(word):
                 return None
             if previous == b".":
-                return variants.get((before, word))
+                return variants.get((aliases.get(before, before), word))
             if kind == b"enum" and previous in (b"{", b","):
                 return variants.get((owner, word))
             if after == b":" or word in (b"fn", b"type", b"enum", b"return", b"let",
@@ -220,7 +225,8 @@ def declaration(combined, target):
         if not depth and word == b":=":
             inline = True
         if word == b"{":
-            scopes.append({})
+            region = pending_regions.pop(depth, None)
+            scopes.append(dict([region]) if region else {})
         elif word == b"}":
             if len(scopes) == 1:
                 return None

@@ -1,0 +1,11 @@
+use arena;
+fn probe() -> ArenaError!i64 {
+    let pool = try arena_new(1);
+    let original = try arena_alloc(pool, 1, 1);
+    let stale = original;
+    let handle = pool;
+    try arena_reset(handle);
+    try slice_write(stale, 0, 42);
+    return 0;
+}
+fn main() -> i64 := match probe() { Ok(n) => n, Err(e) => 1 };

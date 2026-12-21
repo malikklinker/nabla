@@ -1,0 +1,62 @@
+// @nabla-arena-v1
+module region;
+use arena;
+
+// One byte per region, independent of the number of allocations. Never
+// recycle a marker within its arena generation, even after close.
+opaque type Region { marker: ByteSlice }
+opaque type RegionSlice { lifetime: Region, data: ByteSlice }
+
+fn region_open(pool: Arena) -> ArenaError!Region {
+    let marker = try arena_alloc(pool, 1, 1);
+    try slice_write(marker, 0, 1);
+    return Region(marker);
+}
+
+// An intervening arena reset has already invalidated every view. A stale
+// cleanup must never overwrite a marker in the replacement generation.
+fn region_close(scope: Region) -> i64 {
+    return match slice_write(scope.marker, 0, 0) { Ok(n) => n, Err(e) => 0 };
+}
+
+fn region_check(scope: Region) -> ArenaError!i64 {
+    if (try slice_read(scope.marker, 0) != 1) { fail ArenaError.Stale; }
+    return 0;
+}
+
+fn region_alloc(scope: Region, count: i64, alignment: i64) -> ArenaError!RegionSlice {
+    try region_check(scope);
+    return RegionSlice(scope, try arena_alloc(scope.marker.owner, count, alignment));
+}
+
+fn region_read(view: RegionSlice, index: i64) -> ArenaError!i64 {
+    try region_check(view.lifetime);
+    return try slice_read(view.data, index);
+}
+
+fn region_write(view: RegionSlice, index: i64, byte: i64) -> ArenaError!i64 {
+    try region_check(view.lifetime);
+    return try slice_write(view.data, index, byte);
+}
+
+fn region_subslice(view: RegionSlice, start: i64, count: i64) -> ArenaError!RegionSlice {
+    try region_check(view.lifetime);
+    return RegionSlice(view.lifetime, try subslice(view.data, start, count));
+}
+
+fn region_copy(dest: RegionSlice, src: RegionSlice) -> ArenaError!i64 {
+    try region_check(src.lifetime);
+    try region_check(dest.lifetime);
+    return try slice_copy(dest.data, src.data);
+}
+
+// A read-only alias of a single byte. Other views can still write it.
+opaque type ByteRef { view: RegionSlice }
+
+fn region_ref(view: RegionSlice, index: i64) -> ArenaError!ByteRef {
+    return ByteRef(try region_subslice(view, index, 1));
+}
+
+fn ref_read(reference: ByteRef) -> ArenaError!i64 {
+    return try region_read(reference.view, 0);
+}

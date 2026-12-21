@@ -30,9 +30,13 @@ use shapes;
 fn main() -> i64 := get(Span(3, 7), Edge.End) - 7;
 ```
 
-The optional module label identifies a library for check and the LSP. Executables require a zero-parameter main returning i64. Imports precede declarations. The shared Python loader maps `use math.shapes;` to `math/shapes.nbl` relative to the importing file. For dotted imports beginning with `std.`, an absent local `std` directory selects the library bundled with the loader. A local directory must supply the entire namespace. A missing file there fails even if a bundled copy exists. The loader visits dependencies first in source order, includes each path once and rejects cycles, missing files, traversal and symlink components with E003. The combined input including separators must fit in 1 MiB. Labels are descriptive. File paths determine identity. Imported and transitive declarations share one scope without private names or aliases. Duplicate declarations fail. The frozen Nabla compiler consumes the expanded current compiler source. The Rust seed translates the frozen source only.
+The optional module label identifies a library for check and the LSP. Executables require a zero-parameter main returning i64. Imports precede declarations. The shared Python loader maps `use math.shapes;` to `math/shapes.nbl` relative to the importing file. Dotted names beginning with `std.` resolve under the bundled standard library next to the driver. For example, `use std.arena;` always loads the bundled library, even if the application has a local std/arena.nbl. Bare `use std;` remains relative. Imports require a local source path. The loader visits dependencies first in source order, includes each path once and rejects cycles, missing files, traversal and symlink components with E003. The combined input including separators must fit in 1 MiB. Labels are descriptive. File paths determine identity. Imported and transitive declarations share one scope without import aliases. Duplicate declarations fail. The frozen Nabla compiler consumes the expanded current compiler source. The Rust seed translates the frozen source only.
 
 Records require one or more named fields with previously declared types. Constructors take arguments in field order. Use dot access for projections. Reassign a whole mutable value to replace it. Recursive layouts, field mutation and named constructor arguments are future work. Two declarations with identical layouts are distinct. Locals infer types from their initializers. Parameters and results have explicit types. Operators and conditions still require i64.
+
+A declaration such as `type Range = Span;` gives an existing type another name. The target must already be visible. Alias chains preserve identity in annotations, constructors, patterns, layout queries and specialization. An alias of i64 has no constructor. For example `type Count = i64;` allows an i64 argument where Count is expected, while `type Count { value: i64 }` requires a record. Resolving aliases before checking types preserves this distinction only for explicit aliases. Collapsing records with equal fields would erase nominal identity.
+
+An `opaque type` record exposes its nominal type, size and alignment. Its constructor, projections and field offsets are available only in its defining file. The compiler checks the source location of a generic body when specializing it. An alias retains the original access restriction.
 
 Enums have one or more variants. Each may carry one previously declared type. Qualify each variant with its type name. A match is an expression. Evaluate its subject once, require exactly one arm per variant and evaluate only the selected arm. All arms must agree on their result type. Bind a payload with a single immutable name scoped to its arm. Wildcards and guards remain future work.
 
@@ -66,6 +70,12 @@ A defer registers a direct infallible call for the current block. Capture its ar
 See [the failure injection example](../tests/errors/pipeline.nbl) and [nested cleanup captures](../tests/errors/capture.nbl).
 
 See [native specialization](specialization.md) for generic functions, Binary selection and immediate callbacks.
+
+See [compile-time expressions and layout](comptime.md) for constant evaluation, field offsets and checked array byte counts.
+
+The [lexical region library](regions.md) adds scoped allocation, automatic close and checked read-only byte references.
+
+The [hosted arena](arena.md) supports simultaneous allocations and diagnoses stale slice operations after a known successful reset.
 
 ## Compiler storage
 

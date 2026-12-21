@@ -1,0 +1,8 @@
+use std.region;
+fn escaped(pool: Arena) -> ArenaError!ByteRef {
+    region scratch using pool {
+        let bytes = try region_alloc(scratch, 1, 1);
+        return try region_ref(bytes, 0);
+    }
+}
+fn main() -> i64 := 0;

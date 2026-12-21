@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -44,16 +45,17 @@ class Modules(unittest.TestCase):
             resolve(path, b"use std.arena;")
 
     def test_local_std_is_self_contained(self):
-        self.write("std/text.nbl", b"local")
-        data, _ = resolve(self.root, b"use std.text;")
+        self.write("local/std/text.nbl", b"local")
+        data, _ = resolve(self.root, b"use local.std.text;")
         self.assertTrue(data.startswith(b"local\f"))
         with self.assertRaisesRegex(ModuleError, "missing module"):
-            resolve(self.root, b"use std.interner;")
+            resolve(self.root, b"use local.std.interner;")
 
     def test_std_link_cannot_redirect_import(self):
-        (self.root.parent / "std").symlink_to(TOOLS.parent / "std")
+        (self.root.parent / "local").mkdir()
+        (self.root.parent / "local/std").symlink_to(TOOLS.parent / "std")
         with self.assertRaisesRegex(ModuleError, "symlink"):
-            resolve(self.root, b"use std.text;")
+            resolve(self.root, b"use local.std.text;")
 
     def test_mask(self):
         body, label, imports = parse_header(b"// pre\nmodule a;\r\nuse\tx // hi\n.y; fn")
@@ -97,6 +99,43 @@ class Modules(unittest.TestCase):
             with self.assertRaisesRegex(ModuleError, "symlink"):
                 resolve(self.root, source)
 
+    def test_bundled_namespace(self):
+        self.write("std/bytes.nbl", b"shadow")
+        self.write("std/unbundled.nbl", b"local only")
+        self.write("std.nbl", b"bare")
+        self.write("standard/bytes.nbl", b"ordinary")
+        parts = []
+        data, prefix = resolve(self.root, b"use std.bytes;use std;use standard.bytes;", parts)
+        self.assertEqual(parts[0][2], TOOLS.parent / "std/bytes.nbl")
+        self.assertNotIn(b"shadow", data)
+        self.assertTrue(data[:prefix].endswith(b"bare\f\nordinary\f\n"))
+        with self.assertRaisesRegex(ModuleError, "missing module std.unbundled"):
+            resolve(self.root, b"use std.unbundled;")
+
+    def test_bundled_identity(self):
+        base = self.write("std/base.nbl", b"B")
+        client = self.write("std/client.nbl", b"use base;use std.base;C")
+        # Relative CLI paths and absolute bundled paths share a single identity.
+        with patch("modules.BUNDLE_ROOT", self.root.parent):
+            data, prefix = resolve(os.path.relpath(client))
+            self.assertEqual(data[:prefix], b"B\f\n")
+            with self.assertRaisesRegex(ModuleError, "cycle"):
+                resolve(os.path.relpath(base), b"use std.base;")
+
+    def test_bundled_symlinks(self):
+        target = self.write("library/base.nbl", b"B")
+        (self.root.parent / "std").symlink_to(target.parent)
+        with patch("modules.BUNDLE_ROOT", self.root.parent):
+            with self.assertRaisesRegex(ModuleError, "symlink"):
+                resolve(self.root, b"use std.base;")
+        bundle = self.write("bundle/std/real.nbl", b"B").parent
+        (bundle / "link.nbl").symlink_to(target)
+        (bundle / "nested").symlink_to(target.parent)
+        with patch("modules.BUNDLE_ROOT", bundle.parent):
+            for source in (b"use std.link;", b"use std.nested.base;"):
+                with self.subTest(source=source), self.assertRaisesRegex(ModuleError, "symlink"):
+                    resolve(self.root, source)
+
     def test_import_limit(self):
         root = b"use dep;use dep;"
         limit = 1 << 20
@@ -113,6 +152,13 @@ class Modules(unittest.TestCase):
                                  FRONTEND, self.root], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(result.returncode, 1, result.stderr)
         return result.stderr
+
+    def test_check_bundled_spans(self):
+        self.write("main.nbl", b"use std.bytes;\nfn digit(x: i64) -> i64 := x;")
+        error = self.check_error()
+        self.assertIn("error[E011]", error)
+        self.assertIn(f"--> {self.root}:2:4", error)
+        self.assertIn(f"::: {TOOLS.parent / 'std/bytes.nbl'}:", error)
 
     def test_check_imported_spans(self):
         # Both definitions start after a nonempty dependency in the combined input.

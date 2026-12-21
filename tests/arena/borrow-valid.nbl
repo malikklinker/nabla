@@ -1,0 +1,25 @@
+use arena;
+
+fn probe() -> ArenaError!i64 {
+    let pool = try arena_new(2);
+    let handle = pool;
+    let other = try arena_new(1);
+    let first = try arena_alloc(pool, 1, 1);
+    let second = try arena_alloc(handle, 1, 1);
+    let independent = try arena_alloc(other, 1, 1);
+    try slice_write(first, 0, 65);
+    try slice_write(second, 0, 66);
+    try slice_copy(independent, first);
+    put(try slice_read(first, 0));
+    put(try slice_read(second, 0));
+
+    // Neither the other arena nor the new generation inherits a stale view.
+    try arena_reset(handle);
+    let fresh = try arena_alloc(pool, 2, 1);
+    let part = try subslice(fresh, 1, 1);
+    try slice_copy(part, independent);
+    put(try slice_read(fresh, 1));
+    return try slice_read(fresh, 0);
+}
+
+fn main() -> i64 := match probe() { Ok(n) => n, Err(e) => 1 };

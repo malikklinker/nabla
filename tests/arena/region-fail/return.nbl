@@ -1,0 +1,9 @@
+use std.region;
+fn escape(pool: Arena) -> ArenaError!RegionSlice {
+    region scratch using pool {
+        let first = try region_alloc(scratch, 2, 1);
+        let alias = first;
+        return try region_subslice(alias, 1, 1);
+    }
+}
+fn main() -> i64 := 0;

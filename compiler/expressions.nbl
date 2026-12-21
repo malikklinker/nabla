@@ -1,5 +1,5 @@
 module expressions;
-use instances;
+use borrows;
 
 fn check_type(tree: i64, id: i64, expected: i64) -> i64 {
     let actual = expr_type(tree,id);
@@ -95,6 +95,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
     let types = type_table(symbols);
     let start = cursor();
     if (at(0) == 124) { fail("escaping closure"); }
+    let log = signature_table(symbols);
     var left = 0;
     if (starts("match") && !word(at(5))) {
         advance(5);
@@ -106,10 +107,19 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         require(123);
         var tail = subject;
         var arms = 0;
+        let branch = bytes_len(log);
         while (at(0) != 125) {
             let scope = bytes_len(symbols);
             let arm = read_arm(symbols,tree,subject);
+            let mark = bytes_len(log);
             let value = parse(symbols,tree,1,depth + 1);
+            // Keep the intersection of prior arms hidden from the next
+            // arm. Only a successful reset in every arm survives the match.
+            park_range(log,branch,mark,bytes_len(log),scope);
+            if (arms) {
+                join_arms(log,branch,mark,0,0);
+                park_range(log,branch,branch,bytes_len(log),scope);
+            }
             bytes_resize(symbols,scope);
             if (!arms) { store64(tree,left + offset_of(ExprNode,result),expr_type(tree,value)); }
             check_type(tree,value,expr_type(tree,left));
@@ -121,6 +131,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
             if (at(0) != 125) { require(44); }
         }
         if (arms != variant_count(types,tag)) { check_arms(tree,subject); }
+        join_arms(log,branch,bytes_len(log),0,1);
         store64(tree,left + offset_of(ExprNode,end),cursor() + 1);
         require(125);
     }
@@ -143,6 +154,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
             fail("incompatible error type");
         }
         left = node(tree,13,start,load64(tree,operand + offset_of(ExprNode,end)));
+        store64(tree,left + offset_of(ExprNode,payload),try_origin(symbols,tree,operand));
         store64(tree,left + offset_of(ExprNode,child),operand);
         store64(tree,left + offset_of(ExprNode,result),field_type(types,source,0));
     }
@@ -156,11 +168,15 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         require(41);
     }
     if (!left && layout_keyword()) {
+        let array = starts("array_size");
         let sized = starts("size_of");
-        var value = layout_query(types);
-        if (sized && take(44)) {
-            let count_node = parse(symbols,tree,1,depth + 1);
-            value = array_size(tree,count_node,value);
+        var value = layout_query(symbols);
+        if (array || (sized && at(0) == 44)) {
+            require(44);
+            let count = parse(symbols,tree,1,depth + 1);
+            check_type(tree,count,0);
+            let extent = read_node(tree,count);
+            value = array_bytes(value,constant_value(tree,count,0),extent.start,extent.end,array);
         }
         left = node(tree,15,start,cursor() + 1);
         store64(tree,left + offset_of(ExprNode,payload),value);
@@ -188,7 +204,15 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         let kind = resolve(symbols);
         let slot = named_entry(symbols);
         var nominal = 0;
-        if (kind == 250) { nominal = find_type(types); }
+        if (kind == 250) {
+            let declaration = find_type(types);
+            nominal = canonical_type(types,declaration);
+            require_representation(types,nominal,start,after_name());
+            if (declaration && !nominal) {
+                diag_range(start,after_name());
+                fail("value is not callable");
+            }
+        }
         let end = after_name();
         advance(end - start);
         var callback = 0;
@@ -236,6 +260,10 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                 left = node(tree,3,start,0);
                 store64(tree,left + offset_of(ExprNode,payload),end);
                 store64(tree,left + offset_of(ExprNode,result),symbol_type(symbols,slot));
+                if (slot && !nominal && !instance && !callback) {
+                    let effect = load64(log,symbol_detail(symbols,slot) + offset_of(Signature,saved));
+                    store64(tree,left + offset_of(ExprNode,extra),0 - effect);
+                }
                 if (slot && slot == load64(symbols,offset_of(SymbolHeader,combine_alias))) {
                     store64(tree,left + offset_of(ExprNode,extra),symbol_start(symbols,slot));
                     store64(tree,left + offset_of(ExprNode,payload),symbol_end(symbols,slot));
@@ -292,9 +320,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                                     expected = substitute(param.declared,concrete);
                                     if (expected != expr_type(tree,arg)) {
                                         let annotation = param.annotation;
-                                        var stop = annotation;
-                                        while (word(source_byte(stop))) { stop = stop + 1; }
-                                        diag_related(annotation,stop);
+                                        diag_related(annotation,word_end(annotation));
                                     }
                                 }
                             }
@@ -321,15 +347,22 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                     diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
                     fail("mutable capture");
                 }
-                left = node(tree,2,start,end);
-                store64(symbols,slot + offset_of(SymbolEntry, detail),1);
-                store64(tree,left + offset_of(ExprNode,result),symbol_type(symbols,slot));
+                if (kind == 256) {
+                    left = node(tree,15,start,end);
+                    store64(tree,left + offset_of(ExprNode,payload),symbol_detail(symbols,slot));
+                } else {
+                    left = node(tree,2,start,end);
+                    store64(tree,left + offset_of(ExprNode,payload),local_origin(symbols,slot));
+                    store64(symbols,slot + offset_of(SymbolEntry,detail),1);
+                    store64(tree,left + offset_of(ExprNode,result),symbol_type(symbols,slot));
+                }
             }
         }
     }
     while (take(46)) {
         let owner = expr_type(tree,left);
         if (!owner || variant_count(types,owner)) { fail("expected record"); }
+        require_representation(types,owner,cursor(),after_name());
         let access = node(tree,9,start,after_name());
         let field = member_index(types,owner);
         store64(tree,access + offset_of(ExprNode,payload),field);
@@ -345,7 +378,9 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         if (level <= 3 || (level == 4 && at(0) == 61)) { step(); }
         let stop = cursor();
         skip();
+        let mark = bytes_len(log);
         let right = parse(symbols,tree,level + 1,depth + 1);
+        if (level <= 2) { bytes_resize(log,mark); }
         check_type(tree,left,0);
         check_type(tree,right,0);
         let parent = node(tree,7,start,load64(tree,right + offset_of(ExprNode,end)));

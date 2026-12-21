@@ -18,7 +18,7 @@ On Linux with Bash, rustc, GCC, G++, Python 3.6+, sha256sum and diff installed, 
 
 The example prints 42. The compiler is [written in Nabla](compiler/main.nbl) and rebuilds itself through a small Rust translator and C runtime. Each command builds in a fresh temporary directory. Use `./nabla emit-c FILE` to inspect the generated translation unit. Compile it with the runtime and flags in the driver.
 
-This early subset supports i64 functions, expressions, local variables, branches, loops, modules, nominal records, payload enums, exhaustive match expressions, [typed errors and deferred cleanup](spec/README.md#typed-failures-and-cleanup), byte IO and [checked byte buffers](spec/storage.md). The frontend reports source locations for syntax and name errors. Some diagnostics still come from GCC. Use trusted source files.
+This early subset supports i64 functions, expressions, local variables, branches, loops, modules, nominal records, type aliases, payload enums, exhaustive match expressions, [typed errors and deferred cleanup](spec/README.md#typed-failures-and-cleanup), byte IO, [checked byte buffers](spec/storage.md), [arena borrow checks](spec/arena.md) and [compile-time layout queries](spec/comptime.md). The frontend reports source locations for syntax and name errors. Some diagnostics still come from GCC. Use trusted source files.
 
 Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
 
@@ -26,9 +26,9 @@ The default build uses a [frozen Nabla compiler](bootstrap/previous.nbl) include
 
 ## Use the standard library
 
-A file outside this checkout can import the bundled library. A local
-`std` directory beside the importing file takes precedence for the entire
-namespace. The compiler itself imports [std.names](spec/names.md) to give
+Dotted imports beginning with `std.` always use the bundled library, even
+from outside this checkout. Use a distinct prefix such as `local.std.` for
+project-specific libraries. The compiler itself imports [std.names](spec/names.md) to give
 repeated identifier spellings a shared ID while keeping their source spans.
 
 Run `./nabla run examples/lookup.nbl` to print `42`. The [example](examples/lookup.nbl)
@@ -38,6 +38,8 @@ The [compile-time layout query](spec/comptime.md) sizes the array in bytes.
 | Import | Use |
 | --- | --- |
 | [std.arena](spec/arena.md) | Allocate bytes and invalidate views together on reset |
+| [std.region](spec/regions.md) | Tie byte slices and read-only references to a lexical scope |
+| [std.bytes](std/bytes.nbl) | Classify bytes and scan identifiers |
 | [std.words](spec/words.md) | Keep fixed-length i64 slices in one arena |
 | [std.vector](spec/vector.md) | Grow and truncate an i64 sequence |
 | [std.map](spec/map.md) | Insert, replace and look up i64 values by i64 key |
@@ -54,6 +56,10 @@ The [compile-time layout query](spec/comptime.md) sizes the array in bytes.
 ```
 
 The first two commands check a library and run a client that imports its Span record. The last prints `AD` using a match expression that returns a nested record. See the [language examples](spec/README.md#modules-and-nominal-types).
+
+## Try scoped storage
+
+Run `./nabla run tests/arena/region.nbl` to exercise two regions sharing one arena, read-only byte references and cleanup on early exits. The expected output is `AAL.L.L..`. See [lexical regions](spec/regions.md) for a smaller example.
 
 ## Try generics
 
