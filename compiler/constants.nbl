@@ -29,6 +29,7 @@ fn fold(tree: i64, id: ExprId, depth: i64) -> FoldError!i64 {
     if (depth > MaxExprDepth) { fail FoldError.TooDeep(id); }
     return match scalar_op(tree,id) {
         ScalarOp.Immediate(value) => value,
+        ScalarOp.Input(arg) => try runtime_value(id),
         ScalarOp.Group(inner) => try fold(tree,inner,depth + 1),
         ScalarOp.Not(operand) => !(try fold(tree,operand,depth + 1)),
         ScalarOp.Binary(binary) => apply_binary(binary.op,
