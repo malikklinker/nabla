@@ -6,25 +6,25 @@ fn register_defer(symbols: i64, tree: i64) -> i64 {
     let slot = bytes_len(stack);
     reset_tree(symbols,tree);
     let call = parse(symbols,tree,1,0);
-    if (load64(tree,call) != 3 || is_result(type_table(symbols),expr_type(tree,call))) {
-        diag_range(load64(tree,call + 8),load64(tree,call + 16));
+    if (load64(tree,call + offset_of(ExprNode,tag)) != 3 || is_result(type_table(symbols),expr_type(tree,call))) {
+        diag_range(load64(tree,call + offset_of(ExprNode,start)),load64(tree,call + offset_of(ExprNode,end)));
         fail("defer requires an infallible function call");
     }
     // Do not register until all captures succeed. A try in an argument
     // must run only the cleanup actions that were already active.
-    var arg = load64(tree,call + 32);
+    var arg = load64(tree,call + offset_of(ExprNode,child));
     var count = 0;
     while (arg) {
         emit("__auto_type "); capture_name(slot,count); emit(" = ");
         lower(tree,arg,0);
         emit("; ");
-        arg = load64(tree,arg + 40);
+        arg = load64(tree,arg + offset_of(ExprNode,sibling));
         count = count + 1;
     }
-    bytes_resize(stack,slot + 24);
-    store64(stack,slot,call_start(tree,call));
-    store64(stack,slot + 8,load64(tree,call + 24));
-    return store64(stack,slot + 16,count);
+    bytes_resize(stack,slot + size_of(DeferredCall));
+    store64(stack,slot + offset_of(DeferredCall,start),call_start(tree,call));
+    store64(stack,slot + offset_of(DeferredCall,end),load64(tree,call + offset_of(ExprNode,payload)));
+    return store64(stack,slot + offset_of(DeferredCall,count),count);
 }
 
 fn exit_value(symbols: i64, tree: i64, result: i64, failed: i64) -> i64 {

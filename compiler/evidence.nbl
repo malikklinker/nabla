@@ -1,8 +1,12 @@
 module evidence;
 use results;
+use signatures;
 
-// Evidence entries hold nominal type, function slot and the half-open
-// span of the function name in the registration (four words).
+// Signatures and registrations are both append-only. The first word
+// of the signature buffer links to the oldest registration, or zero.
+// Source order matters for ambiguity diagnostics and delayed calls.
+type BinaryEntry { next: i64, concrete: i64, slot: i64, start: i64, end: i64 }
+
 fn register_binary(symbols: i64) -> i64 {
     if (!starts("Binary") || word(at(6))) { fail("expected Binary"); }
     advance(6);
@@ -19,65 +23,69 @@ fn register_binary(symbols: i64) -> i64 {
         fail("unregistered Binary implementation");
     }
     let signatures = signature_table(symbols);
-    let signature = load64(symbols,slot + 32);
-    if (load64(symbols,slot) != 2 || symbol_type(symbols,slot) != concrete ||
-        load64(signatures,signature) || load64(signatures,signature + 16) ||
-        load64(signatures,signature + 32) != concrete ||
-        load64(signatures,signature + 48) != concrete) {
+    let signature = symbol_detail(symbols,slot);
+    if (symbol_kind(symbols,slot) != 2 || symbol_type(symbols,slot) != concrete ||
+        signature_formal(signatures,signature) || signature_error(signatures,signature) ||
+        parameter_at(signatures,signature,0).declared != concrete ||
+        parameter_at(signatures,signature,1).declared != concrete) {
         diag_range(start,end);
-        diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
+        diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
         fail("wrong Binary implementation signature");
     }
-    let entries = binary_entries(symbols);
-    var pos = 0;
-    while (pos < bytes_len(entries)) {
-        if (load64(entries,pos + 8) == slot) {
+    var link = 0;
+    var pos = load64(signatures,link);
+    while (pos) {
+        if (load64(signatures,pos + offset_of(BinaryEntry,slot)) == slot) {
             diag_range(start,end);
-            diag_related(load64(entries,pos + 16),load64(entries,pos + 24));
+            diag_related(load64(signatures,pos + offset_of(BinaryEntry,start)),
+                         load64(signatures,pos + offset_of(BinaryEntry,end)));
             fail("duplicate Binary implementation");
         }
-        pos = pos + 32;
+        link = pos + offset_of(BinaryEntry,next);
+        pos = load64(signatures,link);
     }
     advance(end - start);
     require(59);
-    bytes_resize(entries,pos + 32);
-    store64(entries,pos,concrete);
-    store64(entries,pos + 8,slot);
-    store64(entries,pos + 16,start);
-    return store64(entries,pos + 24,end);
+    pos = bytes_len(signatures);
+    bytes_resize(signatures,pos + size_of(BinaryEntry));
+    store64(signatures,link,pos);
+    store64(signatures,pos + offset_of(BinaryEntry,concrete),concrete);
+    store64(signatures,pos + offset_of(BinaryEntry,slot),slot);
+    store64(signatures,pos + offset_of(BinaryEntry,start),start);
+    return store64(signatures,pos + offset_of(BinaryEntry,end),end);
 }
 
 fn choose_binary(symbols: i64, concrete: i64, start: i64, end: i64, forward: i64) -> i64 {
     let explicit = starts("using") && !word(at(5));
     if (explicit) { advance(5); }
-    if (!explicit && forward && load64(symbols,88)) { return load64(symbols,88); }
-    let entries = binary_entries(symbols);
-    var pos = 0;
+    if (!explicit && forward && load64(symbols,offset_of(SymbolHeader, implementation))) { return load64(symbols,offset_of(SymbolHeader, implementation)); }
+    let entries = signature_table(symbols);
+    var pos = load64(entries,0);
     var chosen = 0;
     // Delayed specialization may see registrations after this call.
     // Stop at the first such entry, even for explicit selection.
-    while (pos < bytes_len(entries) && load64(entries,pos + 16) < cursor()) {
-        if (load64(entries,pos) == concrete) {
+    while (pos && load64(entries,pos + offset_of(BinaryEntry,start)) < cursor()) {
+        if (load64(entries,pos + offset_of(BinaryEntry,concrete)) == concrete) {
             if (explicit) {
-                if (matches_identifier(load64(entries,pos + 16))) {
+                if (matches_identifier(load64(entries,pos + offset_of(BinaryEntry,start)))) {
                     advance(after_name() - cursor());
-                    return load64(entries,pos + 8);
+                    return load64(entries,pos + offset_of(BinaryEntry,slot));
                 }
             } else {
                 if (chosen) {
                     diag_range(start,end);
-                    diag_related(load64(entries,pos + 16),load64(entries,pos + 24));
+                    diag_related(load64(entries,pos + offset_of(BinaryEntry,start)),load64(entries,pos + offset_of(BinaryEntry,end)));
                     fail("ambiguous Binary evidence");
                 }
-                chosen = load64(entries,pos + 8);
+                chosen = load64(entries,pos + offset_of(BinaryEntry,slot));
             }
         }
-        pos = pos + 32;
+        pos = load64(entries,pos + offset_of(BinaryEntry,next));
     }
     if (explicit) {
         diag_range(cursor(),after_name());
         let slot = named_entry(symbols);
-        if (slot) { diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16)); }
+        if (slot) { diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot)); }
         fail("unregistered Binary implementation");
     }
     if (!chosen) {

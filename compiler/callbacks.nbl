@@ -16,7 +16,7 @@ fn callback_type(symbols: i64) -> i64 {
 fn callback_body(symbols: i64, scope: i64) -> i64 {
     if (!starts(":=")) { fail("expected immediate callback"); }
     advance(2);
-    if (named_entry(symbols) != scope + 40) { fail("expected immediate callback"); }
+    if (named_entry(symbols) != scope + size_of(SymbolEntry)) { fail("expected immediate callback"); }
     advance(after_name() - cursor());
     if (!take(40) || named_entry(symbols) != scope) { fail("expected immediate callback"); }
     advance(after_name() - cursor());

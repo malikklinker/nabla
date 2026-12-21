@@ -10,8 +10,8 @@ fn binding(symbols: i64, tree: i64, immutable: i64) -> i64 {
     require(61);
     emit(" = ");
     let inferred = expression(symbols,tree,0 - 1);
-    store64(symbols,slot + 24,inferred);
-    return store64(symbols,slot,254 - immutable);
+    store64(symbols,slot + offset_of(SymbolEntry, result),inferred);
+    return store64(symbols,slot + offset_of(SymbolEntry, kind),254 - immutable);
 }
 
 // Only the legacy abort intrinsic takes a string literal.
@@ -54,9 +54,9 @@ fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
         return 0;
     }
     let slot = named_entry(symbols);
-    if (load64(symbols,slot) != 254) {
+    if (symbol_kind(symbols,slot) != 254) {
         diag_range(start,after_name());
-        diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
+        diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
         fail("cannot assign to let");
     }
     name();
@@ -70,13 +70,13 @@ fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
 // outside a block takes priority over an unused binding inside it.
 fn check_reads(symbols: i64, scope: i64) -> i64 {
     var slot = scope;
-    while (slot < bytes_len(symbols) && !load64(symbols,40)) {
-        if (!load64(symbols,slot + 32)) {
-            store64(symbols,32,load64(symbols,slot + 8));
-            store64(symbols,40,load64(symbols,slot + 16));
-            store64(symbols,48,symbol_type(symbols,slot));
+    while (slot < bytes_len(symbols) && !load64(symbols,offset_of(SymbolHeader, unused_end))) {
+        if (!symbol_detail(symbols,slot)) {
+            store64(symbols,offset_of(SymbolHeader, unused_start),symbol_start(symbols,slot));
+            store64(symbols,offset_of(SymbolHeader, unused_end),symbol_end(symbols,slot));
+            store64(symbols,offset_of(SymbolHeader, unused_type),symbol_type(symbols,slot));
         }
-        slot = slot + 40;
+        slot = slot + size_of(SymbolEntry);
     }
     return 0;
 }

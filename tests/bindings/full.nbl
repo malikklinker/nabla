@@ -1,0 +1,23 @@
+use symbols;
+
+// Input: Ar Ba Ar Az Ba Az Ar
+// Ar and Ba collide. Fill the unused tail so later names have to fall
+// back to comparing their bytes while the original entry still works.
+fn main() -> i64 {
+    let state = new_compiler();
+    let symbols = state.symbols;
+    let first = bind_name(symbols,253);
+    bytes_resize(name_table(symbols),1048576);
+    let second = bind_name(symbols,253);
+    if (named_entry(symbols) != first) { return 1; }
+    advance(2);
+    let third = bind_name(symbols,253);
+    if (named_entry(symbols) != second) { return 2; }
+    advance(2);
+    if (named_entry(symbols) != third) { return 3; }
+    bytes_resize(symbols,third);
+    if (named_entry(symbols) != 0) { return 4; }
+    advance(2);
+    if (named_entry(symbols) != first) { return 5; }
+    return 0;
+}

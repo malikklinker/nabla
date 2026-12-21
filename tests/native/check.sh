@@ -1,6 +1,20 @@
 # Sourced by ./nabla test. Only expand imports, never rewrite generic calls.
 (
     python3 tools/modules.py tests/native/client.nbl > "$tmp/client.nbl"
+    # At maximum arity the saved last parameter borders the combine alias.
+    # Instantiate twice to check both the restored frame and the queue key.
+    python3 - > "$tmp/wide.nbl" <<'PYTHON'
+params = ", ".join("p%d: T" % i for i in range(250))
+args = ", ".join(["8"] + ["0"] * 248 + ["9"])
+print("fn add(x: i64, y: i64) -> i64 := x + y;")
+print("fn mul(x: i64, y: i64) -> i64 := x * y;")
+print("impl Binary<i64> using add; impl Binary<i64> using mul;")
+print("fn ends<T: Binary>(%s) -> T := combine(p0, p249);" % params)
+print("fn main() -> i64 {")
+print("    put(48 + ends<i64 using add>(%s));" % args)
+print("    return put(ends<i64 using mul>(%s));" % args)
+print("}")
+PYTHON
     check_native() {
         translate "$compiler" "$1"
         "$tmp/program" < /dev/null > "$tmp/actual"
@@ -16,6 +30,7 @@
     }
     for compiler in "$tmp/first" "$tmp/second"; do
         check_native "$tmp/client.nbl" ABCD
+        check_native "$tmp/wide.nbl" AH
         check_native tests/native/effects.nbl 'ABC}BEF'
         check_native tests/native/fallible.nbl 'baAba!'
         check_native tests/generics/evidence.nbl ''

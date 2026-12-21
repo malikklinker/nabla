@@ -1,0 +1,61 @@
+module map;
+
+type I64Map { storage: i64, limit: i64 }
+type MapEntry { key: i64, value: i64, next: i64 }
+enum MapError { InvalidLimit, Missing, Full }
+
+// Count, 8192 bucket heads, then 24-byte entries. Links are byte offsets.
+fn map_new(limit: i64) -> MapError!I64Map {
+    if (limit < 0 || limit > 40959) { fail MapError.InvalidLimit; }
+    return I64Map(bytes_new(65544), limit);
+}
+
+fn map_len(table: I64Map) -> i64 := load64(table.storage, 0);
+
+// Multiplicative hashing. Read the top 13 bits of the wrapping product
+// by repeatedly testing the sign and shifting left via doubling.
+fn map_bucket(key: i64) -> i64 {
+    var bits = key * 7046029254386353131;
+    var bucket = 0;
+    var i = 0;
+    while (i < 13) {
+        bucket = bucket * 2 + (bits < 0);
+        bits = bits * 2;
+        i = i + 1;
+    }
+    return 8 + bucket * 8;
+}
+
+fn map_find(table: I64Map, key: i64) -> i64 {
+    var slot = load64(table.storage, map_bucket(key));
+    while (slot) {
+        if (load64(table.storage, slot + offset_of(MapEntry, key)) == key) { return slot; }
+        slot = load64(table.storage, slot + offset_of(MapEntry, next));
+    }
+    return 0;
+}
+
+fn map_get(table: I64Map, key: i64) -> MapError!i64 {
+    let slot = map_find(table, key);
+    if (!slot) { fail MapError.Missing; }
+    return load64(table.storage, slot + offset_of(MapEntry, value));
+}
+
+// Return one for insertion and zero for replacement, even at capacity.
+fn map_put(table: I64Map, key: i64, value: i64) -> MapError!i64 {
+    let existing = map_find(table, key);
+    if (existing) {
+        return store64(table.storage, existing + offset_of(MapEntry, value), value);
+    }
+    let count = map_len(table);
+    if (count >= table.limit) { fail MapError.Full; }
+    let bucket = map_bucket(key);
+    let slot = bytes_len(table.storage);
+    bytes_resize(table.storage, slot + size_of(MapEntry));
+    store64(table.storage, slot + offset_of(MapEntry, key), key);
+    store64(table.storage, slot + offset_of(MapEntry, value), value);
+    store64(table.storage, slot + offset_of(MapEntry, next), load64(table.storage, bucket));
+    store64(table.storage, bucket, slot);
+    store64(table.storage, 0, count + 1);
+    return 1;
+}

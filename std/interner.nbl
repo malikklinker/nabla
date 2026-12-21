@@ -1,0 +1,68 @@
+module interner;
+use arena;
+
+// One buffer holds the count, a reserved directory of end offsets, then
+// densely packed bytes. ID i starts where i-1 ends, even for empty strings.
+type Interner { storage: i64, limit: i64 }
+type StringId { owner: i64, index: i64 }
+enum InternError { InvalidLimit, InvalidSource, Full, InvalidId, Bounds }
+
+fn interner_new(limit: i64) -> InternError!Interner {
+    if (limit < 0 || limit > 131071) { fail InternError.InvalidLimit; }
+    return Interner(bytes_new(8 + limit * 8), limit);
+}
+
+fn intern_count(pool: Interner) -> i64 := load64(pool.storage, 0);
+
+fn intern_start(pool: Interner, id: StringId) -> InternError!i64 {
+    if (id.owner != pool.storage || id.index < 0 || id.index >= intern_count(pool)) {
+        fail InternError.InvalidId;
+    }
+    if (id.index == 0) { return 8 + pool.limit * 8; }
+    return load64(pool.storage, id.index * 8);
+}
+
+fn intern_len(pool: Interner, id: StringId) -> InternError!i64 {
+    let start = try intern_start(pool, id);
+    return load64(pool.storage, 8 + id.index * 8) - start;
+}
+
+fn intern_byte(pool: Interner, id: StringId, index: i64) -> InternError!i64 {
+    let start = try intern_start(pool, id);
+    let end = load64(pool.storage, 8 + id.index * 8);
+    if (index < 0 || index >= end - start) { fail InternError.Bounds; }
+    return bytes_get(pool.storage, start + index);
+}
+
+fn intern(pool: Interner, src: ByteSlice) -> InternError!StringId {
+    let offset = match slice_check(src, 0, src.length) { Ok(v) => v, Err(e) => 0 - 1 };
+    if (offset < 0 || src.owner.storage == pool.storage) { fail InternError.InvalidSource; }
+    let count = intern_count(pool);
+    var start = 8 + pool.limit * 8;
+    var i = 0;
+    while (i < count) {
+        let end = load64(pool.storage, 8 + i * 8);
+        if (end - start == src.length) {
+            var j = 0;
+            while (j < src.length &&
+                   bytes_get(pool.storage, start + j) == bytes_get(src.owner.storage, 8 + offset + j)) {
+                j = j + 1;
+            }
+            if (j == src.length) { return StringId(pool.storage, i); }
+        }
+        start = end;
+        i = i + 1;
+    }
+
+    // Duplicates above still succeed in a full pool.
+    if (count >= pool.limit || src.length > 1048576 - start) { fail InternError.Full; }
+    bytes_resize(pool.storage, start + src.length);
+    var k = 0;
+    while (k < src.length) {
+        bytes_set(pool.storage, start + k, bytes_get(src.owner.storage, 8 + offset + k));
+        k = k + 1;
+    }
+    store64(pool.storage, 8 + count * 8, start + src.length);
+    store64(pool.storage, 0, count + 1);
+    return StringId(pool.storage, count);
+}

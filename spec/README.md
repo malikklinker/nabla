@@ -30,7 +30,7 @@ use shapes;
 fn main() -> i64 := get(Span(3, 7), Edge.End) - 7;
 ```
 
-The optional module label identifies a library for check and the LSP. Executables require a zero-parameter main returning i64. Imports precede declarations. The shared Python loader maps `use math.shapes;` to `math/shapes.nbl` relative to the importing file. It visits dependencies first in source order, includes each path once and rejects cycles, missing files, traversal and symlink components with E003. The combined input including separators must fit in 1 MiB. Labels are descriptive. File paths determine identity. Imported and transitive declarations share one scope without private names or aliases. Duplicate declarations fail. The Rust seed consumes the same expanded compiler source.
+The optional module label identifies a library for check and the LSP. Executables require a zero-parameter main returning i64. Imports precede declarations. The shared Python loader maps `use math.shapes;` to `math/shapes.nbl` relative to the importing file. For dotted imports beginning with `std.`, an absent local `std` directory selects the library bundled with the loader. A local directory must supply the entire namespace. A missing file there fails even if a bundled copy exists. The loader visits dependencies first in source order, includes each path once and rejects cycles, missing files, traversal and symlink components with E003. The combined input including separators must fit in 1 MiB. Labels are descriptive. File paths determine identity. Imported and transitive declarations share one scope without private names or aliases. Duplicate declarations fail. The frozen Nabla compiler consumes the expanded current compiler source. The Rust seed translates the frozen source only.
 
 Records require one or more named fields with previously declared types. Constructors take arguments in field order. Use dot access for projections. Reassign a whole mutable value to replace it. Recursive layouts, field mutation and named constructor arguments are future work. Two declarations with identical layouts are distinct. Locals infer types from their initializers. Parameters and results have explicit types. Operators and conditions still require i64.
 
@@ -69,7 +69,7 @@ See [native specialization](specialization.md) for generic functions, Binary sel
 
 ## Compiler storage
 
-See [the byte buffer ABI](storage.md) for the checked storage intrinsics. The compiler uses one buffer as a stack of active names. It records the old length at scope entry and shrinks the buffer on exit. A function registers its arity before checking its body, allowing direct recursion. Lookup scans live entries linearly. The compiler and compiled programs run in separate processes.
+See [the byte buffer ABI](storage.md) for the checked storage intrinsics. The compiler uses one buffer as a stack of active names. It records the old length at scope entry and shrinks the buffer on exit. A function registers its arity before checking its body, allowing direct recursion. Lookup scans live [SymbolEntry](../compiler/symbols.nbl) records in reverse order, comparing [interned spelling IDs](names.md). Entries retain their own source spans for diagnostics. The name pool is shared across scopes and template frames. A pool that fills up continues to recognize its earlier IDs. New spellings then use zero and compare by source bytes. The compiler and compiled programs run in separate processes.
 
 ## Expression lowering
 

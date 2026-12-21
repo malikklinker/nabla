@@ -1,0 +1,55 @@
+use std.text;
+
+fn text_error(reason: ArenaError) -> i64 {
+    return match reason {
+        ArenaError.InvalidLayout => 1,
+        ArenaError.Exhausted => 2,
+        ArenaError.Stale => 3,
+        ArenaError.Bounds => 4,
+        ArenaError.InvalidByte => 5,
+        ArenaError.Retired => 6
+    };
+}
+
+fn exercise_text() -> ArenaError!i64 {
+    let pool = try arena_new(8);
+    let data = try arena_alloc(pool, 6, 1);
+    // NUL, A, A, A, B, 255
+    var i = 1;
+    while (i < 4) {
+        try slice_write(data, i, 65);
+        i = i + 1;
+    }
+    try slice_write(data, 4, 66);
+    try slice_write(data, 5, 255);
+    let all = try text_view(data);
+    let token = try text_slice(all, 1, 4);
+    let needle = try text_slice(token, 1, 3);
+    let empty = try text_slice(token, 4, 0);
+    if (try text_len(token) != 4 || try text_at(token, 3) != 66) { return 1; }
+    if (try text_find_byte(all, 0) != 0 || try text_find_byte(all, 255) != 5) { return 2; }
+    if (try text_find_byte(token, 255) != 0 - 1) { return 3; }
+    if (try text_find(token, needle) != 1 || try text_find(all, needle) != 2) { return 4; }
+    if (try text_find(needle, token) != 0 - 1 || try text_find(empty, empty) != 0) { return 5; }
+    let prefix = try text_slice(token, 0, 2);
+    if (try text_compare(prefix, needle) != 0 - 1 || try text_compare(needle, prefix) != 1) { return 6; }
+    if (try text_compare(prefix, try text_slice(needle, 0, 2)) != 0) { return 7; }
+    if (try text_compare(needle, token) != 1 || try text_compare(token, needle) != 0 - 1) { return 8; }
+    try slice_write(data, 1, 255);
+    if (try text_at(token, 0) != 255 || try text_compare(token, needle) != 1) { return 9; }
+
+    let past = match text_at(token, 4) { Ok(v) => 0, Err(e) => text_error(e) };
+    let huge = match text_slice(token, 1, 9223372036854775807) { Ok(v) => 0, Err(e) => text_error(e) };
+    let invalid = match text_find_byte(empty, 256) { Ok(v) => 0, Err(e) => text_error(e) };
+    if (past != 4 || huge != 4 || invalid != 5) { return 10; }
+
+    try arena_reset(pool);
+    let fresh = try text_view(try arena_alloc(pool, 6, 1));
+    let compare = match text_compare(fresh, empty) { Ok(v) => 0, Err(e) => text_error(e) };
+    let find = match text_find(empty, fresh) { Ok(v) => 0, Err(e) => text_error(e) };
+    let wrap = match text_view(data) { Ok(v) => 0, Err(e) => text_error(e) };
+    if (compare != 3 || find != 3 || wrap != 3) { return 11; }
+    return 0;
+}
+
+fn main() -> i64 := match exercise_text() { Ok(status) => status, Err(e) => 100 + text_error(e) };

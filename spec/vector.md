@@ -1,6 +1,6 @@
 # Growable i64 vectors
 
-Use [std.vector](../std/vector.nbl) from a file beside the std directory.
+Use [std.vector](../std/vector.nbl) with `use std.vector;`.
 A vector can hold symbol IDs or serve as a stack of active bindings.
 Save the length on scope entry and truncate on scope exit.
 

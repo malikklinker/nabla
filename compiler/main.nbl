@@ -1,20 +1,21 @@
 module main;
 use callbacks;
 
-fn read_function(symbols: i64, tree: i64) -> i64 {
-    let types = type_table(symbols);
-    let signatures = signature_table(symbols);
+fn read_function(state: CompilerState) -> i64 {
+    let symbols = state.symbols;
+    let types = state.tables.types;
+    let signatures = state.tables.signatures;
     let entrypoint = starts("main") && !word(at(4));
     let slot = bind_name(symbols,0);
     let scope = bytes_len(symbols);
     let signature = bytes_len(signatures);
-    store64(symbols,slot + 32,signature);
+    store64(symbols,slot + offset_of(SymbolEntry, detail),signature);
     let formal = type_parameter(symbols);
     if (formal && entrypoint) { fail("invalid type parameter"); }
-    store64(symbols,64,spelling(formal));
-    store64(symbols,72,0 - 1);
-    bytes_resize(signatures,signature + 32);
-    store64(signatures,signature,formal);
+    store64(symbols,offset_of(SymbolHeader, formal),spelling(formal));
+    store64(symbols,offset_of(SymbolHeader, concrete),0 - 1);
+    bytes_resize(signatures,signature + size_of(Signature));
+    store64(signatures,signature + offset_of(Signature,formal),formal);
     var callback = 0;
     var count = 0;
     require(40);
@@ -31,16 +32,14 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
             callback = 1;
             param_type = callback_type(symbols);
         } else { param_type = argument_type(symbols); }
-        store64(symbols,param + 24,param_type);
+        store64(symbols,param + offset_of(SymbolEntry, result),param_type);
         count = count + 1;
         if (count > 250) { fail("too many parameters"); }
-        bytes_resize(signatures,signature + 32 + count * 16);
-        store64(signatures,signature + 32 + count * 16 - 16,param_type);
-        store64(signatures,signature + 32 + count * 16 - 8,annotation);
+        append_parameter(signatures,Parameter(param_type,annotation));
         more = take(44);
     }
     require(41);
-    store64(symbols,slot,count);
+    store64(symbols,slot + offset_of(SymbolEntry, kind),count);
     if (entrypoint && count != 0) { fail("main takes no arguments"); }
     if (!starts("->")) { fail("expected return type"); }
     advance(2);
@@ -53,41 +52,40 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
         }
         let success = argument_type(symbols);
         if (formal) {
-            store64(signatures,signature + 16,result);
+            store64(signatures,signature + offset_of(Signature,error_enum),result);
             result = success;
         } else { result = result_type(types,result,success); }
     }
     if (entrypoint && result) { fail("main must return i64"); }
-    store64(symbols,slot + 24,result);
-    store64(symbols,64,0);
+    store64(symbols,slot + offset_of(SymbolEntry, result),result);
+    store64(symbols,offset_of(SymbolHeader, formal),0);
     if (callback) {
-        if (count != 2 || result >= 0 || load64(signatures,signature + 16)) {
+        if (count != 2 || result >= 0 || signature_error(signatures,signature)) {
             fail("expected immediate callback");
         }
-        store64(signatures,signature + 8,0 - 1);
+        store64(signatures,signature + offset_of(Signature,body),0 - 1);
         callback_body(symbols,scope);
         bytes_resize(symbols,scope);
         return 0;
     }
     if (formal) {
         let saved = bytes_len(signatures);
-        bytes_resize(signatures,saved + count * 40);
-        store64(signatures,signature + 8,cursor());
-        store64(signatures,signature + 24,saved);
-        copy_words(signatures,saved,symbols,scope,count * 40);
-        let work = instance_queue(symbols);
+        bytes_resize(signatures,saved + count * size_of(SymbolEntry));
+        store64(signatures,signature + offset_of(Signature,body),cursor());
+        store64(signatures,signature + offset_of(Signature,saved),saved);
+        copy_words(signatures,saved,symbols,scope,count * size_of(SymbolEntry));
+        let work = state.tables.instances;
         if (!bytes_len(work)) { bytes_resize(work,1); }
         skip_template();
-    } else { function_body(symbols,tree,slot,result,0); }
+    } else { function_body(symbols,state.tree,slot,result,0); }
     bytes_resize(symbols,scope);
     return entrypoint;
 }
 
 fn main() -> i64 {
-    let symbols = bytes_new(112);
-    let tree = bytes_new(8);
-    init_tables(symbols);
-    let types = type_table(symbols);
+    let state = new_compiler();
+    let symbols = state.symbols;
+    let types = state.tables.types;
     var found = 0;
     skip();
     while (at(0) >= 0) {
@@ -105,16 +103,16 @@ fn main() -> i64 {
                 } else {
                     if (!starts("fn") || word(at(2))) { fail("expected fn"); }
                     advance(2);
-                    if (read_function(symbols,tree)) { found = 1; }
+                    if (read_function(state)) { found = 1; }
                 }
             }
         }
     }
     if (!found && !library_mode()) { fail("missing main"); }
-    instantiate(symbols,tree);
-    if (load64(symbols,40)) {
-        diag_range(load64(symbols,32),load64(symbols,40));
-        if (is_result(types,load64(symbols,48))) { fail("unhandled result"); }
+    instantiate(symbols,state.tree);
+    if (load64(symbols,offset_of(SymbolHeader, unused_end))) {
+        diag_range(load64(symbols,offset_of(SymbolHeader, unused_start)),load64(symbols,offset_of(SymbolHeader, unused_end)));
+        if (is_result(types,load64(symbols,offset_of(SymbolHeader, unused_type)))) { fail("unhandled result"); }
         fail("unused local");
     }
     return 0;

@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,32 @@ class Modules(unittest.TestCase):
         for source in (b"", b" // use unknown;", b'// module foo;\nfn f() { emit("use x;"); }',
                        b"module_name", b"uses"):
             self.assertEqual(resolve(None, source), (source, 0))
+
+    def test_bundled_std(self):
+        # Both imports depend on the same bundled arena.
+        ranges = []
+        resolve(self.root, b"use std.text; use std.interner;", ranges)
+        self.assertEqual([entry[2].name for entry in ranges],
+                         ["arena.nbl", "text.nbl", "interner.nbl"])
+        self.assertTrue(all(entry[2].parent == TOOLS.parent / "std" for entry in ranges))
+
+    def test_relative_std_cycle(self):
+        # The root is relative but its bundled import resolves absolutely.
+        path = Path(os.path.relpath(TOOLS.parent / "std" / "arena.nbl"))
+        with self.assertRaisesRegex(ModuleError, "cycle"):
+            resolve(path, b"use std.arena;")
+
+    def test_local_std_is_self_contained(self):
+        self.write("std/text.nbl", b"local")
+        data, _ = resolve(self.root, b"use std.text;")
+        self.assertTrue(data.startswith(b"local\f"))
+        with self.assertRaisesRegex(ModuleError, "missing module"):
+            resolve(self.root, b"use std.interner;")
+
+    def test_std_link_cannot_redirect_import(self):
+        (self.root.parent / "std").symlink_to(TOOLS.parent / "std")
+        with self.assertRaisesRegex(ModuleError, "symlink"):
+            resolve(self.root, b"use std.text;")
 
     def test_mask(self):
         body, label, imports = parse_header(b"// pre\nmodule a;\r\nuse\tx // hi\n.y; fn")
