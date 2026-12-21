@@ -32,6 +32,16 @@ Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstr
 
 The first two commands check a library and run a client that imports its Span record. The last prints `AD` using a match expression that returns a nested record. See the [language examples](spec/README.md#modules-and-nominal-types).
 
+## Try generics
+
+```sh
+./nabla run tests/native/client.nbl
+./nabla run tests/native/forward.nbl
+./nabla run tests/native/callbacks.nbl
+```
+
+These print `ABCD`, `9H9` and `ABC`. They exercise imported templates, explicit operator selection and nested immutable captures. Read the [supported subset](spec/specialization.md).
+
 ## Try typed failures
 
 ```sh

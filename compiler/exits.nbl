@@ -22,7 +22,7 @@ fn register_defer(symbols: i64, tree: i64) -> i64 {
         count = count + 1;
     }
     bytes_resize(stack,slot + 24);
-    store64(stack,slot,load64(tree,call + 8));
+    store64(stack,slot,call_start(tree,call));
     store64(stack,slot + 8,load64(tree,call + 24));
     return store64(stack,slot + 16,count);
 }

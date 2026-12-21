@@ -1,0 +1,79 @@
+module instances;
+use evidence;
+
+// Symbols header ends with work queue, current type parameter spelling and
+// concrete type. During signature checking -1 denotes the formal type.
+// Each function signature starts with four words: parameter spelling (0
+// for ordinary functions), body offset, error enum, saved bindings offset.
+// Parameter pairs follow: declared type and annotation position.
+// A negative spelling marks a Binary constraint.
+fn spelling(formal: i64) -> i64 {
+    if (formal < 0) { return 0 - formal; }
+    return formal;
+}
+
+fn argument_type(symbols: i64) -> i64 {
+    let formal = load64(symbols,64);
+    if (formal && matches_identifier(formal)) {
+        advance(after_name() - cursor());
+        return load64(symbols,72);
+    }
+    return read_type(load64(symbols,0));
+}
+
+fn substitute(declared: i64, concrete: i64) -> i64 {
+    if (declared < 0) { return concrete; }
+    return declared;
+}
+
+fn instance_name(id: i64) -> i64 {
+    emit("generic_");
+    return decimal(id);
+}
+
+fn callee(start: i64, end: i64) -> i64 {
+    if (end < 0) { return instance_name(0 - end); }
+    emit("n_");
+    return source_slice(start,end);
+}
+
+// Queue records are (function slot, concrete type, result, call start, end, evidence slot).
+// Reserve before lowering any body so direct recursion reuses its entry.
+fn specialize(symbols: i64, slot: i64, concrete: i64, start: i64, end: i64, method: i64) -> i64 {
+    let work = load64(symbols,56);
+    let types = load64(symbols,0);
+    let signatures = load64(symbols,8);
+    let signature = load64(symbols,slot + 32);
+    var id = 1;
+    while (id < bytes_len(work)) {
+        if (load64(work,id) == slot && load64(work,id + 8) == concrete &&
+            load64(work,id + 40) == method) { return id; }
+        id = id + 48;
+    }
+    if (id > 4096 * 48) { fail("specialization limit"); }
+    bytes_resize(work,id + 48);
+    store64(work,id + 40,method);
+    store64(work,id,slot);
+    store64(work,id + 8,concrete);
+    store64(work,id + 24,start);
+    store64(work,id + 32,end);
+
+    // Hoist the prototype and any new result typedef ahead of the caller.
+    stage(0);
+    var output = substitute(symbol_type(symbols,slot),concrete);
+    let error_enum = load64(signatures,signature + 16);
+    if (error_enum) { output = result_type(types,error_enum,output); }
+    store64(work,id + 16,output);
+    emit_type(types,output); emit(" "); instance_name(id); emit("(");
+    let count = load64(symbols,slot);
+    if (!count) { emit("void"); }
+    var i = 0;
+    while (i < count) {
+        if (i) { emit(", "); }
+        emit_type(types,substitute(load64(signatures,signature + 32 + i * 16),concrete));
+        i = i + 1;
+    }
+    emit(");"); put(10);
+    stage(1);
+    return id;
+}

@@ -1,0 +1,13 @@
+fn add(x: i64, y: i64) -> i64 := x + y;
+fn mul(x: i64, y: i64) -> i64 := x * y;
+fn pair<T: Binary>(x: T, y: T) -> T := combine(x, y);
+
+impl Binary<i64> using add;
+fn early() -> i64 := pair<i64>(2, 3);
+
+impl Binary<i64> using mul;
+fn main() -> i64 {
+    put(48 + early());
+    put(48 + pair<i64 using mul>(2, 3));
+    return 0;
+}

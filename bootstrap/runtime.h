@@ -33,17 +33,57 @@ I n_starts(const char *s) {
     size_t n = strlen(s);
     return n <= length - pos && memcmp(input + pos, s, n) == 0;
 }
+// Only generated bodies are staged. Declarations can bypass the temporary
+// file without changing its write position.
+static _Noreturn void storage_error(const char *reason);
+static FILE *staged;
+static int staging;
+static size_t staged_size;
+
+I n_stage(I mode) {
+    if (mode < 0 || mode > 2) storage_error("invalid staging mode");
+    staging = mode == 1;
+    if (staging && !staged) {
+        staged = tmpfile();
+        if (!staged) exit(74);
+    }
+    if (mode == 2 && staged) {
+        if (fseek(staged, 0, SEEK_SET)) exit(74);
+        unsigned char block[8192];
+        while (staged_size) {
+            size_t count = staged_size < sizeof block ? staged_size : sizeof block;
+            if (fread(block, 1, count, staged) != count ||
+                fwrite(block, 1, count, stdout) != count) exit(74);
+            staged_size -= count;
+        }
+        if (fclose(staged) || fflush(stdout)) exit(74);
+        staged = NULL;
+    }
+    return 0;
+}
+
+static void output_bytes(const void *data, size_t size) {
+    if (staging) {
+        if (size > 64 * 1024 * 1024 - staged_size)
+            storage_error("staged output exceeds 64 MiB");
+        staged_size += size;
+    }
+    if (fwrite(data, 1, size, staging ? staged : stdout) != size) exit(74);
+}
+
 I n_emit(const char *s) {
-    if (fputs(s, stdout) == EOF) exit(74);
+    output_bytes(s, strlen(s));
     return 0;
 }
 I n_put(I c) {
-    if (putchar((unsigned char)c) == EOF) exit(74);
+    unsigned char byte = (unsigned char)c;
+    output_bytes(&byte, 1);
     return 0;
 }
 // The parser can attach context immediately before its first fatal error.
 // Keep the cursor unchanged so legacy snapshot locations remain stable.
 static I primary_start = -1, primary_end, related_start = -1, related_end;
+static I instance_start = -1, instance_end;
 static I expected_type, actual_type, expected_count, actual_count;
 static int has_types, has_counts;
 static char delimiter[2];
@@ -54,6 +94,11 @@ static int has_missing, missing_ok, missing_err;
 I n_diag_range(I start, I end) {
     primary_start = start;
     primary_end = end;
+    return 0;
+}
+I n_diag_instance(I start, I end) {
+    instance_start = start;
+    instance_end = end;
     return 0;
 }
 I n_diag_related(I start, I end) {
@@ -114,9 +159,28 @@ static const struct {
     {"unexpected variant payload", "E047", "Remove the payload from this enum variant."},
     {"integer exceeds i64", "E050", "The largest i64 literal is 9223372036854775807."},
     {"leading zero", "E051", "Remove the leading zero."},
+    {"missing Binary evidence", "E080", "Register an implementation for this type before the call."},
+    {"ambiguous Binary evidence", "E081", "Select an implementation explicitly with `using` after the type argument."},
+    {"unregistered Binary implementation", "E082", "Choose a function registered for this type."},
+    {"duplicate Binary implementation", "E083", "Remove the repeated registration."},
+    {"wrong Binary implementation signature", "E084", "Use a function taking two values of the registered type and returning that type."},
+    {"expected Binary", "E085", "Use Binary<T> to register a binary operation."},
+    {"expected using", "E086", "Write using followed by the implementing function name."},
+    {"mutable capture", "E090", "Copy the value into a let binding before capturing it."},
+    {"escaping closure", "E091", "Pass the closure directly to an immediate callback parameter."},
+    {"expected immediate callback", "E092", "Use the forwarding form fn map<T>(x: T, f: (T) -> T) -> T := f(x);"},
+    {"expected inline closure", "E093", "Write an inline closure such as |x| x."},
     {"missing main", "E060", "Define `fn main() -> i64` as the entry point."},
     {"missing return", "E061", "Return a value on every path through this function."},
     {"unused local", "E062", "Use this binding or remove it, preserving any side effects."},
+    {"expected explicit type argument", "E070", "Supply a concrete type argument at the call site."},
+    {"unsupported generic constraint", "E071", "Remove the unsupported constraint or use a concrete type."},
+    {"unused generic function", "E072", "Call the function with a concrete type or remove the unused declaration."},
+    {"invalid type parameter", "E073", "Choose an identifier for the type parameter."},
+    {"expected generic body", "E074", "Add a function body after the return type."},
+    {"specialization limit", "E075", "Reduce the number of distinct type arguments used by generic calls."},
+    {"unterminated generic body", "E076", "Close the generic function body before the end of the source file."},
+    {"type parameter shadows declaration", "E077", "Rename the type parameter to avoid hiding an existing declaration."},
     {"expected delimiter", "E001", "Insert the expected delimiter before this point."},
     {NULL, "E001", ""}
 };
@@ -198,6 +262,9 @@ static void diagnostic_json(const char *reason) {
                 related_start, related_end,
                 !strcmp(reason, "type mismatch") || !strcmp(reason, "unhandled result")
                     ? "parameter type declared here" : "first defined here");
+    else if (valid_range(instance_start, instance_end))
+        fprintf(stderr, ",\"related\":{\"start\":%lld,\"end\":%lld,\"message\":\"instantiated here\"}",
+                instance_start, instance_end);
     fputs("}\n", stderr);
 }
 
@@ -305,9 +372,20 @@ I n_library_mode(void) {
 
 I n_cursor(void) { return (I)pos; }
 
+I n_seek(I offset) {
+    read_input();
+    if (offset < 0 || (uint64_t)offset > length)
+        storage_error("invalid source offset");
+    pos = (size_t)offset;
+    return 0;
+}
+
 // The LSP reads the optional side channel, never generated C or string literals.
 I n_span(I start, I end) {
-    if (printf("/*@%lld:%lld*/", start, end) < 0) exit(74);
+    char annotation[64];
+    int count = snprintf(annotation, sizeof annotation, "/*@%lld:%lld*/", start, end);
+    if (count < 0 || (size_t)count >= sizeof annotation) exit(74);
+    output_bytes(annotation, (size_t)count);
     if (getenv("NABLA_REPORT_SPANS"))
         fprintf(stderr, "span %lld %lld\n", start, end);
     return 0;
@@ -318,12 +396,15 @@ I n_source_slice(I start, I end) {
     if (start < 0 || end < start || (uint64_t)end > length)
         storage_error("invalid source span");
     size_t size = (size_t)(end - start);
-    if (fwrite(input + start, 1, size, stdout) != size) exit(74);
+    output_bytes(input + start, size);
     return 0;
 }
 
 I n_decimal(I value) {
-    if (printf("%lld", value) < 0) exit(74);
+    char number[32];
+    int count = snprintf(number, sizeof number, "%lld", value);
+    if (count < 0 || (size_t)count >= sizeof number) exit(74);
+    output_bytes(number, (size_t)count);
     return 0;
 }
 

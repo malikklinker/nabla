@@ -1,0 +1,13 @@
+use library;
+
+type Item { code: i64 }
+enum Choice { Some(Item), None }
+
+fn main() -> i64 {
+    put(repeat<Item>(Item(65), 2).code);
+    put(identity<i64>(repeat<i64>(66, 1)));
+    let choice = repeat<Choice>(Choice.Some(Item(67)), 3);
+    put(match choice { Choice.Some(item) => item.code, Choice.None => 0 });
+    put(identity<Item>(Item(68)).code);
+    return 0;
+}

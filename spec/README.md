@@ -65,6 +65,8 @@ A defer registers a direct infallible call for the current block. Capture its ar
 
 See [the failure injection example](../tests/errors/pipeline.nbl) and [nested cleanup captures](../tests/errors/capture.nbl).
 
+See [native specialization](specialization.md) for generic functions, Binary selection and immediate callbacks.
+
 ## Compiler storage
 
 See [the byte buffer ABI](storage.md) for the checked storage intrinsics. The compiler uses one buffer as a stack of active names. It records the old length at scope entry and shrinks the buffer on exit. A function registers its arity before checking its body, allowing direct recursion. Lookup scans live entries linearly. The compiler and compiled programs run in separate processes.

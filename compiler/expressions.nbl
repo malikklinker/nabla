@@ -1,10 +1,10 @@
 module expressions;
-use results;
+use instances;
 
 // One expression arena. Offset 0 is null. Each node stores eight words:
 // tag, start, end (exclusive), payload, child, sibling, secondary payload, type.
 // Tags 1..7: integer, variable, call, text, group, not, binary.
-// Tags 8..13: record, projection, variant, match, arm, try.
+// Tags 8..13: record, projection, variant, match, arm, try. Tag 14 applies an inline callback.
 fn node(tree: i64, tag: i64, start: i64, end: i64) -> i64 {
     let id = bytes_len(tree);
     if (id > 1048576 - 64) { fail("expression arena exhausted"); }
@@ -112,6 +112,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
     if (depth > 256) { fail("expression nesting limit"); }
     let types = load64(symbols,0);
     let start = cursor();
+    if (at(0) == 124) { fail("escaping closure"); }
     var left = 0;
     if (starts("match") && !word(at(5))) {
         advance(5);
@@ -188,6 +189,27 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         if (kind == 250) { nominal = find_type(types); }
         let end = after_name();
         advance(end - start);
+        var callback = 0;
+        var instance = 0;
+        var concrete = 0;
+        if (slot && kind <= 250 && !nominal) {
+            let info = load64(symbols,slot + 32);
+            if (load64(load64(symbols,8),info)) {
+                if (!take(60)) {
+                    diag_range(start,end);
+                    fail("expected explicit type argument");
+                }
+                let forward = load64(symbols,64) && matches_identifier(load64(symbols,64));
+                concrete = argument_type(symbols);
+                var method = 0;
+                if (load64(load64(symbols,8),info) < 0) {
+                    method = choose_binary(symbols,concrete,start,end,forward);
+                }
+                require(62);
+                callback = load64(load64(symbols,8),info + 8) < 0;
+                if (!callback) { instance = specialize(symbols,slot,concrete,start,end,method); }
+            }
+        }
         if (nominal && variant_count(types,nominal)) {
             require(46);
             left = node(tree,10,start,after_name());
@@ -211,6 +233,18 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                 left = node(tree,3,start,0);
                 store64(tree,left + 24,end);
                 store64(tree,left + 56,symbol_type(symbols,slot));
+                if (slot && slot == load64(symbols,96)) {
+                    store64(tree,left + 48,load64(symbols,slot + 8));
+                    store64(tree,left + 24,load64(symbols,slot + 16));
+                }
+                if (instance) {
+                    store64(tree,left + 24,0 - instance);
+                    store64(tree,left + 56,load64(load64(symbols,56),instance + 16));
+                }
+                if (callback) {
+                    store64(tree,left,14);
+                    store64(tree,left + 56,concrete);
+                }
                 var arity = kind;
                 if (nominal) {
                     store64(tree,left,8);
@@ -228,7 +262,22 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                     var link = left + 32;
                     var more = at(0) != 41;
                     while (more) {
+                        let scope = bytes_len(symbols);
+                        let enclosing = load64(symbols,104);
+                        if (callback && count == 1) {
+                            if (!take(124)) { fail("expected inline closure"); }
+                            let binder = bind_name(symbols,253);
+                            store64(symbols,binder + 24,concrete);
+                            store64(tree,left + 24,load64(symbols,binder + 8));
+                            store64(tree,left + 48,load64(symbols,binder + 16));
+                            require(124);
+                            store64(symbols,104,binder);
+                        }
                         let arg = parse(symbols,tree,1,depth + 1);
+                        if (callback && count == 1) {
+                            bytes_resize(symbols,scope);
+                            store64(symbols,104,enclosing);
+                        }
                         if (count < arity) {
                             var expected = 0;
                             if (nominal) {
@@ -237,9 +286,9 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                                 if (slot) {
                                     let signature = load64(symbols,slot + 32);
                                     let params = load64(symbols,8);
-                                    expected = load64(params,signature + count * 16);
+                                    expected = substitute(load64(params,signature + 32 + count * 16),concrete);
                                     if (expected != expr_type(tree,arg)) {
-                                        let annotation = load64(params,signature + count * 16 + 8);
+                                        let annotation = load64(params,signature + 40 + count * 16);
                                         var stop = annotation;
                                         while (word(source_byte(stop))) { stop = stop + 1; }
                                         diag_related(annotation,stop);
@@ -264,6 +313,11 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                 require(41);
             } else {
                 if (kind <= 251) { fail("expected function call"); }
+                if (kind == 254 && slot < load64(symbols,104)) {
+                    diag_range(start,end);
+                    diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
+                    fail("mutable capture");
+                }
                 left = node(tree,2,start,end);
                 store64(symbols,slot + 32,1);
                 store64(tree,left + 56,symbol_type(symbols,slot));

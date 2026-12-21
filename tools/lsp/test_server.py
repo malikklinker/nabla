@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from server import analyze, definition, local_path, position, receive, selection, send
+from server import analyze, declaration, definition, local_path, position, receive, selection, send
 
 assert position("∇😀".encode(), 7) == {"line": 0, "character": 3}
 
@@ -165,4 +165,46 @@ with TemporaryDirectory(prefix="nabla editor ") as directory:
     jump(5, "x,", 5, body.splitlines()[2].index("x)"), 1, root)
     assert definition(document, root.as_uri(), {
         "line": 3, "character": body.index("fetch")}) is None
+
+    dep.write_text("module lib;\ntype Box { value: i64 }\nfn identity<T>(x: T) -> T := x;")
+    body = ("fn copy<T>(x: T) -> T := x;\n"
+            "fn main() -> i64 {\n"
+            "    if (1) { let item = 1; put(item); }\n"
+            "    var item = identity<Box>(Box(2));\n"
+            "    return copy<Box>(item).value; }")
+    diagnostics, document = analyze(compiler, header + body, root.as_uri())
+    assert not diagnostics, diagnostics
+    jump(3, "T)", 3, 8, 1, root)
+    jump(3, "T :=", 3, 8, 1, root)
+    jump(3, "x;", 3, 11, 1, root)
+    jump(5, "item)", 5, 17, 4, root)
+    jump(6, "identity", 2, 3, 8, dep)
+    jump(6, "Box>", 1, 5, 3, dep)
+    jump(7, "copy", 3, 3, 4, root)
+    jump(7, "item", 6, 8, 4, root)
 print("LSP module checks passed")
+
+# Exercise nesting independently of which closure forms the frontend accepts.
+def check_closure_navigation():
+    source = (b"fn main() -> i64 { let bias = 2; "
+              b"let a = map<i64>(1, |value| value + bias); "
+              b"return map<i64>(a, |value| map<i64>(value, |inner| "
+              b"(inner + value) || bias) + value); }")
+
+    def check(use, binding, name):
+        start = source.index(binding) + binding.index(name)
+        assert declaration(source, source.index(use)) == (start, start + len(name)), use
+
+    check(b"value + bias", b"value| value", b"value")
+    check(b"bias);", b"bias =", b"bias")
+    check(b"value, |inner", b"value| map", b"value")
+    check(b"inner +", b"inner|", b"inner")
+    check(b"value) ||", b"value| map", b"value")
+    check(b"value);", b"value| map", b"value")
+    check(b"bias) +", b"bias =", b"bias")
+    # A reference outside the callback must never jump into it.
+    closed = b"fn f() -> i64 := map<i64>(1, |value| value) + value;"
+    assert declaration(closed, closed.rindex(b"value")) is None
+
+
+check_closure_navigation()

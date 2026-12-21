@@ -1,0 +1,124 @@
+module templates;
+use statements;
+
+fn copy_words(dest: i64, offset: i64, src: i64, begin: i64, size: i64) -> i64 {
+    var i = 0;
+    while (i < size) {
+        store64(dest,offset + i,load64(src,begin + i));
+        i = i + 8;
+    }
+    return 0;
+}
+
+fn type_parameter(symbols: i64) -> i64 {
+    if (!take(60)) { return 0; }
+    if (!letter(at(0)) || (starts("i64") && !word(at(3)))) { fail("invalid type parameter"); }
+    if (named_entry(symbols)) { fail("type parameter shadows declaration"); }
+    let formal = cursor();
+    advance(after_name() - formal);
+    if (take(58)) {
+        if (!starts("Binary") || word(at(6))) { fail("unsupported generic constraint"); }
+        advance(6);
+        require(62);
+        return 0 - formal;
+    }
+    require(62);
+    return formal;
+}
+
+// The body is parsed in its declaration scope when a call needs it.
+// Skip comments and strings without interpreting delimiters inside them.
+fn skip_template() -> i64 {
+    let short = starts(":=");
+    if (!short && at(0) != 123) { fail("expected generic body"); }
+    var level = 0;
+    while (at(0) >= 0 && at(0) != 12) {
+        if (at(0) == 34) { text_arg(); skip(); }
+        else {
+            if (short && at(0) == 59) { return advance(1); }
+            if (at(0) == 123) { level = level + 1; }
+            if (at(0) == 125) {
+                level = level - 1;
+                if (!short && !level) { return advance(1); }
+            }
+            advance(1);
+        }
+    }
+    return fail("unterminated generic body");
+}
+
+fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64) -> i64 {
+    let types = load64(symbols,0);
+    let count = load64(symbols,slot);
+    store64(symbols,24,result);
+    let buffering = bytes_len(load64(symbols,56));
+    if (buffering) { stage(1); }
+    emit_type(types,result);
+    emit(" ");
+    if (instance) { instance_name(instance); }
+    else { emit_name(symbols,slot); }
+    emit("(");
+    if (!count) { emit("void"); }
+    var i = 0;
+    while (i < count) {
+        let arg = slot + 40 + i * 40;
+        if (i) { emit(", "); }
+        emit_type(types,symbol_type(symbols,arg));
+        emit(" ");
+        emit_name(symbols,arg);
+        i = i + 1;
+    }
+    emit(") ");
+    if (starts(":=")) {
+        advance(2);
+        emit("{ ");
+        exit_value(symbols,tree,result,0);
+        require(59);
+        emit("; }");
+        put(10);
+    } else { block(symbols,tree,result,0); }
+    if (buffering) { stage(2); }
+    return 0;
+}
+
+// Restore only declarations visible before this template, plus itself.
+// Saved bindings keep the original source spans even for imported bodies.
+fn instantiate(symbols: i64, tree: i64) -> i64 {
+    let work = load64(symbols,56);
+    if (bytes_len(work) <= 1) { return 0; }
+    let frame = bytes_new(0);
+    let signatures = load64(symbols,8);
+    var id = 1;
+    while (id < bytes_len(work)) {
+        let slot = load64(work,id);
+        let concrete = load64(work,id + 8);
+        let signature = load64(symbols,slot + 32);
+        let scope = slot + 40;
+        let params = load64(symbols,slot) * 40;
+        bytes_resize(frame,scope + params);
+        copy_words(frame,0,symbols,0,scope);
+        copy_words(frame,scope,signatures,load64(signatures,signature + 24),params);
+        var arg = scope;
+        while (arg < scope + params) {
+            store64(frame,arg + 24,substitute(symbol_type(frame,arg),concrete));
+            arg = arg + 40;
+        }
+        store64(frame,64,spelling(load64(signatures,signature)));
+        let method = load64(work,id + 40);
+        if (method) {
+            // Copy just the selected signature. Only combine sees this slot.
+            let alias = bytes_len(frame);
+            bytes_resize(frame,alias + 40);
+            copy_words(frame,alias,symbols,method,40);
+            store64(frame,88,method);
+            store64(frame,96,alias);
+        }
+        store64(frame,72,concrete);
+        diag_instance(load64(work,id + 24),load64(work,id + 32));
+        seek(load64(signatures,signature + 8));
+        function_body(frame,tree,slot,load64(work,id + 16),id);
+        copy_words(symbols,32,frame,32,24);
+        id = id + 48;
+    }
+    return diag_instance(0 - 1,0 - 1);
+}

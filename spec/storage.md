@@ -42,3 +42,15 @@ previous contents.
 - `load64(h, offset)` and `store64(h, offset, value)` read and write eight little-endian bytes at any byte alignment. The entire word must fit or E002 reports "word out of bounds". Store returns zero.
 - `cursor()` reports the input byte offset. `source_slice(start, end)` copies that half-open range to stdout without moving the cursor. Reversed or out-of-input ranges fail with E002 "invalid source span".
 - `decimal(value)` emits a signed decimal integer. `span(start, end)` emits a C source annotation and, when NABLA_REPORT_SPANS is set, a matching stderr record. All three output functions return zero.
+
+## Generic replay and declaration ordering
+
+These compiler intrinsics take i64 arguments and return zero on success.
+
+- `seek(offset)` moves the input cursor to an absolute byte offset, including EOF. A negative offset or one beyond EOF fails with E002 "invalid source offset".
+- `diag_instance(start, end)` records a half-open call-site span for structured diagnostics during specialization. A valid span supplies the note "instantiated here" only when no more specific related span exists. Pass `-1, -1` to clear it.
+- `stage(1)` starts or resumes one temporary file for output from `emit`, `put`, `decimal`, `source_slice` and `span`. Span reports on stderr remain immediate. `stage(0)` switches back to direct stdout while retaining the file. This lets the compiler write declarations ahead of buffered bodies. `stage(2)` returns to direct output, copies any staged bytes to stdout in order, then closes and resets the file. Call it before exiting to retain staged bytes.
+
+The initial mode is direct output. Invalid modes and more than 64 MiB of
+staged output per file fail with E002. Temporary file or output I/O failures
+exit with status 74.

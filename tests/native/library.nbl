@@ -1,0 +1,9 @@
+module library;
+
+fn identity<T>(x: T) -> T := x;
+
+fn repeat<T>(x: T, n: i64) -> T {
+    // A closing } in a comment must not end this body.
+    if (n < 1) { return identity<T>(x); }
+    return repeat<T>(x, n - 1);
+}

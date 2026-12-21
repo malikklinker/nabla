@@ -163,6 +163,8 @@ def declaration(combined, target):
     stream = (m for m in TOKEN.finditer(combined) if not m[0].startswith(b"//"))
     current = next(stream, None)
     names, variants, binders = {}, {}, {}
+    scopes = [{}]  # signature, then one dictionary per brace pair
+    inline = False
     depth = 0
     kind = owner = None
     previous = before = third = b""
@@ -179,6 +181,16 @@ def declaration(combined, target):
         elif kind == b"enum" and previous in (b"{", b","):
             variants[owner, word] = current.span()
 
+        if kind == b"fn" and NAME.fullmatch(word):
+            # A closure argument and a match arm both end at the next
+            # separator or closing delimiter at their own nesting depth.
+            if before == b"," and previous == after == b"|":
+                binders[depth] = (word, current.span())
+            elif previous == b"<" and before == owner and third == b"fn":
+                scopes[0][word] = current.span()
+            elif after == b":" or (previous in (b"let", b"var") and after == b"="):
+                scopes[-1][word] = current.span()
+
         if current.start() <= target < current.end():
             if not NAME.fullmatch(word):
                 return None
@@ -189,24 +201,37 @@ def declaration(combined, target):
             if after == b":" or word in (b"fn", b"type", b"enum", b"return", b"let",
                                          b"var", b"if", b"else", b"while"):
                 return None
-            for name, span in reversed(binders.values()):
+            for name, span in reversed(list(binders.values())):
                 if word == name:
                     return span
             # A checked program cannot shadow a preceding source declaration.
             # Ok and Err in result patterns are implicit, with no source target.
             if word in (b"Ok", b"Err") and after == b"(" and previous in (b"{", b","):
                 return None
+            for scope in reversed(scopes):
+                if word in scope:
+                    return scope[word]
             return names.get(word)
 
         if word == b"=>" and previous == b")" and third == b"(":
             binders[depth] = (before, before_span)
-        if word in (b",", b"}"):
+        if word in (b",", b"}", b")"):
             binders.pop(depth, None)
+        if not depth and word == b":=":
+            inline = True
+        if word == b"{":
+            scopes.append({})
+        elif word == b"}":
+            if len(scopes) == 1:
+                return None
+            scopes.pop()
         if word in (b"{", b"("):
             depth += 1
         elif word in (b"}", b")"):
             depth -= 1
-        if not depth and word in (b"}", b";"):
+        if not depth and (word == b";" or (word == b"}" and not inline)):
+            scopes[0].clear()
+            inline = False
             kind = owner = None
         third, before, previous = before, previous, word
         before_span, previous_span = previous_span, current.span()

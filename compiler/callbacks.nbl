@@ -1,0 +1,25 @@
+module callbacks;
+use templates;
+
+// A callback parameter is currently accepted only for an immediate
+// application. Verify the forwarding body before eliminating the call.
+fn callback_type(symbols: i64) -> i64 {
+    require(40);
+    if (argument_type(symbols) != 0 - 1) { fail("expected immediate callback"); }
+    require(41);
+    if (!starts("->")) { fail("expected immediate callback"); }
+    advance(2);
+    if (argument_type(symbols) != 0 - 1) { fail("expected immediate callback"); }
+    return 0 - 1;
+}
+
+fn callback_body(symbols: i64, scope: i64) -> i64 {
+    if (!starts(":=")) { fail("expected immediate callback"); }
+    advance(2);
+    if (named_entry(symbols) != scope + 40) { fail("expected immediate callback"); }
+    advance(after_name() - cursor());
+    if (!take(40) || named_entry(symbols) != scope) { fail("expected immediate callback"); }
+    advance(after_name() - cursor());
+    if (!take(41) || !take(59)) { fail("expected immediate callback"); }
+    return 0;
+}

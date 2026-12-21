@@ -100,6 +100,15 @@ class Modules(unittest.TestCase):
         self.assertIn(f"::: {first}:1:14", error)
         self.assertIn("1 | use base; fn value() -> i64 := 1;\n  |              ----- first defined here", error)
 
+    def test_check_generic_instance(self):
+        definition = self.write("lib.nbl", b"module lib;\nfn invalid<T>(x: T) -> i64 := x;")
+        self.write("main.nbl", b"use lib;\ntype A { n: i64 }\nfn main() -> i64 := invalid<A>(A(1));")
+        error = self.check_error()
+        self.assertIn("error[E020]", error)
+        self.assertIn(f"--> {definition}:2:", error)
+        self.assertIn(f"::: {self.root}:3:21", error)
+        self.assertIn("instantiated here", error)
+
     def test_check_nested_header(self):
         self.write("main.nbl", b"use lib.outer;")
         self.write("lib/outer.nbl", b"use inner;")

@@ -13,12 +13,12 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 | B5b | Done | Expression tree with source spans | Preserve spans across lowering. Verify left-to-right evaluation and short-circuiting with observable effects |
 | B6 | Done | Modules, nominal records, enums and match | Compile imported Span. Reject import cycles, type confusion and missing variants |
 | B7 | Done | Typed errors and cleanup | Inject read and parse failures. Release every acquired resource exactly once |
-| B8 | B6 | Generics, closures and interfaces | Specialize map, reject ambiguous evidence and escaping captures |
+| B8 | Done | [Explicit specialization, immediate callbacks and Binary](specialization.md) | Specialize map, reject ambiguous evidence and escaping captures |
 | B9 | B7, B8 | References, slices, regions, allocators and unsafe pointers | Reject stale arena borrow. Run two simultaneous allocations. Audit unchecked paths |
 | B10 | B8 | Compile-time expressions and reflection | Compute array layout and reject a compile-time read from stdin |
 | B11 | B9, B10 | stdlib and compiler migration | Replace seed byte intrinsics where practical. Rebuild through the previous compiler and compare conformance |
 
-The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Integration into the compiler remains open.
+The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Keep it as a separate reference for the native subset.
 
 ## Bootstrap evolution
 

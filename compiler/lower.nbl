@@ -22,6 +22,16 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         if (tag == 1) { emit("LL"); }
         return 0;
     }
+    if (tag == 14) {
+        // One evaluation, even for an unused or multiply referenced binder.
+        let stop = load64(tree,id + 48);
+        emit("({ const __auto_type n_"); source_slice(payload,stop); emit(" = ");
+        lower(tree,child,depth + 1);
+        emit("; (void)n_"); source_slice(payload,stop); emit("; ");
+        lower(tree,load64(tree,child + 40),depth + 1);
+        emit("; })");
+        return 0;
+    }
     if (tag == 13) {
         let symbols = load64(tree,8);
         emit("({ __auto_type "); temp(id); emit(" = ");
@@ -93,7 +103,7 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         if (tag == 8) {
             emit("(T"); decimal(expr_type(tree,id)); emit("){");
         } else {
-            emit("n_"); source_slice(start,payload); emit("(");
+            callee(call_start(tree,id),payload); emit("(");
         }
         arg = child;
         while (arg != 0) {
