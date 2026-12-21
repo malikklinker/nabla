@@ -45,6 +45,8 @@ case "${1:-}" in
         build_compiler
         verify
         source tests/conformance.sh
+        source tests/numeric/check.sh
+        source tests/storage/check.sh
         bash tests/check.sh ;;
     run|check|emit-c|build)
         if [[ $1 == build ]]; then

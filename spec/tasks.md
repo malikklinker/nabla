@@ -6,11 +6,12 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 | --- | --- | --- | --- |
 | B0 | Done | Rust seed, Nabla compiler, C runtime | Two generations emit identical C and pass the same programs |
 | B1 | Done | tests/diagnostics, source diagnostics catalog | Snapshot E001 offsets for invalid input, malformed types and overflow. Distinguish C errors from source errors |
-| B2 | B0 | tests/numeric, independent oracle | Generate deterministic i64 arithmetic cases including wraparound and compare both generations with exact arithmetic reduced to 64 bits |
-| B3 | B0 | bootstrap/runtime.h and runtime fixtures | Implement bounded byte storage and checked indexing. Reject past-end access and oversized growth |
-| B4 | B3, B1 | Compiler lexer and source spans | Preserve offsets through comments. Report line, column and code without exposing temporary C paths |
-| B5 | B4, B2 | Expression tree and symbol tables | Reject shadowing, unknown names, wrong arity and uninitialized reads before GCC. Verify left-to-right evaluation |
-| B6 | B5 | Modules, nominal records, enums and match | Compile imported Span. Reject import cycles, type confusion and missing variants |
+| B2 | Done | tests/numeric, independent oracle | Generate deterministic i64 arithmetic cases including wraparound and compare both generations with exact arithmetic reduced to 64 bits |
+| B3 | Done | bootstrap/runtime.h and runtime fixtures | Implement bounded byte storage and checked indexing. Reject past-end access and oversized growth |
+| B4 | Done | Cursor locations | Preserve offsets through comments. Report E001 line, column and code without exposing temporary C paths |
+| B5a | Done | Scoped symbol table | Reject shadowing, unknown names, wrong arity and uninitialized reads before GCC |
+| B5b | B5a | Expression tree with source spans | Preserve spans across lowering. Verify left-to-right evaluation and short-circuiting with observable effects |
+| B6 | B5b | Modules, nominal records, enums and match | Compile imported Span. Reject import cycles, type confusion and missing variants |
 | B7 | B6 | Typed errors and cleanup | Inject read and parse failures. Release every acquired resource exactly once |
 | B8 | B6 | Generics, closures and interfaces | Specialize map, reject ambiguous evidence and escaping captures |
 | B9 | B7, B8 | References, slices, regions, allocators and unsafe pointers | Reject stale arena borrow. Run two simultaneous allocations. Audit unchecked paths |

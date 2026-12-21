@@ -17,7 +17,8 @@ for compiler in "$tmp/first" "$tmp/second"; do
             exit 1
         fi
         if grep -q '^E001 byte' "$tmp/err"; then
-            echo "$(basename "$src" .nbl) $(cat "$tmp/err")" >> "$tmp/diagnostics"
+            printf '%s ' "$(basename "$src" .nbl)" >> "$tmp/diagnostics"
+            cat "$tmp/err" >> "$tmp/diagnostics"
         else
             grep -q 'error:' "$tmp/err" || { cat "$tmp/err"; exit 1; }
         fi

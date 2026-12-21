@@ -82,39 +82,97 @@ fn text_arg() -> i64 {
     return require(41);
 }
 
-fn expression() -> i64 {
+// Stack of live declarations. Each entry is a kind byte, a name and a zero.
+// 0..250 = function arity, 251 = text intrinsic, 252 = initializing,
+// 253 = immutable, 254 = assignable. 255 denotes a failed lookup.
+fn lookup(symbols: i64) -> i64 {
+    if (!letter(at(0))) { fail("expected name"); }
+    if (starts("step") && !word(at(4))) { return 0; }
+    if ((starts("at") && !word(at(2))) || (starts("put") && !word(at(3))) ||
+        (starts("bytes_new") && !word(at(9))) || (starts("bytes_len") && !word(at(9)))) {
+        return 1;
+    }
+    if ((starts("bytes_get") && !word(at(9))) ||
+        (starts("bytes_resize") && !word(at(12)))) { return 2; }
+    if (starts("bytes_set") && !word(at(9))) { return 3; }
+    if ((starts("starts") && !word(at(6))) || (starts("emit") && !word(at(4))) ||
+        (starts("fail") && !word(at(4)))) { return 251; }
+
+    var entry = 0;
+    while (entry < bytes_len(symbols)) {
+        var i = entry + 1;
+        var same = 1;
+        while (bytes_get(symbols,i) != 0) {
+            if (bytes_get(symbols,i) != at(i - entry - 1)) { same = 0; }
+            i = i + 1;
+        }
+        if (same && !word(at(i - entry - 1))) { return bytes_get(symbols,entry); }
+        entry = i + 1;
+    }
+    return 255;
+}
+
+fn declare(symbols: i64, kind: i64) -> i64 {
+    if (lookup(symbols) != 255) { fail("duplicate or shadowed name"); }
+    let entry = bytes_len(symbols);
+    var size = 0;
+    while (word(at(size))) { size = size + 1; }
+    bytes_resize(symbols,entry + size + 2);
+    bytes_set(symbols,entry,kind);
+    var i = 0;
+    while (i < size) {
+        bytes_set(symbols,entry + 1 + i,at(i));
+        i = i + 1;
+    }
+    name();
+    return entry;
+}
+
+fn resolve(symbols: i64) -> i64 {
+    let kind = lookup(symbols);
+    if (kind == 255) { fail("unknown name"); }
+    if (kind == 252) { fail("read during initialization"); }
+    return kind;
+}
+
+fn expression(symbols: i64) -> i64 {
     var more = 1;
     while (more) {
         while (take(33)) { emit("! "); }
         if (take(40)) {
             emit("(");
-            expression();
+            expression(symbols);
             require(41);
             emit(")");
         } else {
             if (digit(at(0))) {
                 integer();
             } else {
-                let text = (starts("starts") && !word(at(6))) ||
-                           (starts("emit") && !word(at(4))) ||
-                           (starts("fail") && !word(at(4)));
+                let kind = resolve(symbols);
                 name();
-                if (text) {
+                if (kind == 251) {
                     emit("(");
                     text_arg();
                     emit(")");
                 } else {
                     if (take(40)) {
+                        if (kind > 250) { fail("value is not callable"); }
+                        var count = 0;
                         emit("(");
-                        if (!take(41)) {
-                            expression();
+                        if (at(0) != 41) {
+                            count = 1;
+                            expression(symbols);
                             while (take(44)) {
+                                count = count + 1;
                                 emit(",");
-                                expression();
+                                expression(symbols);
                             }
-                            require(41);
                         }
+                        if (count != kind) { fail("wrong argument count"); }
+                        require(41);
                         emit(")");
+                    } else {
+                        if (kind <= 250) { fail("expected function call"); }
                     }
                 }
             }
@@ -136,7 +194,8 @@ fn expression() -> i64 {
     return 0;
 }
 
-fn block() -> i64 {
+fn block(symbols: i64) -> i64 {
+    let scope = bytes_len(symbols);
     require(123);
     emit("{");
     put(10);
@@ -146,14 +205,14 @@ fn block() -> i64 {
             if (loop) { emit("while("); advance(5); }
             else { emit("if("); advance(2); }
             require(40);
-            expression();
+            expression(symbols);
             require(41);
             emit(")");
-            block();
+            block(symbols);
             if (!loop && starts("else") && !word(at(4))) {
                 advance(4);
                 emit("else ");
-                block();
+                block(symbols);
             }
         } else {
             let immutable = starts("let") && !word(at(3));
@@ -161,21 +220,27 @@ fn block() -> i64 {
                 advance(3);
                 if (immutable) { emit("const "); }
                 emit("I ");
-                name();
+                let slot = declare(symbols,252);
                 require(61);
                 emit(" = ");
-                expression();
+                expression(symbols);
+                bytes_set(symbols,slot,254 - immutable);
             } else {
                 if (starts("return") && !word(at(6))) {
                     advance(6);
                     emit("return ");
-                    expression();
+                    expression(symbols);
                 } else {
                     if (!letter(at(0))) { fail("expected statement"); }
-                    expression();
-                    if (take(61)) {
+                    let target = resolve(symbols);
+                    if (target <= 251) {
+                        expression(symbols);
+                    } else {
+                        if (target != 254) { fail("cannot assign to let"); }
+                        name();
+                        require(61);
                         emit(" = ");
-                        expression();
+                        expression(symbols);
                     }
                 }
             }
@@ -184,6 +249,7 @@ fn block() -> i64 {
             put(10);
         }
     }
+    bytes_resize(symbols,scope);
     emit("}");
     return put(10);
 }
@@ -194,12 +260,17 @@ fn scalar() -> i64 {
 }
 
 fn main() -> i64 {
+    let symbols = bytes_new(0);
+    var found = 0;
     skip();
     while (at(0) >= 0) {
         if (!starts("fn") || word(at(2))) { fail("expected fn"); }
         advance(2);
         emit("I ");
-        name();
+        let entrypoint = starts("main") && !word(at(4));
+        let slot = declare(symbols,0);
+        let scope = bytes_len(symbols);
+        var count = 0;
         require(40);
         emit("(");
         if (take(41)) {
@@ -208,13 +279,20 @@ fn main() -> i64 {
             var another = 1;
             while (another) {
                 emit("I ");
-                name();
+                declare(symbols,254);
+                count = count + 1;
+                if (count > 250) { fail("too many parameters"); }
                 require(58);
                 scalar();
                 another = take(44);
                 if (another) { emit(", "); }
             }
             require(41);
+        }
+        bytes_set(symbols,slot,count);
+        if (entrypoint) {
+            if (count != 0) { fail("main takes no arguments"); }
+            found = 1;
         }
         if (!starts("->")) { fail("expected return type"); }
         advance(2);
@@ -223,11 +301,13 @@ fn main() -> i64 {
         if (starts(":=")) {
             advance(2);
             emit("{ return ");
-            expression();
+            expression(symbols);
             require(59);
             emit("; }");
             put(10);
-        } else { block(); }
+        } else { block(symbols); }
+        bytes_resize(symbols,scope);
     }
+    if (!found) { fail("missing main"); }
     return 0;
 }

@@ -1,0 +1,9 @@
+fn reuse(x: i64) -> i64 {
+    if (x) { let y = 5; return y; }
+    else { let y = 6; return y; }
+}
+fn main() -> i64 {
+    let x = reuse(0);
+    let xy = reuse(1);
+    return x != 6 || xy != 5;
+}
