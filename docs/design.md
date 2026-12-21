@@ -11,7 +11,7 @@ The following boundaries are hypotheses. Start with one operation and reuse exis
 | Optimization | When does a rewrite preserve the contract? | Preconditions and a counterexample outside them |
 | Execution | Do the reference, LLVM and WGSL paths agree? | Identical fixtures and a stated comparison rule |
 
-## First investigation
+## Later MLIR experiment
 
 Can a fixed-length dot product lower through existing MLIR operations without losing the pilot's exact arithmetic?
 

@@ -4,7 +4,11 @@ Nabla is an experimental scientific computing language built around a question. 
 
 The proposed compiler uses MLIR to lower typed operations toward LLVM and WGSL. A reference interpreter would provide a way to check backend results. Proof checking and a wgpu runtime are research goals.
 
-## First experiment
+## Language design
+
+Start with the [pre-research vision](docs/vision.md), then read the [error handling walkthrough](docs/language/errors.md) and [research questions](docs/research/open-questions.md). The first compiler milestone is a self-hosting bootstrap. The following standalone experiment can serve as an independent reference.
+
+## Dot product pilot
 
 The [dot product specification](SPEC.md) separates two obligations. Equal vector lengths make the operation well-typed. Returning the exact sum of products makes the implementation correct. A program that always returns zero could pass the first check and fail the second.
 
