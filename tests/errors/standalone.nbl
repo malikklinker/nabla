@@ -1,0 +1,19 @@
+enum Fault { Halt }
+
+fn step_once(stop: i64) -> Fault!i64 {
+    if (stop) { fail (Fault.Halt); }
+    else { return put(65); }
+}
+
+fn run(stop: i64) -> Fault!i64 {
+    defer put(66);
+    try step_once(stop);
+    return 67;
+}
+
+fn main() -> i64 {
+    if (0) { fail ("unreachable"); }
+    put(match run(0) { Ok(n) => n, Err(e) => 33 });
+    put(match run(1) { Ok(n) => n, Err(e) => 33 });
+    return 0;
+}

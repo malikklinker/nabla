@@ -1,0 +1,22 @@
+type Pair { x: i64, y: i64 }
+enum E { None, Num(i64), Box(Pair) }
+
+fn observe(value: E) -> E {
+    put(63);
+    return value;
+}
+
+fn project(value: E) -> i64 {
+    return match observe(value) {
+        E.None => 65,
+        E.Num(v) => v,
+        E.Box(v) => v.x + v.y
+    };
+}
+
+fn main() -> i64 {
+    put(project(E.None));
+    put(project(E.Num(66)));
+    put(project(E.Box(Pair(60, 7))));
+    return 0;
+}

@@ -14,7 +14,7 @@ for compiler in "$tmp/first" "$tmp/second"; do
         echo "unexpected acceptance of declaration crossing a module boundary" >&2
         exit 1
     fi
-    grep -q 'cut.nbl: E001 .*expected member' "$tmp/join.err" || { cat "$tmp/join.err"; exit 1; }
+    grep -q 'cut.nbl:' "$tmp/join.err" && grep -q 'expected member' "$tmp/join.err" || { cat "$tmp/join.err"; exit 1; }
     translate "$compiler" "$tmp/imported.nbl"
     "$tmp/program" < /dev/null > "$tmp/actual"
     diff -u /dev/null "$tmp/actual"

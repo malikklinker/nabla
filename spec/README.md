@@ -5,12 +5,12 @@ The [grammar](grammar.ebnf) describes the first self-hosting subset. Treat examp
 ## Current rules
 
 - ASCII identifiers. Spaces, tabs, LF and CR separate tokens. Two slashes start a comment to LF. Identifiers are case sensitive. Avoid keywords as identifiers. Locals may hide a runtime intrinsic. Top-level names may not.
-- Define functions before use. Direct recursion works. The seed permits up to 250 parameters per function. Every path should return an integer. A program defines exactly one zero-argument main. Its low eight result bits become the process status.
+- Define functions before use. Direct recursion works. The seed permits up to 250 parameters per function. Every path must return a value or raise a typed failure. The checker treats a loop as potentially executing zero times. A program defines exactly one zero-argument main. Its low eight result bits become the process status.
 - Blocks introduce local scopes. Bindings require initializers. Use let for immutable values and var for reassignment. The compiler rejects shadowing any live binding, redeclaring runtime names and reading a name in its own initializer. A nested name becomes available for reuse after its block ends. Parameters are passed by value.
 - Decimal literals range from 0 through 9223372036854775807. Write subtraction for negative values. Binary arithmetic on i64 wraps in two's complement on the supported GCC host. Operators associate left within each binary level. Comparisons and logical operations yield 0 or 1. Only zero is false. Logical AND and OR short-circuit left to right.
-- Evaluate binary operands and call arguments exactly once, left to right, except for a skipped right operand of && or ||. A while condition runs again before each iteration. All expression results use i64, including comparisons. For example, pair(mark(65), mark(66)) must print AB if mark writes and returns its argument. Direct C call emission previously allowed BA.
+- Evaluate binary operands and call arguments exactly once, left to right, except for a skipped right operand of && or ||. A while condition runs again before each iteration. Arithmetic and comparisons produce i64. For example, pair(mark(65), mark(66)) must print AB if mark writes and returns its argument. Direct C call emission previously allowed BA.
 - Runtime input is buffered on first use, up to 1 MiB through EOF. at(k) reads a byte relative to the cursor or returns negative one outside the input. step() advances unless at EOF. starts("text") checks a prefix. emit("text") and put(byte) write stdout. These mutation and output calls return zero. fail("reason") reports E001 with the zero-based byte offset and exits 1. IO failure or oversized input exits 74. Text literals have no escapes.
-- check compiles the generated C to an object. Running or building also links it. Scanner and parser errors use E001. E001 includes the current one-based line and byte column, an excerpt and a caret. LF advances the line and each tab counts as one byte. Name lookup, call arity and immutable bindings are checked in Nabla. Missing returns and some invalid expressions still rely on GCC diagnostics on generated C. Warnings treated as errors can reject unused locals. The parser accepts some syntax outside the grammar and does not enforce every source restriction. Use trusted sources only.
+- check compiles the generated C to an object. Running or building also links it. The CLI shows the first error with a code, file, one-based line and byte column, and an underline on the first affected line. Tabs occupy one source byte and expand to four-column stops for display. Related spans can point into imported files. The LSP uses UTF-16 positions. The raw compiler retains E001 snapshots unless NABLA_DIAGNOSTICS=1 requests structured output. Unread local bindings and missing returns are frontend errors. Some invalid programs can still trigger GCC diagnostics. The parser accepts some syntax outside the grammar and does not enforce every source restriction. Use trusted sources only.
 
 ## Modules and nominal types
 
@@ -34,7 +34,36 @@ The optional module label identifies a library for check and the LSP. Executable
 
 Records require one or more named fields with previously declared types. Constructors take arguments in field order. Use dot access for projections. Reassign a whole mutable value to replace it. Recursive layouts, field mutation and named constructor arguments are future work. Two declarations with identical layouts are distinct. Locals infer types from their initializers. Parameters and results have explicit types. Operators and conditions still require i64.
 
-Enums have one or more payload-free variants. Qualify each variant with its type name. A match is an expression. Evaluate its subject once, require exactly one arm per variant and evaluate only the selected arm. All arms must agree on their result type. There are no wildcards, guards or payload bindings yet.
+Enums have one or more variants. Each may carry one previously declared type. Qualify each variant with its type name. A match is an expression. Evaluate its subject once, require exactly one arm per variant and evaluate only the selected arm. All arms must agree on their result type. Bind a payload with a single immutable name scoped to its arm. Wildcards and guards remain future work.
+
+## Typed failures and cleanup
+
+```nabla
+enum Fault { Bad(i64), Empty }
+
+fn read(n: i64) -> Fault!i64 {
+    if (n == 0) { fail Fault.Empty; }
+    return n;
+}
+
+fn process(n: i64) -> Fault!i64 {
+    defer put(46);
+    return try read(n) + 1;
+}
+
+fn main() -> i64 {
+    return match process(0) {
+        Ok(value) => value,
+        Err(error) => match error { Fault.Bad(code) => code, Fault.Empty => 0 }
+    };
+}
+```
+
+The program prints a dot and exits successfully. A signature `E!T` requires an enum E. A return supplies T and a typed failure supplies E. Calls produce a tagged result. Handle it with exhaustive Ok and Err arms or use prefix `try` to obtain T. Propagation requires the same error enum in the enclosing signature. Success types may differ. A standalone `try read(n);` discards only the success value. The compiler rejects a bare fallible call statement and an unread result binding. This check tracks syntactic reads and does not prove handling on every path.
+
+A defer registers a direct infallible call for the current block. Capture its arguments by value from left to right at registration. Register only after all arguments succeed. Evaluate the exit value before running cleanup. Each exited block runs its registered calls in reverse order, including on fallthrough, return, typed failure and propagation. Each loop iteration creates a fresh scope. For example, `var x = 65; defer put(x); x = 66;` captures A even if a later read observes B. The legacy `fail("message")` intrinsic terminates the process immediately and bypasses cleanup. Runtime aborts have the same limitation.
+
+See [the failure injection example](../tests/errors/pipeline.nbl) and [nested cleanup captures](../tests/errors/capture.nbl).
 
 ## Compiler storage
 

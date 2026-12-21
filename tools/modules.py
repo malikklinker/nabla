@@ -8,8 +8,9 @@ from pathlib import Path
 
 
 class ModuleError(ValueError):
-    def __init__(self, offset, message):
+    def __init__(self, offset, message, origin=None):
         super().__init__(message)
+        self.origin = origin  # (file, local byte, message) for nested imports
         self.offset = offset  # byte in the root document
 
 
@@ -73,7 +74,7 @@ def dependency(parent, name, offset):
     return path
 
 
-def resolve(path, source=None, ranges=None):
+def resolve(path, source=None, ranges=None, sources=None):
     """Return (combined bytes, root start). Optional ranges collect imported
     (start, exclusive end, file, direct use offset) for editor diagnostics.
     """
@@ -81,6 +82,8 @@ def resolve(path, source=None, ranges=None):
         path = Path(path)
     if source is None:
         source = path.read_bytes()
+    if sources is not None:
+        sources[path] = source
     if len(source) > 1 << 20:
         raise ModuleError(0, "combined source exceeds 1 MiB")
     root, _, imports = parse_header(source)
@@ -118,38 +121,69 @@ def resolve(path, source=None, ranges=None):
             budget -= len(data) + 2
             if budget < 0:
                 raise ModuleError(offset, "combined source exceeds 1 MiB")
+        except ModuleError as exc:
+            exc.origin = (current, local, str(exc))
+            raise
         except OSError as exc:
-            raise ModuleError(offset, f"cannot read module {name}: {exc.strerror}") from exc
+            message = f"cannot read module {name}: {exc.strerror}"
+            raise ModuleError(offset, message, (current, local, message)) from exc
+        if sources is not None:
+            sources[child] = data
         try:
             masked, _, imports = parse_header(data)
         except ModuleError as exc:
-            raise ModuleError(offset, f"{child} byte {exc.offset}: {exc}") from exc
+            raise ModuleError(offset, f"{child} byte {exc.offset}: {exc}",
+                              (child, exc.offset, str(exc))) from exc
         active.add(child)
         stack.append((child, masked, iter(imports), offset))
 
 
+def localize(span, parts):
+    """Rebase a compiler span in place. A separator starts at the previous EOF."""
+    for start, end, path, _ in parts:
+        if start <= span["start"] <= end:
+            span["start"] -= start
+            span["end"] = min(span["end"], end) - start
+            return path
+    raise ValueError("diagnostic outside combined source")
+
+
 def compile_root(path, frontend, allow_library):
-    """Keep the CLI's E001 offsets relative to the originating file."""
+    """Render diagnostics against the original, unmasked source snapshots."""
+    import diagnostics
+
     parts = []
-    source = path.read_bytes()
-    data, prefix = resolve(path, source, parts)
-    env = os.environ.copy()
+    sources = {}
+    try:
+        source = path.read_bytes()
+        data, prefix = resolve(path, source, parts, sources)
+    except (ModuleError, OSError) as exc:
+        if isinstance(exc, ModuleError):
+            file, start, message = exc.origin or (path, exc.offset, str(exc))
+        else:
+            file, start, message = path, 0, exc.strerror
+        original = sources.get(file, b"")
+        token = NAME.match(original, start)
+        end = token.end() if token else min(start + 1, len(original))
+        diag = dict(code="E003", start=start, end=end, message=message, help="")
+        print(diagnostics.render(diag, str(file), original), file=sys.stderr)
+        return 1
+
+    env = dict(os.environ, NABLA_DIAGNOSTICS="1")
     env.pop("NABLA_LIBRARY", None)
     if allow_library and parse_header(source)[1]:
         env["NABLA_LIBRARY"] = "1"
     result = subprocess.run([frontend], input=data, stderr=subprocess.PIPE, env=env)
-    error = result.stderr
-    location = re.match(rb"E001 byte (\d+) \(line \d+, column (\d+)\)", error)
-    if location and prefix:
-        offset = int(location[1])
+    diag = diagnostics.parse(result.stderr) if result.returncode else None
+    if diag:
         parts.append((prefix, len(data), path, 0))
-        for start, end, file, _ in parts:
-            if start <= offset <= end:
-                line = data.count(b"\n", start, offset) + 1
-                header = f"{file}: E001 byte {offset - start} (line {line}, column {int(location[2])})"
-                error = header.encode() + error[location.end():]
-                break
-    sys.stderr.buffer.write(error)
+        file = localize(diag, parts)
+        if diag.get("related"):
+            other = localize(diag["related"], parts)
+            diag["related"].update(path=str(other), source=sources[other])
+        print(diagnostics.render(diag, str(file), sources[file]), file=sys.stderr)
+    else:
+        sys.stderr.buffer.write(result.stderr)
     return result.returncode
 
 

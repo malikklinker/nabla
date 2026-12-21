@@ -1,10 +1,10 @@
 module expressions;
-use types;
+use results;
 
 // One expression arena. Offset 0 is null. Each node stores eight words:
 // tag, start, end (exclusive), payload, child, sibling, secondary payload, type.
 // Tags 1..7: integer, variable, call, text, group, not, binary.
-// Tags 8..12: record, projection, variant, match, arm.
+// Tags 8..13: record, projection, variant, match, arm, try.
 fn node(tree: i64, tag: i64, start: i64, end: i64) -> i64 {
     let id = bytes_len(tree);
     if (id > 1048576 - 64) { fail("expression arena exhausted"); }
@@ -20,7 +20,14 @@ fn expr_type(tree: i64, id: i64) -> i64 {
 }
 
 fn check_type(tree: i64, id: i64, expected: i64) -> i64 {
-    if (expr_type(tree,id) != expected) { fail("type mismatch"); }
+    let actual = expr_type(tree,id);
+    if (actual != expected) {
+        let types = load64(tree,0);
+        diag_range(load64(tree,id + 8),load64(tree,id + 16));
+        if (is_result(types,actual)) { fail("unhandled result"); }
+        diag_types(type_start(types,expected),type_start(types,actual));
+        fail("type mismatch");
+    }
     return 0;
 }
 
@@ -35,12 +42,70 @@ fn precedence() -> i64 {
 }
 
 fn pattern(types: i64, expected: i64) -> i64 {
-    if (read_type(types) != expected) { fail("wrong enum in pattern"); }
+    if (is_result(types,expected)) { return result_pattern(); }
+    let begin = cursor();
+    if (read_type(types) != expected) {
+        diag_range(begin,cursor());
+        fail("wrong enum in pattern");
+    }
     require(46);
-    let index = member_index(types,expected);
+    return member_index(types,expected);
+}
+
+fn find_arm(tree: i64, subject: i64, index: i64) -> i64 {
+    var seen = load64(tree,subject + 40);
+    while (seen) {
+        if (load64(tree,seen + 24) == index) { return seen; }
+        seen = load64(tree,seen + 40);
+    }
+    return 0;
+}
+
+fn read_arm(symbols: i64, tree: i64, subject: i64) -> i64 {
+    let types = load64(symbols,0);
+    let tag = expr_type(tree,subject);
+    let start = cursor();
+    let variant = pattern(types,tag);
+    let previous = find_arm(tree,subject,variant);
+    if (previous) {
+        diag_range(start,cursor());
+        diag_related(load64(tree,previous + 8),load64(tree,previous + 16));
+        fail("duplicate match arm");
+    }
+    let arm = node(tree,12,start,0);
+    store64(tree,arm + 24,variant);
+    let payload_type = field_type(types,tag,variant);
+    if (payload_type >= 0) {
+        require(40);
+        store64(tree,arm + 48,cursor());
+        store64(tree,arm + 56,after_name());
+        let slot = bind_name(symbols,253);
+        store64(symbols,slot + 24,payload_type);
+        require(41);
+    } else {
+        if (at(0) == 40) { fail("unexpected variant payload"); }
+    }
     if (!starts("=>")) { fail("expected =>"); }
     advance(2);
-    return index;
+    return arm;
+}
+
+fn check_arms(tree: i64, subject: i64) -> i64 {
+    let types = load64(tree,0);
+    let tag = expr_type(tree,subject);
+    var index = 0;
+    while (index < variant_count(types,tag)) {
+        if (!find_arm(tree,subject,index)) {
+            if (is_result(types,tag)) {
+                diag_missing(0 - index - 1);
+            } else {
+                diag_missing(member_start(types,tag,index));
+            }
+        }
+        index = index + 1;
+    }
+    fail("non-exhaustive match");
+    return 0;
 }
 
 fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
@@ -59,27 +124,44 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         var tail = subject;
         var arms = 0;
         while (at(0) != 125) {
-            let begin = cursor();
-            let variant = pattern(types,tag);
-            var seen = load64(tree,subject + 40);
-            while (seen) {
-                if (load64(tree,seen + 24) == variant) { fail("duplicate match arm"); }
-                seen = load64(tree,seen + 40);
-            }
+            let scope = bytes_len(symbols);
+            let arm = read_arm(symbols,tree,subject);
             let value = parse(symbols,tree,1,depth + 1);
+            bytes_resize(symbols,scope);
             if (!arms) { store64(tree,left + 56,expr_type(tree,value)); }
             check_type(tree,value,expr_type(tree,left));
-            let arm = node(tree,12,begin,load64(tree,value + 16));
-            store64(tree,arm + 24,variant);
+            store64(tree,arm + 16,load64(tree,value + 16));
             store64(tree,arm + 32,value);
             store64(tree,tail + 40,arm);
             tail = arm;
             arms = arms + 1;
             if (at(0) != 125) { require(44); }
         }
-        if (arms != variant_count(types,tag)) { fail("non-exhaustive match"); }
+        if (arms != variant_count(types,tag)) { check_arms(tree,subject); }
         store64(tree,left + 16,cursor() + 1);
         require(125);
+    }
+    if (!left && starts("try") && !word(at(3))) {
+        let destination = load64(symbols,24);
+        if (!is_result(types,destination)) {
+            diag_range(start,start + 3);
+            fail("try requires a fallible function");
+        }
+        advance(3);
+        let operand = parse(symbols,tree,7,depth + 1);
+        let source = expr_type(tree,operand);
+        if (!is_result(types,source)) {
+            diag_range(start,load64(tree,operand + 16));
+            fail("try requires a result");
+        }
+        if (field_type(types,destination,1) != field_type(types,source,1)) {
+            diag_range(start,load64(tree,operand + 16));
+            diag_types(type_start(types,destination),type_start(types,source));
+            fail("incompatible error type");
+        }
+        left = node(tree,13,start,load64(tree,operand + 16));
+        store64(tree,left + 32,operand);
+        store64(tree,left + 56,field_type(types,source,0));
     }
     if (!left && take(33)) {
         let operand = parse(symbols,tree,7,depth + 1);
@@ -109,11 +191,23 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         if (nominal && variant_count(types,nominal)) {
             require(46);
             left = node(tree,10,start,after_name());
-            store64(tree,left + 24,member_index(types,nominal));
+            let variant = member_index(types,nominal);
+            store64(tree,left + 24,variant);
+            let expected = field_type(types,nominal,variant);
+            if (expected >= 0) {
+                require(40);
+                let value = parse(symbols,tree,1,depth + 1);
+                check_type(tree,value,expected);
+                store64(tree,left + 32,value);
+                store64(tree,left + 16,cursor() + 1);
+                require(41);
+            } else {
+                if (at(0) == 40) { fail("unexpected variant payload"); }
+            }
             store64(tree,left + 56,nominal);
         } else {
             if (take(40)) {
-                if (kind > 251) { fail("value is not callable"); }
+                if (kind > 251) { diag_range(start,end); fail("value is not callable"); }
                 left = node(tree,3,start,0);
                 store64(tree,left + 24,end);
                 store64(tree,left + 56,symbol_type(symbols,slot));
@@ -134,30 +228,44 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
                     var link = left + 32;
                     var more = at(0) != 41;
                     while (more) {
-                        if (count >= arity) { fail("wrong argument count"); }
                         let arg = parse(symbols,tree,1,depth + 1);
-                        var expected = 0;
-                        if (nominal) {
-                            expected = field_type(types,nominal,count);
-                        } else {
-                            if (slot) {
-                                let signature = load64(symbols,slot + 32);
-                                expected = load64(load64(symbols,8),signature + count * 8);
+                        if (count < arity) {
+                            var expected = 0;
+                            if (nominal) {
+                                expected = field_type(types,nominal,count);
+                            } else {
+                                if (slot) {
+                                    let signature = load64(symbols,slot + 32);
+                                    let params = load64(symbols,8);
+                                    expected = load64(params,signature + count * 16);
+                                    if (expected != expr_type(tree,arg)) {
+                                        let annotation = load64(params,signature + count * 16 + 8);
+                                        var stop = annotation;
+                                        while (word(source_byte(stop))) { stop = stop + 1; }
+                                        diag_related(annotation,stop);
+                                    }
+                                }
                             }
+                            check_type(tree,arg,expected);
                         }
-                        check_type(tree,arg,expected);
                         store64(tree,link,arg);
                         link = arg + 40;
                         count = count + 1;
                         more = take(44);
                     }
-                    if (count != arity) { fail("wrong argument count"); }
+                    if (count != arity) {
+                        diag_range(start,end);
+                        diag_arity(arity,count);
+                        if (slot) { diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16)); }
+                        fail("wrong argument count");
+                    }
                 }
                 store64(tree,left + 16,cursor() + 1);
                 require(41);
             } else {
                 if (kind <= 251) { fail("expected function call"); }
                 left = node(tree,2,start,end);
+                store64(symbols,slot + 32,1);
                 store64(tree,left + 56,symbol_type(symbols,slot));
             }
         }

@@ -41,7 +41,172 @@ I n_put(I c) {
     if (putchar((unsigned char)c) == EOF) exit(74);
     return 0;
 }
+// The parser can attach context immediately before its first fatal error.
+// Keep the cursor unchanged so legacy snapshot locations remain stable.
+static I primary_start = -1, primary_end, related_start = -1, related_end;
+static I expected_type, actual_type, expected_count, actual_count;
+static int has_types, has_counts;
+static char delimiter[2];
+// One bit per source byte, in declaration order.
+static unsigned char missing[sizeof input / 8 + 1];
+static int has_missing, missing_ok, missing_err;
+
+I n_diag_range(I start, I end) {
+    primary_start = start;
+    primary_end = end;
+    return 0;
+}
+I n_diag_related(I start, I end) {
+    related_start = start;
+    related_end = end;
+    return 0;
+}
+I n_diag_types(I expected, I actual) {
+    has_types = 1;
+    expected_type = expected;
+    actual_type = actual;
+    return 0;
+}
+I n_diag_arity(I expected, I actual) {
+    has_counts = 1;
+    expected_count = expected;
+    actual_count = actual;
+    return 0;
+}
+I n_diag_missing(I start) {
+    if (start == -1) missing_ok = 1;
+    if (start == -2) missing_err = 1;
+    if (start >= 0 && (uint64_t)start < length) {
+        missing[start / 8] |= 1u << (start % 8);
+        has_missing = 1;
+    }
+    return 0;
+}
+I n_diag_expected(I c) {
+    if (c >= 32 && c <= 126) delimiter[0] = (char)c;
+    return 0;
+}
+
+static const struct {
+    const char *reason, *code, *help;
+} catalog[] = {
+    {"unknown name", "E010", "Check the spelling or declare the name before using it."},
+    {"duplicate or shadowed name", "E011", "Choose a name that is unused in the current scope."},
+    {"duplicate member", "E011", "Give each member a distinct name."},
+    {"read during initialization", "E012", "Use a value defined before this initializer."},
+    {"cannot assign to let", "E013", "Change `let` to `var` at the binding to allow reassignment."},
+    {"unknown member", "E014", "Check the members declared on this type."},
+    {"reserved name", "E015", "Choose a name that is not reserved by the runtime."},
+    {"type mismatch", "E020", "Use a value of the expected type."},
+    {"wrong argument count", "E021", "Pass one argument for each parameter in declaration order."},
+    {"value is not callable", "E022", "Use a function or record constructor here."},
+    {"expected i64", "E023", "Use `i64` or a previously declared type."},
+    {"wrong enum in pattern", "E024", "Use a variant of the matched enum."},
+    {"non-exhaustive match", "E030", "Add an arm for each missing variant."},
+    {"duplicate match arm", "E031", "Keep only one arm for this variant."},
+    {"unhandled result", "E040", "Match the result with Ok and Err or propagate the error with try."},
+    {"defer requires an infallible function call", "E041", "Call an infallible cleanup function after `defer`."},
+    {"fail requires a fallible function", "E042", "Declare the error enum in the function return type."},
+    {"error type must be an enum", "E043", "Declare an enum to the left of `!`."},
+    {"try requires a fallible function", "E044", "Handle the result with a match or declare a fallible return type."},
+    {"try requires a result", "E045", "Use `try` on a fallible call."},
+    {"incompatible error type", "E046", "Match the result and translate the error explicitly."},
+    {"unexpected variant payload", "E047", "Remove the payload from this enum variant."},
+    {"integer exceeds i64", "E050", "The largest i64 literal is 9223372036854775807."},
+    {"leading zero", "E051", "Remove the leading zero."},
+    {"missing main", "E060", "Define `fn main() -> i64` as the entry point."},
+    {"missing return", "E061", "Return a value on every path through this function."},
+    {"unused local", "E062", "Use this binding or remove it, preserving any side effects."},
+    {"expected delimiter", "E001", "Insert the expected delimiter before this point."},
+    {NULL, "E001", ""}
+};
+
+// Escape arbitrary fail() text, including terminal controls, for one JSON line.
+static void json_text(const char *text) {
+    for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
+        if (*p < 32 || *p > 126 || *p == '"' || *p == '\\')
+            fprintf(stderr, "\\u%04x", (unsigned)*p);
+        else fputc(*p, stderr);
+    }
+}
+
+static void diagnostic_name(I offset) {
+    if (offset == -1) { fputs("i64", stderr); return; }
+    for (; offset >= 0 && (uint64_t)offset < length; ++offset) {
+        unsigned char c = input[offset];
+        if (!(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+              || (c >= '0' && c <= '9'))) break;
+        fputc(c, stderr);
+    }
+}
+
+static int valid_range(I start, I end) {
+    return start >= 0 && end >= start && (uint64_t)end <= length;
+}
+
+static void diagnostic_json(const char *reason) {
+    size_t i = 0;
+    while (catalog[i].reason && strcmp(reason, catalog[i].reason)) ++i;
+    if (!valid_range(primary_start, primary_end))
+        n_diag_range(pos, pos + (pos < length));
+    fprintf(stderr, "{\"code\":\"%s\",\"start\":%lld,\"end\":%lld,\"message\":\"",
+            catalog[i].code, primary_start, primary_end);
+    int unknown_type = !strcmp(reason, "expected i64");
+    json_text(unknown_type ? "unknown type" : reason);
+    if (*delimiter) {
+        fputs(" `", stderr);
+        json_text(delimiter);
+        fputs("`\",\"expected\":\"", stderr);
+        json_text(delimiter);
+    } else if (has_types) {
+        fputs(": expected `", stderr);
+        diagnostic_name(expected_type);
+        fputs("`, found `", stderr);
+        diagnostic_name(actual_type);
+        fputc('`', stderr);
+    } else if (has_counts) {
+        fprintf(stderr, ": expected %lld, found %lld", expected_count, actual_count);
+    } else if (missing_ok || missing_err) {
+        fprintf(stderr, ": missing %s", missing_ok ? "`Ok`" : "`Err`");
+        if (missing_ok && missing_err) fputs(", `Err`", stderr);
+    } else if (has_missing) {
+        const char *separator = ": missing ";
+        for (size_t k = 0; k < length; ++k) {
+            if (!(missing[k / 8] & (1u << (k % 8)))) continue;
+            fprintf(stderr, "%s`", separator);
+            diagnostic_name(k);
+            fputc('`', stderr);
+            separator = ", ";
+        }
+    } else if (primary_start < primary_end &&
+               (unknown_type || !strcmp(reason, "unknown name") || !strcmp(reason, "unknown member"))) {
+        fputs(" `", stderr);
+        diagnostic_name(primary_start);
+        fputc('`', stderr);
+    }
+    fputs("\",\"help\":\"", stderr);
+    if (!strcmp(reason, "unknown name") && valid_range(related_start, related_end)) {
+        fputs("did you mean `", stderr);
+        diagnostic_name(related_start);
+        fputs("`?", stderr);
+    } else {
+        json_text(catalog[i].help);
+    }
+    fputc('"', stderr);
+    if (valid_range(related_start, related_end))
+        fprintf(stderr, ",\"related\":{\"start\":%lld,\"end\":%lld,\"message\":\"%s\"}",
+                related_start, related_end,
+                !strcmp(reason, "type mismatch") || !strcmp(reason, "unhandled result")
+                    ? "parameter type declared here" : "first defined here");
+    fputs("}\n", stderr);
+}
+
 I n_fail(const char *reason) {
+    const char *mode = getenv("NABLA_DIAGNOSTICS");
+    if (mode && !strcmp(mode, "1")) {
+        diagnostic_json(reason);
+        exit(1);
+    }
     // Count byte columns and LF-delimited lines only on failure.
     size_t line = 1, start = 0;
     for (size_t i = 0; i < pos; ++i) {

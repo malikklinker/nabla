@@ -1,0 +1,7 @@
+type Pair { x: i64, y: i64 }
+enum E { Box(Pair) }
+
+fn main() -> i64 {
+    let value = E.Box(1);
+    return match value { E.Box(v) => v.x };
+}

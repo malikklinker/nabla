@@ -17,7 +17,7 @@ vim.lsp.config("nabla", {
 vim.lsp.enable("nabla")
 ```
 
-Open a file containing `fn main() -> i64 := 1`. The missing semicolon should produce a diagnostic at the end. Add the semicolon and the diagnostic should clear before saving.
+Open a file containing `fn main() -> i64 := 1`. The missing semicolon should produce a diagnostic at the end. Choose **Insert missing semicolon** and the diagnostic should clear before saving. This quick fix requires a client supporting versioned document edits. The server offers it only for compiler-reported missing semicolons in the current document and only if the edited buffer passes a fresh frontend check.
 
 ## Scope
 
@@ -25,7 +25,7 @@ The server negotiates full text synchronization and publishes versioned diagnost
 
 A local file can import saved siblings with `use lib;`. Other URI schemes and remote authorities cannot read imports. Each check uses the latest text of the document being checked and reads its dependencies from disk. Save dependency changes and edit or reopen the importing file to refresh it. Only a document declaring `module name;` may omit `main` in the editor.
 
-The 1 MiB limit covers the whole import graph. Selection ranges and diagnostics use the open document's coordinates. A compiler error within an imported file marks the corresponding direct `use` and reports the dependency filename and zero-based byte offset. Errors at a file boundary can point into the next file when the parser consumes whitespace across the boundary.
+The 1 MiB limit covers the whole import graph. Selection ranges and diagnostics use the open document's coordinates. A compiler error within an imported file marks the corresponding direct `use` and reports the dependency filename and zero-based byte offset. The diagnostic also links to the exact imported range through related information.
 
 GitHub Linguist reads `.gitattributes` to highlight Nabla as Rust. Local editors manage highlighting separately. VS Code can use `"files.associations": {"*.nbl": "rust"}` for temporary coloring, though this may activate Rust tooling. A client for the Nabla server should select files by extension if using that association.
 
@@ -33,8 +33,14 @@ GitHub Linguist reads `.gitattributes` to highlight Nabla as Rust. Local editors
 
 On a successful check, the server caches compiler expression spans for the current document version. In a client supporting `textDocument/selectionRange`, expand the selection at 2 in `1 + 2 * 3` to select 2, then the product, then the sum. Edits with errors and document close invalidate the cached tree. Positions outside expressions return a collapsed range.
 
+## Go to definition
+
+After a successful frontend check, use `textDocument/definition` on a function call, a type name (including either side of a typed error return), a qualified enum variant or a use of a match payload binding. For example, in `Fault.Bad(x) => x`, selecting `Bad` opens its enum declaration and selecting the final `x` opens the binding for that arm. This also works inside nested matches and for bindings introduced by `Ok` and `Err`.
+
+Navigation scans the checked source snapshots in declaration order. It relies on the compiler rejecting shadowing of live declarations. A check failure disables navigation until the next successful check. Record fields, ordinary locals, parameters and implicit result constructors have no targets yet.
+
 ## Extending the server
 
-Keep language knowledge in the compiler. The adapter in `analyze` currently reads the frontend's byte offset, converts it to UTF-16 and marks one character. The compiler sends parent-first span records over stderr when NABLA_REPORT_SPANS is set. Diagnostic ranges still use the cursor. Use compiler symbol information for future hover, navigation and proof goals. Avoid maintaining a separate grammar in Python.
+Keep language knowledge in the compiler. The adapter in `analyze` requests structured diagnostics with NABLA_DIAGNOSTICS and uses the shared decoder in tools/diagnostics.py. It converts both endpoints of each primary and related span from UTF-8 bytes to UTF-16 using the original source snapshots. Help appears in the diagnostic message. The compiler sends parent-first span records over stderr when NABLA_REPORT_SPANS is set. Use compiler symbol information for future hover, local navigation and proof goals. Avoid maintaining a separate grammar in Python.
 
 Run `./nabla test` to exercise a framed session with the actual compiler. When adding features, extend `test_server.py` before advertising new capabilities.

@@ -1,0 +1,45 @@
+enum Problem { Bad(i64), Empty }
+
+fn read(n: i64) -> Problem!i64 {
+    emit("R");
+    defer put(114);
+    if (n == 0) { fail Problem.Empty; }
+    return n;
+}
+
+fn parse(n: i64) -> Problem!i64 {
+    emit("P");
+    defer put(112);
+    if (n == 1) { fail Problem.Bad(33); }
+    return n;
+}
+
+// Uppercase letters mark acquisitions. Lowercase letters mark releases.
+fn process(n: i64) -> Problem!i64 {
+    emit("A");
+    defer put(97);
+    let raw = try read(n);
+    emit("B");
+    defer put(98);
+    let value = try parse(raw);
+    emit("C");
+    defer put(99);
+    return value + put(83);
+}
+
+fn report(n: i64) -> i64 {
+    let result = process(n);
+    return match result {
+        Ok(v) => v,
+        Err(e) => match e { Problem.Bad(code) => code, Problem.Empty => 63 }
+    };
+}
+
+fn main() -> i64 {
+    put(report(0));
+    emit("|");
+    put(report(1));
+    emit("|");
+    put(report(42));
+    return 0;
+}

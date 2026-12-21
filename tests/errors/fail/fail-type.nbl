@@ -1,0 +1,5 @@
+enum Problem { Empty }
+enum Other { Empty }
+
+fn read() -> Problem!i64 { fail Other.Empty; }
+fn main() -> i64 { return 0; }

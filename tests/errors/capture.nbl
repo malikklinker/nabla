@@ -1,0 +1,46 @@
+type Token { code: i64 }
+enum Fault { Invalid(Token) }
+
+fn observe(token: Token) -> Token {
+    put(65);
+    return token;
+}
+
+fn acquire(reject: i64) -> Fault!Token {
+    put(66);
+    defer put(98);
+    if (reject) { fail Fault.Invalid(Token(33)); }
+    return Token(68);
+}
+
+fn release(first: Token, second: Token) -> i64 {
+    put(first.code);
+    return put(second.code);
+}
+
+fn run(reject: i64) -> Fault!i64 {
+    var saved = Token(67);
+    defer put(97);
+    if (1) {
+        defer put(120);
+        // Both captures run now. On failure release must never run.
+        defer release(observe(saved), try acquire(reject));
+        saved = Token(69);
+        return saved.code + put(83);
+    }
+    return 0;
+}
+
+fn report(reject: i64) -> i64 {
+    return match run(reject) {
+        Err(e) => match e { Fault.Invalid(t) => t.code },
+        Ok(v) => v
+    };
+}
+
+fn main() -> i64 {
+    put(report(1));
+    emit("|");
+    put(report(0));
+    return 0;
+}

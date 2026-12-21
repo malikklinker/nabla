@@ -1,0 +1,23 @@
+fn scoped(early: i64) -> i64 {
+    defer put(65);
+    if (1) {
+        defer put(66);
+        defer put(67);
+        if (early) { return put(68); }
+    }
+    return put(69);
+}
+
+fn main() -> i64 {
+    scoped(0);
+    emit("|");
+    scoped(1);
+    emit("|");
+    var i = 0;
+    while (i < 2) {
+        defer put(70);
+        put(71);
+        i = i + 1;
+    }
+    return 0;
+}

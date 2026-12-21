@@ -13,12 +13,20 @@ fn word(c: i64) -> i64 {
     return letter(c) || digit(c);
 }
 
-fn skip() -> i64 {
-    while (at(0) == 32 || at(0) == 9 || at(0) == 10 || at(0) == 13 || starts("//")) {
-        if (starts("//")) {
-            while (at(0) >= 0 && at(0) != 10 && at(0) != 12) { step(); }
-        } else { step(); }
+fn next_token(offset: i64) -> i64 {
+    var i = offset;
+    while (at(i) == 32 || at(i) == 9 || at(i) == 10 || at(i) == 13 ||
+        (at(i) == 47 && at(i + 1) == 47)) {
+        if (at(i) == 47) {
+            while (at(i) >= 0 && at(i) != 10 && at(i) != 12) { i = i + 1; }
+        } else { i = i + 1; }
     }
+    return i;
+}
+
+fn skip() -> i64 {
+    var count = next_token(0);
+    while (count) { step(); count = count - 1; }
     return 0;
 }
 
@@ -38,7 +46,7 @@ fn take(c: i64) -> i64 {
 }
 
 fn require(c: i64) -> i64 {
-    if (!take(c)) { fail("expected delimiter"); }
+    if (!take(c)) { diag_expected(c); fail("expected delimiter"); }
     return 0;
 }
 
