@@ -1,0 +1,60 @@
+# Scalar IR
+
+Run `./nabla emit-ir examples/scalar.nbl`. The first function in the
+[example](../examples/scalar.nbl) lowers to
+
+```text
+fn @affine(%x: i64, %scale: i64) -> i64 {
+  %0 = mul.i64 %x, %scale
+  %1 = const.i64 6
+  %2 = add.i64 %0, %1
+  ret %2
+}
+```
+
+This experimental text format describes pure integer expressions. It has
+one block per function, with named arguments and numbered instruction
+results. Each result is defined exactly once. Numbers start at zero in
+each function. All operands precede their use. The final instruction
+returns a value, which may be a parameter. Names cannot start with a digit.
+
+## Accepted inputs
+
+The shared module loader expands imports. All declarations in the expanded
+unit must be module constants or concrete functions taking and returning
+i64. Functions use `:=` bodies. The usual parser, name resolution, parameter
+checks and constant evaluator apply. A library can omit main. Folded
+constants become immediates. Grouping affects evaluation order without
+creating an instruction.
+
+| Instruction | Meaning |
+| --- | --- |
+| `const.i64` | Signed decimal immediate |
+| `add.i64`, `sub.i64`, `mul.i64` | Two's-complement arithmetic wrapping modulo 2^64 |
+| `eq.i64`, `ne.i64`, `lt.i64`, `le.i64`, `gt.i64`, `ge.i64` | Signed comparison producing 0 or 1 |
+| `not.i64`, `and.i64`, `or.i64` | Boolean operations on nonzero truth values producing 0 or 1 |
+| `ret` | Return a single i64 |
+
+The printer visits both operands left to right. Eager evaluation of logical
+operands preserves the result because all supported operations are pure
+and total. For example, `0 && put(65)` would print a byte if lowered eagerly.
+The scalar backend rejects that call with E120. Native code still skips it.
+Calls, block bodies, generic functions and nominal declarations are outside
+this subset. The CLI publishes output only after successful translation.
+
+## Implementation and tests
+
+[Program dispatch](../compiler/program.nbl) chooses a backend while sharing
+the signature reader. [ScalarOp](../compiler/scalar.nbl) is a temporary view
+of a checked expression. Operand IDs expire when the parser resets its arena.
+The constant folder reports typed failures carrying those IDs. The
+[IR printer](../compiler/ir.nbl) owns an opaque builder and emits temporary
+IDs that are independent of arena offsets. The textual IR is for inspection
+and testing. Native executables still use the C backend.
+
+[The differential test](../tests/ir/check.py) interprets emitted instructions
+using Python integers reduced to signed 64 bits. It compares 17 functions
+over 64 input pairs against compiled Nabla, including signed extrema.
+The [operator tests](../tests/numeric/operators.py) also compare native and
+folded expressions with independently specified results. Both native and IR
+paths share a frontend, so agreement cannot rule out a common parser bug.

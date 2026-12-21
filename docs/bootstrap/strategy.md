@@ -1,9 +1,10 @@
 # Bootstrap chain
 
-1. Check the SHA-256 of [the frozen compiler](../../bootstrap/previous.nbl). Rust translates only this file to C. GCC builds it with the current runtime.
-2. Python expands imports from [compiler/main.nbl](../../compiler/main.nbl). The frozen executable translates this stream to first.c. GCC builds the first current compiler.
-3. The first compiler translates its own source to second.c. GCC builds the second compiler, used by the CLI.
-4. The second compiler translates the same source to third.c. Compare second.c and third.c byte for byte. Both executables run the conformance corpus.
+1. Verify the [legacy snapshot](../../bootstrap/previous.nbl) against its source digest. Rust translates this file to C. GCC builds it with the current runtime.
+2. Verify the [modern snapshot](../../bootstrap/modern.nbl) and build it through the legacy executable. It uses typed binary operators, exhaustive matches and typed failures. It understands module constants, aliases and opaque types.
+3. Expand imports from [compiler/main.nbl](../../compiler/main.nbl) and use the modern executable to translate the current compiler to first.c. GCC builds the first current compiler.
+4. The first compiler translates itself to second.c. GCC builds the second compiler used by the CLI.
+5. The second compiler translates itself to third.c. Verification compares second.c and third.c byte for byte. Both current executables run the conformance corpus.
 
 The runtime supplies byte input, bounded storage, output, diagnostics and program entry. The chain still depends on Rust, GCC and that runtime. Binary reproducibility, logical correctness and independence from the host C implementation are separate milestones.
 
@@ -15,14 +16,14 @@ See the [task graph](../../spec/tasks.md) for extension rules and remaining mile
 
 ## Compiler modules
 
-Follow the imports from main through callbacks, templates, statements, exits, lower, cleanup, expressions, instances, evidence, results, types, symbols and scanner. The scanner handles byte input. Symbols stores source spans and signature offsets. Types emits distinct C structs for records and tagged enums. Results interns a tagged union per error and success type pair. Cleanup stores deferred call sites on a lexical stack. Exits captures arguments and emits cleanup before returning. Expressions checks nominal IDs while parsing. Lower emits positional initializers and a switch for exhaustive matches. Statements checks local bindings, assignments and returns. Main parses function signatures and coordinates top-level declarations.
+Follow the imports from main through callbacks, templates, statements, exits, lower, cleanup, expressions, instances, evidence, results, types, symbols and scanner. The scanner handles byte input. Symbols stores source spans and signature offsets. Types emits distinct C structs for records and tagged enums. Results interns a tagged union per error and success type pair. Cleanup stores deferred call sites on a lexical stack. Exits captures arguments and emits cleanup before returning. Expressions checks nominal IDs while parsing. Lower emits positional initializers and a switch for exhaustive matches. Statements checks local bindings, assignments and returns. Program parses function signatures and coordinates top-level declarations. The native and scalar entry points select a backend. Both initialize the borrow log after the signature before resolving parameters.
 
 [CompilerState and CompilerTables](../../compiler/symbols.nbl) group the live handles. The SymbolHeader layout also describes the start of a template frame. Frames share the instance queue so specializations discovered in a template reach the outer loop. The parser writes links into the [ExprNode](../../compiler/nodes.nbl) arena by offset. Constant evaluation and lowering read a completed node by value. Reading a snapshot before patching its children would lose those links.
 
 ## Compiler storage
 
-The compiler uses seven buffers during parsing and an eighth for the
-specialization frame. The first seven hold bindings, expressions, types,
+The native compiler uses seven buffers during parsing and an eighth for the
+specialization frame. The scalar frontend instead uses the eighth slot for its builder. The first seven hold bindings, expressions, types,
 signatures and Binary evidence, deferred calls, the instance queue and
 [identifier spellings](../../spec/names.md). The runtime limit remains
 eight buffers of 1 MiB each. The larger 48-byte SymbolEntry reduces the
@@ -38,36 +39,30 @@ A dense set of registrations and signatures now competes for one buffer.
 
 ## Rebuild through a pinned compiler
 
-Run `./nabla --previous bootstrap --verify` in a full Git checkout. The
-driver extracts only the compiler, tools, bootstrap sources and driver from
-commit `3a57e06e4de44c6a064645fbe8495dfc5d7f517e` into a temporary directory.
-It builds that compiler using its own loader, Rust seed and C runtime, then
-checks the SHA-256 of the C it emits for its own source against the value
-pinned in the current driver. This route also needs Git, tar and sha256sum.
-It never fetches code or changes the checkout. A missing commit or digest
-mismatch stops the build. The digest checks reproducibility on the documented
-host. The pinned source and local build tools must still be trusted.
+The default build works from a source archive without Git. Run
+`./nabla --previous test` in a checkout containing the pinned history to
+rebuild from the earlier revision's own driver, compiler, standard library,
+loader and runtime. This path also verifies the C digest of that compiler
+on its own expanded input. No network access is required.
 
-The pinned executable translates today's expanded compiler source. GCC
-compiles that output with today's runtime. Both subsequent generations
-are built from the current source. New compiler code must use syntax and
-intrinsics understood by the pinned compiler. For example, a record is
-available, but the two-argument size_of query must wait for a newer pin.
+| Snapshot | Source revision |
+| --- | --- |
+| bootstrap/previous.nbl | `3a57e06e4de44c6a064645fbe8495dfc5d7f517e` |
+| bootstrap/modern.nbl | `b0eb1c003294d930dcc2b0927ef9086639c6bbcf` |
 
-Run `./nabla test` and `./nabla --previous test` to exercise both paths.
-The default build works from a source archive without Git. The optional
-Git route builds the older compiler with its original runtime and driver.
-Run `bash tests/bootstrap/compare.sh` to regenerate the snapshot from the
-pin and compare generated compiler C across both builds. The snapshot
-is the expanded source with trailing whitespace removed, including the
-form feeds between these complete modules. Keep those boundaries in
-the loader for arbitrary user modules.
+Run `bash tests/bootstrap/compare.sh` to reconstruct both snapshots and
+compare generated C across both builds. The snapshots strip trailing
+whitespace, including module separators, from these particular complete
+modules. Check that removing boundaries is safe before advancing the pin.
+Opaque declarations depend on those boundaries, so the live compiler
+always receives expanded input with separators intact.
 
-When advancing the pin, choose a revision reproducible through the Rust
-translator or preserve the intermediate stages. Update both revision
-references, regenerate the snapshot and update the source and C digests.
-A source digest detects accidental edits. Reviewing changes to the trusted
-compiler and driver remains necessary.
+Preserve the pinned history when integrating this branch. A squash or
+rebase that discards the modern revision breaks the optional Git route.
+For a new pin, first verify a compatible release, update both revision
+references, regenerate the source and digests, then rerun both suites.
+The hashes detect accidental changes. Both paths trust their source and
+host tools and share compiler ancestry.
 
 ## Compiler table layouts
 
@@ -88,7 +83,7 @@ The record layouts preserve the existing field order and zero sentinels.
 ## Previous-stage rebuild
 
 Run `./nabla bootstrap --previous` with Git, tar and local history containing
-`3a57e06e4de44c6a064645fbe8495dfc5d7f517e`. The driver archives that revision's
+the modern revision above. The driver archives that revision's
 compiler, loader, seed, runtime and build script into a temporary directory.
 The archived driver builds its own compiler. That executable translates the
 current expanded source, which links against the current runtime. This migrated
