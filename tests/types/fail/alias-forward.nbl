@@ -1,0 +1,3 @@
+type Missing = Later;
+type Later { field: i64 }
+fn main() -> i64 := 0;

@@ -1,0 +1,5 @@
+use std.region;
+fn wrong() -> ArenaError!i64 {
+    region scratch using 42 { return try region_check(scratch); }
+}
+fn main() -> i64 := 0;

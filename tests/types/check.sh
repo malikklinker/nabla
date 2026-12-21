@@ -32,6 +32,9 @@ for compiler in "$tmp/first" "$tmp/second"; do
 
     for src in tests/types/fail/*.nbl; do
         case "${src##*/}" in
+            alias-forward.nbl) reason='expected i64' ;;
+            alias-scalar.nbl) reason='value is not callable' ;;
+            alias-identity.nbl) reason='type mismatch' ;;
             constructor.nbl) reason='wrong argument count' ;;
             duplicate.nbl) reason='duplicate member' ;;
             duplicate-arm.nbl) reason='duplicate match arm' ;;

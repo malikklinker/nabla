@@ -1,0 +1,20 @@
+module declarations;
+use callbacks;
+
+// Check each initializer exactly once, even for an unused declaration.
+// Pending names reject self-reference. Later uses copy the folded value.
+fn constant_decl(symbols: i64, tree: i64) -> i64 {
+    let slot = bind_name(symbols,256);
+    store64(symbols,slot,252);
+    require(61);
+    // A previous function's result type and borrow log do not apply here.
+    store64(symbols,24,0);
+    store64(symbols,112,bytes_len(load64(symbols,8)));
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    check_type(tree,root,0);
+    let value = constant_value(tree,root,0);
+    require(59);
+    store64(symbols,slot + 32,value);
+    return store64(symbols,slot,256);
+}

@@ -1,0 +1,15 @@
+type Count = i64;
+type Pair { first: Count, second: i64 }
+type Both = Pair;
+type Values = Both;
+enum Item { Empty, Data(Values) }
+type Entry = Item;
+fn identity<T>(x: T) -> T := x;
+fn total(item: Entry) -> Count {
+    return match item { Entry.Empty => 0, Item.Data(pair) => pair.first + pair.second };
+}
+fn main() -> Count {
+    let pair = identity<Both>(Values(12, 30));
+    if (size_of(Values) != 16 || offset_of(Both, second) != 8) { return 1; }
+    return total(Entry.Data(pair)) - 42;
+}

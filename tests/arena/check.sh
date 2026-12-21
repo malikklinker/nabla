@@ -15,5 +15,7 @@
             fi
         done
     done
+    source tests/arena/borrow.sh
+    source tests/arena/region.sh
 )
 echo 'Both compiler generations passed arena and overlapping slice checks'

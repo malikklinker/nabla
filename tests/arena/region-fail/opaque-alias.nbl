@@ -1,0 +1,4 @@
+use std.region;
+type Alias = Region;
+fn forge(marker: ByteSlice) -> Alias := Alias(marker);
+fn main() -> i64 := 0;

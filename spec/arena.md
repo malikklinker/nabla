@@ -1,6 +1,6 @@
 # Hosted arena prototype
 
-The first [arena library](../std/arena.nbl) uses ordinary Nabla records, byte buffers and typed errors. Use `use std.arena;` from a sibling of the std directory. An example client follows.
+The first [arena library](../std/arena.nbl) uses ordinary Nabla records, byte buffers and typed errors. Use `use std.arena;` from any local source file. See [lexical regions](regions.md) for scoped access. An example client follows.
 
 ```nabla
 use std.arena;
@@ -27,8 +27,87 @@ This prints A. A subslice aliases its parent. Passing a slice by value copies th
 - Copy writes the source length into the destination prefix and returns the count. Validate the source then the destination before writing. Preserve the original source bytes for overlapping views. For example copying the first three bytes of ABCD to offset one gives AABC. A forward-only loop would yield AAAA.
 - Reset increments the generation before reclaiming the payload. Old slices fail with Stale even after reuse of the same offset. Growth exposes zeroed bytes. At the largest signed generation, reset returns Retired without changing the arena.
 
+## Compile-time stale borrows
+
+The B9 check follows local bindings in one function. A successful
+`try arena_new` creates a distinct owner. Each `try arena_alloc` creates a new
+view of that owner. Copying a handle or slice preserves its identity,
+and `try subslice` retains the original view's lifetime.
+
+```nabla
+fn invalid() -> ArenaError!i64 {
+    let pool = try arena_new(2);
+    let first = try arena_alloc(pool, 1, 1);
+    let second = try arena_alloc(pool, 1, 1);
+    try slice_copy(second, first);
+    try arena_reset(pool);
+    return try slice_read(first, 0);
+}
+```
+
+Both allocations and the copy are valid. E110 highlights `first` in the read
+and points to the reset. A later allocation at the same offset cannot revive
+an old view. Moving the read before reset changes the program's behavior.
+
+The check applies to direct `try` calls to `slice_read`, `slice_write`,
+`slice_check`, `subslice` and both arguments of `slice_copy`. It checks after
+argument evaluation. A successful `try arena_reset` invalidates earlier views
+on the continuing path. After an if/else, a reset is definite only when all
+arms reaching the next statement reset that owner. The diagnostic shows one
+such reset. An exhaustive match likewise retains resets common to every arm.
+A loop body, a short-circuit right operand or just one of several match arms
+cannot establish a definite reset after that construct.
+
+A straight-line assignment replaces only the destination's identity. For
+example, after `let saved = current;`, resetting the pool and assigning a
+fresh allocation to `current` allows reads of `current`. Reading `saved` with
+`try` still raises E110. An assignment from an unknown source drops the
+previous identity.
+
+After an if, a variable keeps its identity when all continuing arms end
+with the same pre-existing view or handle. An arm without an assignment
+keeps the incoming value. An arm that returns or fails contributes no
+value. For example, if both arms assign `saved` to `current`, a subsequent
+`try slice_read(current, 0)` reports E110 after a reset of their owner.
+If both arms continue and one assigns a fresh view, the checker leaves the
+read to the runtime. When exactly one arm continues, the checker keeps
+that arm's allocations and resets in order, including new owners. It
+unlinks block-local names before their slots can be reused. Carrying the
+same history across a second continuing path would incorrectly reject
+a read on a path that kept a valid view.
+
+The checker forgets all mutable identities
+before checking a loop condition, since a subsequent iteration can observe
+values assigned by the body. Immutable copies survive both joins.
+
+Explicitly matching a slice operation still allows a program to inspect
+`ArenaError.Stale`. A reset that may have happened, calls
+through helpers, stored results, projections and loop back edges retain runtime
+checks. The pass does not infer effects across functions or prove reachability.
+
 ## Trust boundary and verification
 
-Checks run at access time. Callers must use library-issued values and avoid direct operations on the backing buffer. Public constructors and raw host intrinsics can bypass this discipline. The compiler has no static borrow check, exclusive mutable reference, device lifetime or concurrency rule here. The next ownership test should reject a reset followed by a read of an earlier slice before code generation.
+The hosted library opts into these operation names and effects with the exact
+first line `// @nabla-arena-v1`. The loader preserves that comment when it masks
+module headers. The compiler associates effects with declarations in that file,
+so ordinary functions in other files can use the same spellings without opting
+in. The marker asserts a contract and does not authenticate the implementation.
+Removing it disables this static check. The compiler uses the unused tail of the
+bounded signature buffer for the per-function event log. The Rust seed still
+only translates compiler code and does not check user borrows.
+
+Runtime generation and bounds checks remain in place. Callers must use
+library-issued values and avoid direct operations on the backing buffer.
+Public constructors and raw host intrinsics can bypass this discipline.
+Exclusive references, device lifetimes and concurrency remain open.
+
+The [borrow tests](../tests/arena/borrow.sh) compare successful output and
+generated C across both generations, and check E110 and both source spans
+for invalid clients. The [mutable case](../tests/arena/borrow-mutable.nbl)
+checks replacement after reset, branch joins, helper results and loop-carried
+values. The [join case](../tests/arena/borrow-join.nbl) distinguishes fresh
+and stale assignments. The [then](../tests/arena/borrow-fail/allocated-then.nbl)
+and [else](../tests/arena/borrow-fail/allocated-else.nbl) cases diagnose
+stale allocations on the only continuing arm.
 
 Run `./nabla test` to compare both compiler generations against the [trace](../tests/arena/trace.nbl) and [integer and byte-copy model](../tests/arena/model.py). Generated C for the arena revision of compiler/main.nbl has SHA-256 `9cc43155bd677921a19fa2e90a31d0c35ddae6d52168d2459204785fa3156f85` on the documented bootstrap host.

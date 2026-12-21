@@ -1,10 +1,12 @@
 module main;
-use callbacks;
+use declarations;
 
 fn read_function(symbols: i64, tree: i64) -> i64 {
     let types = load64(symbols,0);
     let signatures = load64(symbols,8);
     let entrypoint = starts("main") && !word(at(4));
+    var effect = 0;
+    if (load64(symbols,120)) { effect = arena_effect(); }
     let slot = bind_name(symbols,0);
     let scope = bytes_len(symbols);
     let signature = bytes_len(signatures);
@@ -15,6 +17,7 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
     store64(symbols,72,0 - 1);
     bytes_resize(signatures,signature + 32);
     store64(signatures,signature,formal);
+    if (!formal) { store64(signatures,signature + 24,effect); }
     var callback = 0;
     var count = 0;
     require(40);
@@ -84,7 +87,7 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
 }
 
 fn main() -> i64 {
-    let symbols = bytes_new(112);
+    let symbols = bytes_new(128);
     let tree = bytes_new(8);
     let types = bytes_new(0);
     store64(symbols,0,types);
@@ -93,19 +96,36 @@ fn main() -> i64 {
     store64(symbols,56,bytes_new(0));
     store64(symbols,80,bytes_new(0));
     var found = 0;
+    store64(symbols,120,arena_module());
     skip();
     while (at(0) >= 0) {
         // A file boundary is valid only between complete declarations.
-        if (starts("impl") && !word(at(4))) {
-            advance(4);
-            register_binary(symbols);
+        let constant = starts("const") && !word(at(5));
+        if (constant || (starts("impl") && !word(at(4)))) {
+            if (constant) {
+                advance(5);
+                constant_decl(symbols,tree);
+            } else {
+                advance(4);
+                register_binary(symbols);
+            }
         } else {
-            if (at(0) == 12) { advance(1); }
+            if (at(0) == 12) {
+                step();
+                if (at(0) == 10) { step(); }
+                store64(symbols,120,arena_module());
+                skip();
+            }
             else {
+                let opaque = starts("opaque") && !word(at(6));
+                if (opaque) {
+                    advance(6);
+                    if (!starts("type") || word(at(4))) { fail("expected type"); }
+                }
                 let is_enum = starts("enum") && !word(at(4));
                 if (is_enum || (starts("type") && !word(at(4)))) {
                     advance(4);
-                    type_decl(symbols,types,is_enum);
+                    type_decl(symbols,types,is_enum,opaque);
                 } else {
                     if (!starts("fn") || word(at(2))) { fail("expected fn"); }
                     advance(2);

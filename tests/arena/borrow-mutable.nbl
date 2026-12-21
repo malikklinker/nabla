@@ -1,0 +1,38 @@
+use arena;
+
+fn identity(view: ByteSlice) -> ByteSlice := view;
+
+fn probe(flag: i64) -> ArenaError!i64 {
+    let pool = try arena_new(1);
+    var current = try arena_alloc(pool, 1, 1);
+    let saved = current;
+    try arena_reset(pool);
+    current = try arena_alloc(pool, 1, 1);
+    try slice_write(current, 0, 65);
+    put(try slice_read(current, 0));
+
+    // Reassignment in only one arm can replace a stale view.
+    var selected = saved;
+    if (flag) { selected = current; }
+    if (try slice_read(selected, 0) != 65) { return 1; }
+    selected = saved;
+    if (!flag) { return 2; } else { selected = current; }
+    if (try slice_read(selected, 0) != 65) { return 3; }
+
+    // An untracked value must hide the previous origin.
+    selected = saved;
+    selected = identity(current);
+    if (try slice_read(selected, 0) != 65) { return 4; }
+
+    // A later iteration can observe the preceding assignment.
+    selected = saved;
+    var i = 0;
+    while (i < 2) {
+        if (i) { try slice_check(selected, 0, 1); }
+        selected = current;
+        i = i + 1;
+    }
+    return try slice_read(selected, 0) - 65;
+}
+
+fn main() -> i64 := match probe(1) { Ok(n) => n, Err(e) => 1 };

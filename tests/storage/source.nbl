@@ -1,0 +1,23 @@
+use scanner;
+
+// Input includes the module separator inside a trailing line comment.
+// Lookahead must stop before it and must never consume a byte.
+fn main() -> i64 {
+    if (after_name() != 3 || word_end(4) != 7 || cursor() != 0) { return 1; }
+    if (source_advance(0 - 1) || source_advance(0) || cursor() != 0) { return 2; }
+    name();
+    if (cursor() != 4 || after_name() != 7) { return 3; }
+    if (next_token(3) != 14 || cursor() != 4) { return 4; }
+    advance(3);
+    if (cursor() != 18 || at(0) != 12) { return 5; }
+    advance(1);
+    if (cursor() != 20 || at(0) != 255 || after_name() != 20) { return 6; }
+    source_advance(9223372036854775807);
+    if (cursor() != 22 || at(0) >= 0) { return 7; }
+    source_advance(1);
+    if (cursor() != 22 || word_end(21) != 22) { return 8; }
+    seek(20);
+    source_advance(2);
+    if (cursor() != 22) { return 9; }
+    return 0;
+}

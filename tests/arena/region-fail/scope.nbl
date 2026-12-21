@@ -1,0 +1,6 @@
+use std.region;
+fn wrong(pool: Arena) -> ArenaError!i64 {
+    region scratch using pool { try region_check(scratch); }
+    return try region_check(scratch);
+}
+fn main() -> i64 := 0;

@@ -1,5 +1,5 @@
 module statements;
-use exits;
+use regions;
 
 fn binding(symbols: i64, tree: i64, immutable: i64) -> i64 {
     advance(3);
@@ -9,7 +9,12 @@ fn binding(symbols: i64, tree: i64, immutable: i64) -> i64 {
     emit_name(symbols,slot);
     require(61);
     emit(" = ");
-    let inferred = expression(symbols,tree,0 - 1);
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    let inferred = expr_type(tree,root);
+    let origin = borrow_origin(tree,root);
+    if (origin) { borrow_event(load64(symbols,8),slot,origin,0); }
+    lower(tree,root,0);
     store64(symbols,slot + 24,inferred);
     return store64(symbols,slot,254 - immutable);
 }
@@ -57,12 +62,18 @@ fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
     if (load64(symbols,slot) != 254) {
         diag_range(start,after_name());
         diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
+        if (load64(symbols,slot) == 256) { fail("cannot assign to constant"); }
         fail("cannot assign to let");
     }
     name();
     require(61);
     emit(" = ");
-    expression(symbols,tree,symbol_type(symbols,slot));
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    check_type(tree,root,symbol_type(symbols,slot));
+    check_escape(symbols,tree,root,slot);
+    assign_origin(symbols,slot,borrow_origin(tree,root));
+    lower(tree,root,0);
     return 0;
 }
 
@@ -85,32 +96,66 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64) -> i64 {
     if (depth > 256) { fail("block nesting limit"); }
     let stack = load64(symbols,16);
     let mark = bytes_len(stack);
+    let log = load64(symbols,8);
     let scope = bytes_len(symbols);
     require(123);
     emit("{");
     put(10);
     var exits_all = 0;
     while (at(0) != 125) {
-        let loop = starts("while") && !word(at(5));
-        if (loop || (starts("if") && !word(at(2)))) {
-            if (loop) { emit("while("); advance(5); }
-            else { emit("if("); advance(2); }
-            require(40);
-            expression(symbols,tree,0);
-            require(41);
-            emit(")");
-            let yes = block(symbols,tree,result,depth + 1);
-            if (!loop && starts("else") && !word(at(4))) {
-                advance(4);
-                emit("else ");
-                let no = block(symbols,tree,result,depth + 1);
-                if (yes && no) { exits_all = 1; }
-            }
-        } else {
-            if (simple_statement(symbols,tree,result)) { exits_all = 1; }
-            require(59);
-            emit(";");
+        if (starts("region") && !word(at(6)) && letter(at(next_token(6)))) {
+            let cleanup = bytes_len(stack);
+            let outer = bytes_len(symbols);
+            let branch = bytes_len(log);
+            begin_region(symbols,tree,result);
+            let exits = block(symbols,tree,result,depth + 1);
+            if (exits) { exits_all = 1; } else { unwind(stack,cleanup); }
+            bytes_resize(stack,cleanup);
+            leave_scope(log,branch,outer);
+            check_reads(symbols,outer);
+            bytes_resize(symbols,outer);
+            emit("}");
             put(10);
+        } else {
+            let loop = starts("while") && !word(at(5));
+            if (loop || (starts("if") && !word(at(2)))) {
+                if (loop) { enter_loop(symbols); emit("while("); advance(5); }
+                else { emit("if("); advance(2); }
+                require(40);
+                expression(symbols,tree,0);
+                require(41);
+                emit(")");
+                let branch = bytes_len(log);
+                let yes = block(symbols,tree,result,depth + 1);
+                if (loop) { bytes_resize(log,branch); }
+                else {
+                    let outer = bytes_len(symbols);
+                    if (yes) { bytes_resize(log,branch); }
+                    let split = bytes_len(log);
+                    toggle_arm(log,branch,split);
+                    var no = 0;
+                    if (starts("else") && !word(at(4))) {
+                        advance(4);
+                        emit("else ");
+                        no = block(symbols,tree,result,depth + 1);
+                        if (no) { bytes_resize(log,split); }
+                    }
+                    toggle_arm(log,branch,split);
+                    if (yes || no) { leave_scope(log,branch,outer); }
+                    else {
+                        park_range(log,branch,branch,split,outer);
+                        park_range(log,branch,split,bytes_len(log),outer);
+                        merge_writes(symbols,branch,split);
+                        join_arms(log,branch,split,0,0);
+                    }
+                    if (yes && no) { exits_all = 1; }
+                }
+            } else {
+                if (simple_statement(symbols,tree,result)) { exits_all = 1; }
+                require(59);
+                emit(";");
+                put(10);
+            }
         }
     }
     if (!exits_all && !depth) { fail("missing return"); }

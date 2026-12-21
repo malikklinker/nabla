@@ -12,15 +12,6 @@ fn spelling(formal: i64) -> i64 {
     return formal;
 }
 
-fn argument_type(symbols: i64) -> i64 {
-    let formal = load64(symbols,64);
-    if (formal && matches_identifier(formal)) {
-        advance(after_name() - cursor());
-        return load64(symbols,72);
-    }
-    return read_type(load64(symbols,0));
-}
-
 fn substitute(declared: i64, concrete: i64) -> i64 {
     if (declared < 0) { return concrete; }
     return declared;
