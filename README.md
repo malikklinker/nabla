@@ -22,7 +22,7 @@ This early subset supports i64 functions, expressions, local variables, branches
 
 Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
 
-The default build uses a [frozen Nabla compiler](bootstrap/previous.nbl) included in the source tree. A full Git checkout also supports `./nabla --previous test` to rebuild through a [pinned previous compiler](docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler). See the [hosted arena](spec/arena.md), [growable i64 vector](spec/vector.md), [byte text views](spec/text.md), [string interning](spec/interner.md) and [checked compile-time layout queries](spec/comptime.md).
+The default build uses a [frozen Nabla compiler](bootstrap/previous.nbl) included in the source tree. A full Git checkout also supports `./nabla --previous test` to rebuild through a [pinned previous compiler](docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler).
 
 ## Use the standard library
 
@@ -30,6 +30,20 @@ A file outside this checkout can import the bundled library. A local
 `std` directory beside the importing file takes precedence for the entire
 namespace. The compiler itself imports [std.names](spec/names.md) to give
 repeated identifier spellings a shared ID while keeping their source spans.
+
+Run `./nabla run examples/lookup.nbl` to print `42`. The [example](examples/lookup.nbl)
+maps a sensor ID to an index and reads its value from an arena-backed array.
+The [compile-time layout query](spec/comptime.md) sizes the array in bytes.
+
+| Import | Use |
+| --- | --- |
+| [std.arena](spec/arena.md) | Allocate bytes and invalidate views together on reset |
+| [std.words](spec/words.md) | Keep fixed-length i64 slices in one arena |
+| [std.vector](spec/vector.md) | Grow and truncate an i64 sequence |
+| [std.map](spec/map.md) | Insert, replace and look up i64 values by i64 key |
+| [std.text](spec/text.md) | Search and slice byte text without copying it |
+| [std.interner](spec/interner.md) | Copy distinct byte strings and assign stable IDs |
+| [std.names](spec/names.md) | Intern identifier spans in immutable source input |
 
 ## Try imports and pattern matching
 
