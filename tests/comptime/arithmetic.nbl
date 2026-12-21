@@ -1,0 +1,13 @@
+fn main() -> i64 {
+    decimal(comptime(1234 * 57 + 9));
+    put(10);
+    decimal(comptime(9223372036854775807 + 1));
+    put(10);
+    decimal(comptime(9223372036854775807 * 2));
+    put(10);
+    decimal(comptime(0 - 9223372036854775807 - 2));
+    put(10);
+    decimal(comptime((9223372036854775807 + 1 < 0) && !(2 == 3)));
+    put(10);
+    return 0;
+}

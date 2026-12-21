@@ -1,0 +1,27 @@
+type Point { x: i64, y: i64 }
+enum Flag { Off, On }
+enum Data { Empty, Position(Point), Number(i64) }
+type Packet { flag: Flag, data: Data, end: Point }
+
+fn show(value: i64) -> i64 {
+    decimal(value);
+    return put(10);
+}
+
+fn main() -> i64 {
+    show(size_of(i64));
+    show(align_of(i64));
+    show(size_of(Point));
+    show(comptime(align_of(Point)));
+    show(offset_of(Point, x));
+    show(comptime(offset_of(Point, y)));
+    show(size_of(Flag));
+    show(comptime(size_of(Data)));
+    show(align_of(Data));
+    show(size_of(Packet));
+    show(align_of(Packet));
+    show(offset_of(Packet, data));
+    show(offset_of(Packet, end));
+    show(comptime(offset_of(Packet, end) + size_of(Point)));
+    return 0;
+}

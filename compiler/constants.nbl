@@ -1,0 +1,75 @@
+module constants;
+use layout;
+
+// Reserve one node kind for values computed by the compiler. Never execute
+// source calls here. Both operands are checked even if a logical result is
+// already known, because purity is a property of the entire expression.
+fn constant_value(tree: i64, id: i64, depth: i64) -> i64 {
+    let start = load64(tree,id + 8);
+    let end = load64(tree,id + 16);
+    if (depth > 256) {
+        diag_range(start,end);
+        fail("expression nesting limit");
+    }
+    let tag = load64(tree,id);
+    if (tag == 15) { return load64(tree,id + 24); }
+    if (tag == 1) {
+        // The ordinary literal parser already checked syntax and range.
+        var value = 0;
+        var pos = start;
+        while (pos < end) {
+            value = value * 10 + (source_byte(pos) - 48);
+            pos = pos + 1;
+        }
+        return value;
+    }
+    let child = load64(tree,id + 32);
+    if (tag == 5) { return constant_value(tree,child,depth + 1); }
+    if (tag == 6) { return !constant_value(tree,child,depth + 1); }
+    if (tag == 7) {
+        let a = constant_value(tree,child,depth + 1);
+        let b = constant_value(tree,load64(tree,child + 40),depth + 1);
+        let op = load64(tree,id + 24);
+        let token = source_byte(op);
+        let equal = load64(tree,id + 48) == op + 2;
+        if (token == 43) { return a + b; }
+        if (token == 45) { return a - b; }
+        if (token == 42) { return a * b; }
+        if (token == 61) { return a == b; }
+        if (token == 33) { return a != b; }
+        if (token == 60) { return a < b || (equal && a == b); }
+        if (token == 62) { return a > b || (equal && a == b); }
+        if (token == 38) { return a && b; }
+        if (token == 124) { return a || b; }
+    }
+    diag_range(start,end);
+    return fail("runtime dependency in comptime");
+}
+
+fn layout_query(types: i64) -> i64 {
+    let offset = starts("offset_of");
+    let alignment = starts("align_of");
+    advance(after_name() - cursor());
+    require(40);
+    let begin = cursor();
+    let id = read_type(types);
+    var value = layout_size(types,id);
+    if (alignment) { value = 8; }
+    if (offset) {
+        if (!id || variant_count(types,id)) {
+            diag_range(begin,cursor());
+            fail("offset_of requires a record");
+        }
+        require(44);
+        let index = member_index(types,id);
+        value = field_offset(types,id,index);
+    }
+    return value;
+}
+
+// Spell the minimum i64 as two signed operations. Its magnitude alone
+// would force an out-of-range signed literal in the C translation.
+fn emit_constant(value: i64) -> i64 {
+    if (value < 0 - 9223372036854775807) { return emit("(-9223372036854775807LL - 1LL)"); }
+    emit("("); decimal(value); return emit("LL)");
+}

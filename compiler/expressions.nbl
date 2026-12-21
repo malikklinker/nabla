@@ -164,6 +164,21 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         store64(tree,left + 32,operand);
         store64(tree,left + 56,field_type(types,source,0));
     }
+    if (!left && starts("comptime") && !word(at(8))) {
+        advance(8);
+        require(40);
+        let inner = parse(symbols,tree,1,depth + 1);
+        let value = constant_value(tree,inner,0);
+        left = node(tree,15,start,cursor() + 1);
+        store64(tree,left + 24,value);
+        require(41);
+    }
+    if (!left && layout_keyword()) {
+        let value = layout_query(types);
+        left = node(tree,15,start,cursor() + 1);
+        store64(tree,left + 24,value);
+        require(41);
+    }
     if (!left && take(33)) {
         let operand = parse(symbols,tree,7,depth + 1);
         check_type(tree,operand,0);
