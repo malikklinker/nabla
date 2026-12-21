@@ -13,6 +13,22 @@ fn result_temp(id: i64) -> i64 {
     return decimal(id);
 }
 
+fn emit_binary_op(op: BinaryOp) -> i64 {
+    return match op {
+        BinaryOp.Add => emit("+"),
+        BinaryOp.Subtract => emit("-"),
+        BinaryOp.Multiply => emit("*"),
+        BinaryOp.Equal => emit("=="),
+        BinaryOp.Different => emit("!="),
+        BinaryOp.Less => emit("<"),
+        BinaryOp.LessEqual => emit("<="),
+        BinaryOp.Greater => emit(">"),
+        BinaryOp.GreaterEqual => emit(">="),
+        BinaryOp.And => emit("&&"),
+        BinaryOp.Or => emit("||")
+    };
+}
+
 // Emit inside the expression's own dynamic scope, including loop tests.
 // GNU statement expressions sequence effects without hoisting skipped calls.
 fn lower(tree: i64, id: i64, depth: i64) -> i64 {
@@ -25,10 +41,10 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
     let child = entry.child;
     span(start,end);
     if (tag == 15) { return emit_constant(payload); }
-    if (tag == 1 || tag == 2 || tag == 4) {
+    if (tag == 1) { decimal(payload); return emit("LL"); }
+    if (tag == 2 || tag == 4) {
         if (tag == 2) { emit("n_"); }
         source_slice(start,end);
-        if (tag == 1) { emit("LL"); }
         return 0;
     }
     if (tag == 14) {
@@ -133,13 +149,14 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         emit("))");
         return 0;
     }
-    let right = load64(tree,child + offset_of(ExprNode,sibling));
-    emit("({ I "); temp(child); emit(" = ");
-    lower(tree,child,depth + 1);
-    emit("; (I)("); temp(child); emit(" ");
-    source_slice(payload,entry.extra);
+    if (tag != 7) { return fail("invalid expression node"); }
+    let binary = read_binary(tree,entry);
+    emit("({ I "); temp(binary.left); emit(" = ");
+    lower(tree,binary.left,depth + 1);
+    emit("; (I)("); temp(binary.left); emit(" ");
+    emit_binary_op(binary.op);
     emit(" ");
-    lower(tree,right,depth + 1);
+    lower(tree,binary.right,depth + 1);
     emit("); })");
     return 0;
 }

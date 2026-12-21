@@ -13,7 +13,7 @@ fn constant_decl(symbols: i64, tree: i64) -> i64 {
     reset_tree(symbols,tree);
     let root = parse(symbols,tree,1,0);
     check_type(tree,root,0);
-    let value = constant_value(tree,root,0);
+    let value = constant_value(tree,root);
     require(59);
     store64(symbols,slot + offset_of(SymbolEntry,detail),value);
     return store64(symbols,slot + offset_of(SymbolEntry,kind),256);

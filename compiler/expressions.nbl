@@ -13,16 +13,6 @@ fn check_type(tree: i64, id: i64, expected: i64) -> i64 {
     return 0;
 }
 
-fn precedence() -> i64 {
-    if (starts("||")) { return 1; }
-    if (starts("&&")) { return 2; }
-    if (starts("==") || starts("!=")) { return 3; }
-    if (starts("<") || starts(">")) { return 4; }
-    if (starts("+") || starts("-")) { return 5; }
-    if (starts("*")) { return 6; }
-    return 0;
-}
-
 fn pattern(types: i64, expected: i64) -> i64 {
     if (is_result(types,expected)) { return result_pattern(); }
     let begin = cursor();
@@ -162,7 +152,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         advance(8);
         require(40);
         let inner = parse(symbols,tree,1,depth + 1);
-        let value = constant_value(tree,inner,0);
+        let value = constant_value(tree,inner);
         left = node(tree,15,start,cursor() + 1);
         store64(tree,left + offset_of(ExprNode,payload),value);
         require(41);
@@ -176,7 +166,7 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
             let count = parse(symbols,tree,1,depth + 1);
             check_type(tree,count,0);
             let extent = read_node(tree,count);
-            value = array_bytes(value,constant_value(tree,count,0),extent.start,extent.end,array);
+            value = array_bytes(value,constant_value(tree,count),extent.start,extent.end,array);
         }
         left = node(tree,15,start,cursor() + 1);
         store64(tree,left + offset_of(ExprNode,payload),value);
@@ -196,8 +186,9 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         require(41);
     }
     if (!left && digit(at(0))) {
-        integer();
+        let value = integer();
         left = node(tree,1,start,cursor());
+        store64(tree,left + offset_of(ExprNode,payload),value);
         skip();
     }
     if (!left) {
@@ -371,24 +362,20 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
         left = access;
     }
     // Raising the right-hand minimum makes each binary level left associative.
-    while (precedence() >= minimum) {
-        let level = precedence();
-        let op = cursor();
-        step();
-        if (level <= 3 || (level == 4 && at(0) == 61)) { step(); }
-        let stop = cursor();
-        skip();
+    var op = peek_infix();
+    while (op.level >= minimum) {
+        advance(op.width);
         let mark = bytes_len(log);
-        let right = parse(symbols,tree,level + 1,depth + 1);
-        if (level <= 2) { bytes_resize(log,mark); }
+        let right = parse(symbols,tree,op.level + 1,depth + 1);
+        if (op.level <= 2) { bytes_resize(log,mark); }
         check_type(tree,left,0);
         check_type(tree,right,0);
         let parent = node(tree,7,start,load64(tree,right + offset_of(ExprNode,end)));
-        store64(tree,parent + offset_of(ExprNode,payload),op);
-        store64(tree,parent + offset_of(ExprNode,extra),stop);
+        store64(tree,parent + offset_of(ExprNode,payload),op.code);
         store64(tree,parent + offset_of(ExprNode,child),left);
         store64(tree,left + offset_of(ExprNode,sibling),right);
         left = parent;
+        op = peek_infix();
     }
     return left;
 }
