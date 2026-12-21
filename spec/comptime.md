@@ -3,9 +3,10 @@
 ```nabla
 type Point { x: i64, y: i64 }
 type Sample { position: Point, weight: i64 }
+const Count = 16 * 8;
 
 fn main() -> i64 {
-    decimal(array_size(Sample, 128));
+    decimal(array_size(Sample, Count));
     put(10);
     return offset_of(Sample, weight) - 16;
 }
@@ -18,6 +19,14 @@ The program prints 3072, the byte count for 128 samples, and exits successfully.
 Use `comptime(expression)` to require an integer constant. The ordinary expression parser resolves names, checks types and builds the tree. The evaluator accepts i64 literals, parentheses, nested constants, layout queries, arithmetic, comparisons and logical operators. Arithmetic wraps at 64 bits just as runtime i64 operations do. Depth is limited to 256 below the root. The compiler replaces the tree with a signed constant before C generation.
 
 Only the listed expressions are eligible. Variables, function calls, matches and input operations are outside this subset. Check both operands for eligibility even where runtime evaluation could short-circuit. In particular `comptime(0 && at(0))` reports E100 without reading program input. Performing the read to obtain a constant would give the compiler authority over runtime input. This stage has no user function interpreter, effect inference or proof checker.
+
+## Named integer constants
+
+At module scope, `const Name = expression;` checks and folds an i64 initializer using the same rules as `comptime`, even when unused. Each reference copies the stored i64 into the expression tree. A chain of declarations does not recursively expand earlier initializers. The ordinary symbol and expression buffer bounds apply.
+
+Constants share the namespace of functions and types. A later declaration may use earlier constants, including imported ones. Forward references, self-references, shadowing and reassignment are errors. A generic body sees only constants in scope at its definition. Local `let` bindings are still runtime values.
+
+Substituting the folded value preserves result and effects because eligible initializers are pure and immutable. Allowing `const N = at(0);` would make the compiler depend on runtime input. E100 rejects it even in a skipped operand such as `0 && at(0)`. The Rust seed only translates compiler source, which does not use this declaration syntax.
 
 ## Layout
 

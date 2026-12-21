@@ -1,8 +1,9 @@
 (* Executable bootstrap subset. Terminals are case sensitive. *)
 program    = [ "module", name, ";" ], { "use", name, { ".", name }, ";" },
-             { record | alias | enumeration | function | implementation | forwarding } ;
+             { declaration | record | alias | enumeration | function | implementation | forwarding } ;
+declaration = "const", name, "=", expression, ";" ;
 alias      = "type", name, "=", typename, ";" ;
-record     = "type", name, "{", param, { ",", param }, [ "," ], "}" ;
+record     = [ "opaque" ], "type", name, "{", param, { ",", param }, [ "," ], "}" ;
 enumeration = "enum", name, "{", variant, { ",", variant }, [ "," ], "}" ;
 variant    = name, [ "(", typename, ")" ] ;
 typename   = "i64" | name ;
@@ -20,6 +21,7 @@ statement  = ("let" | "var"), name, "=", expression, ";"
            | "fail", expression, ";"
            | "return", expression, ";"
            | "if", "(", expression, ")", block, [ "else", block ]
+           | "region", name, "using", expression, block
            | "while", "(", expression, ")", block ;
 expression = and, { "||", and } ;
 and        = equality, { "&&", equality } ;

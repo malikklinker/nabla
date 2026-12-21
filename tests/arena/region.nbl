@@ -1,0 +1,71 @@
+use std.region;
+
+// A helper hides the origin from the local checker. A returned view must
+// still fail at runtime after cleanup, even when the same arena is reused.
+fn identity(view: RegionSlice) -> RegionSlice := view;
+fn escaped(pool: Arena) -> ArenaError!RegionSlice {
+    region scratch using pool {
+        return identity(try region_alloc(scratch, 2, 1));
+    }
+}
+
+fn live(scope: Region) -> i64 {
+    return match region_check(scope) { Ok(n) => put(76), Err(e) => put(88) };
+}
+
+fn exits(pool: Arena, mode: i64) -> ArenaError!i64 {
+    defer put(46);
+    region scratch using pool {
+        defer live(scratch);
+        if (mode == 1) { fail ArenaError.Bounds; }
+        if (mode == 2) { try region_alloc(scratch, 1000, 1); }
+        return try region_check(scratch);
+    }
+}
+
+fn exercise() -> ArenaError!i64 {
+    let pool = try arena_new(32);
+    let dead = try escaped(pool);
+    if (match region_read(dead, 0) { Ok(n) => 1, Err(e) => 0 }) { return 1; }
+    region first using pool {
+        let a = try region_alloc(first, 3, 4);
+        let reference = try region_ref(a, 0);
+        if (try ref_read(reference) != 0) { return 6; }
+        try region_write(a, 0, 65);
+        if (try ref_read(reference) != 65) { return 7; }
+        if (match region_ref(a, 3) { Ok(r) => 1, Err(e) => 0 }) { return 8; }
+        var kept = a;
+        region second using pool {
+            let b = try region_alloc(second, 3, 1);
+            try region_copy(b, a);
+            kept = identity(try region_subslice(b, 0, 1));
+            put(try region_read(kept, 0));
+        }
+        if (match region_read(kept, 0) { Ok(n) => 1, Err(e) => 0 }) { return 2; }
+        put(try region_read(a, 0));
+    }
+
+    var mode = 0;
+    while (mode < 3) {
+        let index = arena_used(pool);
+        let failed = match exits(pool, mode) { Ok(n) => 0, Err(e) => 1 };
+        if (failed != (mode != 0)) { return 3; }
+        // Inspect the marker independently of the library's read checks.
+        if (bytes_get(pool.storage, 8 + index) != 0) { return 4; }
+        mode = mode + 1;
+    }
+    try arena_reset(pool);
+    let old = try region_open(pool);
+    try arena_reset(pool);
+    let replacement = try region_open(pool);
+    region_close(old);
+    try region_check(replacement);
+    let view = try region_alloc(replacement, 1, 1);
+    let checked = try region_ref(view, 0);
+    region_close(replacement);
+    if (match ref_read(checked) { Ok(n) => 1, Err(e) => 0 }) { return 9; }
+    let empty = try arena_new(0);
+    if (match exits(empty, 0) { Ok(n) => 1, Err(e) => 0 }) { return 5; }
+    return 0;
+}
+fn main() -> i64 := match exercise() { Ok(n) => n, Err(e) => 6 };

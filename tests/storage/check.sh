@@ -1,7 +1,7 @@
 # Sourced by ./nabla test.
 (
 mkdir "$tmp/source"
-cp compiler/{bytes,scanner}.nbl tests/storage/source.nbl "$tmp/source/"
+cp compiler/scanner.nbl tests/storage/source.nbl "$tmp/source/"
 python3 tools/modules.py "$tmp/source/source.nbl" > "$tmp/source.nbl"
 printf 'a_9 Z99\t\r\n//abcdef\f\n\377Q' > "$tmp/source.in"
 for compiler in "$tmp/first" "$tmp/second"; do

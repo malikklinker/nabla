@@ -14,6 +14,7 @@ class ModuleError(ValueError):
         self.offset = offset  # byte in the root document
 
 
+BUNDLE_ROOT = Path(__file__).resolve().parents[1]
 TRIVIA = re.compile(rb"(?:[ \t\r\n]+|//[^\n]*)*")
 NAME = re.compile(rb"[A-Za-z_][A-Za-z_0-9]*")
 
@@ -63,7 +64,9 @@ def parse_header(source):
 def dependency(parent, name, offset):
     if parent is None:
         raise ModuleError(offset, "imports require a local file")
-    path = parent.parent
+    # Reserve dotted std imports only. Start above std so the same symlink
+    # checks apply to the bundled directory, subdirectories and leaf files.
+    path = BUNDLE_ROOT if name.startswith("std.") else parent.parent
     *dirs, leaf = name.split(".")
     for component in [*dirs, leaf + ".nbl"]:
         path /= component
@@ -90,18 +93,21 @@ def resolve(path, source=None, ranges=None, sources=None):
     # Charge each dependency once, including its separator, on discovery.
     budget = (1 << 20) - len(root)
     output = bytearray()
-    active = {path}
+    # A relative import and a bundled import can reach the same file.
+    # Normalize identity only, retaining the original paths for diagnostics.
+    key = os.path.realpath(path) if path is not None else None
+    active = {key}
     done = set()
-    stack = [(path, root, iter(imports), None)]
+    stack = [(path, key, root, iter(imports), None)]
     while stack:
-        current, body, remaining, direct = stack[-1]
+        current, key, body, remaining, direct = stack[-1]
         item = next(remaining, None)
         if item is None:
             stack.pop()
             if not stack:
                 return bytes(output) + root, len(output)
-            active.remove(current)
-            done.add(current)
+            active.remove(key)
+            done.add(key)
             if ranges is not None:
                 ranges.append((len(output), len(output) + len(body), current, direct))
             output.extend(body)
@@ -112,9 +118,10 @@ def resolve(path, source=None, ranges=None, sources=None):
         offset = local if direct is None else direct
         try:
             child = dependency(current, name, offset)
-            if child in active:
+            child_key = os.path.realpath(child)
+            if child_key in active:
                 raise ModuleError(offset, f"import cycle through {name}")
-            if child in done:
+            if child_key in done:
                 continue
             with child.open("rb") as stream:
                 data = stream.read(max(0, budget))
@@ -134,8 +141,8 @@ def resolve(path, source=None, ranges=None, sources=None):
         except ModuleError as exc:
             raise ModuleError(offset, f"{child} byte {exc.offset}: {exc}",
                               (child, exc.offset, str(exc))) from exc
-        active.add(child)
-        stack.append((child, masked, iter(imports), offset))
+        active.add(child_key)
+        stack.append((child, child_key, masked, iter(imports), offset))
 
 
 def localize(span, parts):

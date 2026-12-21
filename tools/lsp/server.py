@@ -163,6 +163,7 @@ def declaration(combined, target):
     stream = (m for m in TOKEN.finditer(combined) if not m[0].startswith(b"//"))
     current = next(stream, None)
     names, variants, binders, aliases = {}, {}, {}, {}
+    pending_regions = {}
     scopes = [{}]  # signature, then one dictionary per brace pair
     inline = False
     depth = 0
@@ -173,7 +174,7 @@ def declaration(combined, target):
         following = next(stream, None)
         word = current[0]
         after = following[0] if following else b""
-        if not kind and word in (b"fn", b"type", b"enum"):
+        if not kind and word in (b"fn", b"type", b"enum", b"const"):
             kind = word
         elif kind and not owner:
             owner = word
@@ -186,7 +187,9 @@ def declaration(combined, target):
         if kind == b"fn" and NAME.fullmatch(word):
             # A closure argument and a match arm both end at the next
             # separator or closing delimiter at their own nesting depth.
-            if before == b"," and previous == after == b"|":
+            if previous == b"region" and after == b"using":
+                pending_regions[depth] = (word, current.span())
+            elif before == b"," and previous == after == b"|":
                 binders[depth] = (word, current.span())
             elif previous == b"<" and before == owner and third == b"fn":
                 scopes[0][word] = current.span()
@@ -222,7 +225,8 @@ def declaration(combined, target):
         if not depth and word == b":=":
             inline = True
         if word == b"{":
-            scopes.append({})
+            region = pending_regions.pop(depth, None)
+            scopes.append(dict([region]) if region else {})
         elif word == b"}":
             if len(scopes) == 1:
                 return None

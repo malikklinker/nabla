@@ -196,6 +196,23 @@ with TemporaryDirectory(prefix="nabla editor ") as directory:
     jump(6, "Box>", 1, 5, 3, dep)
     jump(7, "copy", 3, 3, 4, root)
     jump(7, "item", 6, 8, 4, root)
+    dep.write_text("module lib; const Capacity = 8;")
+    body = ("use std.region;\n"
+            "fn work() -> ArenaError!i64 {\n"
+            "    let pool = try arena_new(Capacity);\n"
+            "    region scratch using pool { return try region_check(scratch); } }\n"
+            "fn main() -> i64 := 0;")
+    diagnostics, document = analyze(compiler, header + body, root.as_uri())
+    assert not diagnostics, diagnostics
+    jump(5, "Capacity", 0, 18, 8, dep)
+    jump(6, "scratch)", 6, 11, 7, root)
+    dep.write_text("module lib; const Capacity = at(0);")
+    diagnostics, _ = analyze(compiler, header + body, root.as_uri())
+    error, = diagnostics
+    assert error["code"] == "E100", error
+    location = error["relatedInformation"][0]["location"]
+    assert location["uri"] == dep.as_uri() and location["range"]["start"] == {
+        "line": 0, "character": 29}, location
 print("LSP module checks passed")
 
 # Exercise nesting independently of which closure forms the frontend accepts.

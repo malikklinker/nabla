@@ -63,6 +63,7 @@ fn layout_query(symbols: i64) -> i64 {
             fail("offset_of requires a record");
         }
         require(44);
+        require_representation(types,id,begin,end);
         let index = member_index(types,id);
         value = field_offset(types,id,index);
     }

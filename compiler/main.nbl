@@ -1,5 +1,5 @@
 module main;
-use callbacks;
+use declarations;
 
 fn read_function(symbols: i64, tree: i64) -> i64 {
     let types = load64(symbols,0);
@@ -100,9 +100,15 @@ fn main() -> i64 {
     skip();
     while (at(0) >= 0) {
         // A file boundary is valid only between complete declarations.
-        if (starts("impl") && !word(at(4))) {
-            advance(4);
-            register_binary(symbols);
+        let constant = starts("const") && !word(at(5));
+        if (constant || (starts("impl") && !word(at(4)))) {
+            if (constant) {
+                advance(5);
+                constant_decl(symbols,tree);
+            } else {
+                advance(4);
+                register_binary(symbols);
+            }
         } else {
             if (at(0) == 12) {
                 step();
@@ -111,10 +117,15 @@ fn main() -> i64 {
                 skip();
             }
             else {
+                let opaque = starts("opaque") && !word(at(6));
+                if (opaque) {
+                    advance(6);
+                    if (!starts("type") || word(at(4))) { fail("expected type"); }
+                }
                 let is_enum = starts("enum") && !word(at(4));
                 if (is_enum || (starts("type") && !word(at(4)))) {
                     advance(4);
-                    type_decl(symbols,types,is_enum);
+                    type_decl(symbols,types,is_enum,opaque);
                 } else {
                     if (!starts("fn") || word(at(2))) { fail("expected fn"); }
                     advance(2);

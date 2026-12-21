@@ -39,10 +39,11 @@ fn intrinsic() -> i64 {
 // 88 chosen implementation, 96 combine alias, 104 innermost callback binder,
 // 112 borrow log base, 120 hosted arena module flag.
 // Each following 40-byte record contains
-// kind, identifier start/end, nominal type ID, signature offset or local read flag.
+// kind, identifier start/end, nominal type ID, signature offset, local read
+// flag or folded integer value.
 // Function arities 0..250, text builtin 251, pending initialization
-// 252, immutable 253, assignable 254, missing 255. Types also use 250
-// and are distinguished by the type table.
+// 252, immutable 253, assignable 254, missing 255, module constant 256.
+// Types also use 250 and are distinguished by the type table.
 fn named_entry(symbols: i64) -> i64 {
     if (load64(symbols,96) && starts("combine") && !word(at(7))) { return load64(symbols,96); }
     let size = after_name() - cursor();
@@ -67,7 +68,7 @@ fn layout_keyword() -> i64 {
 fn bind_name(symbols: i64, kind: i64) -> i64 {
     if (!letter(at(0))) { fail("expected name"); }
     // Locals may hide a hosted intrinsic, never a live source declaration.
-    if ((kind < 252 && intrinsic() != 255) || named_entry(symbols) != 0) {
+    if (((kind < 252 || kind == 256) && intrinsic() != 255) || named_entry(symbols) != 0) {
         diag_range(cursor(),after_name());
         let previous = named_entry(symbols);
         if (previous) { diag_related(load64(symbols,previous + 8),load64(symbols,previous + 16)); }

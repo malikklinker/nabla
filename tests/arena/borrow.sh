@@ -1,5 +1,5 @@
 # Sourced from check.sh after it stages the hosted arena library.
-for case_name in borrow-valid borrow-conditional borrow-mutable borrow-names; do
+for case_name in borrow-valid borrow-conditional borrow-mutable borrow-join borrow-names; do
     expected=A
     if [[ $case_name == borrow-valid ]]; then expected=ABA; fi
     cp tests/arena/"$case_name".nbl "$tmp/arena/"

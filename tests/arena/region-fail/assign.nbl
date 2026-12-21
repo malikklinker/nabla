@@ -1,0 +1,11 @@
+use std.region;
+fn escape(pool: Arena) -> ArenaError!i64 {
+    region outer using pool {
+        var view = try region_alloc(outer, 1, 1);
+        region scratch using pool {
+            view = try region_alloc(scratch, 1, 1);
+        }
+        return try region_read(view, 0);
+    }
+}
+fn main() -> i64 := 0;

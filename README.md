@@ -32,6 +32,10 @@ Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstr
 
 The first two commands check a library and run a client that imports its Span record. The last prints `AD` using a match expression that returns a nested record. See the [language examples](spec/README.md#modules-and-nominal-types).
 
+## Try scoped storage
+
+Run `./nabla run tests/arena/region.nbl` to exercise two regions sharing one arena, read-only byte references and cleanup on early exits. The expected output is `AAL.L.L..`. See [lexical regions](spec/regions.md) for a smaller example.
+
 ## Try generics
 
 ```sh

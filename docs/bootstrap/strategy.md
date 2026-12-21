@@ -37,17 +37,19 @@ host. The two builds share ancestry and can share bugs.
 
 ## Bootstrap handoff
 
-- `compiler/bytes.nbl` centralizes ASCII scanning for the frontend. A seek
+- `std/bytes.nbl` centralizes ASCII scanning for the frontend. A seek
   replaces repeated steps only for an in-bounds destination. Overshooting
-  EOF must saturate, since an unchecked seek would abort. The helper remains
-  compiler-local under the relative import rules.
+  EOF must saturate, since an unchecked seek would abort. The loader resolves
+  dotted std imports against the bundled library.
 - `compiler/borrows.nbl` tracks direct hosted arena operations. Review the
   [marker contract and unchecked paths](../../spec/arena.md#trust-boundary-and-verification)
-  before changing `std/arena.nbl`. General references, regions and raw
-  pointer safety remain open.
-- `compiler/types.nbl` resolves aliases. `compiler/layout.nbl` checks array
-  byte counts. The Rust seed still accepts only the implementation subset.
+  before changing `std/arena.nbl`. `compiler/regions.nbl` lowers lexical
+  regions using the marked `std/region.nbl` hooks. Untracked escapes rely
+  on runtime checks. General references and raw pointer safety remain open.
+- `compiler/types.nbl` resolves aliases and restricts opaque records. `compiler/layout.nbl` checks array
+  byte counts. `compiler/declarations.nbl` folds module constants.
+  The Rust seed still accepts only the implementation subset.
 - Run `bash tests/check.sh`, `./nabla test` and `./nabla bootstrap --previous`.
-  Next, test whether both arms assigning the same pre-existing slice can
-  preserve its origin through a reset. Compare against arms assigning
-  different owners, where rejecting both paths would be incorrect.
+  Next, track an allocation created on the only continuing arm of an if.
+  A later reset should invalidate it. A fresh allocation after that reset
+  must remain valid.

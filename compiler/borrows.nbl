@@ -8,6 +8,11 @@ fn arena_module() -> i64 {
 // Only declarations in the marked hosted library supply these effects.
 // Ordinary signatures have a spare word at +24 (templates store bindings).
 fn arena_effect() -> i64 {
+    if (starts("region_alloc") && !word(at(12))) { return 7; }
+    if (starts("region_ref") && !word(at(10))) { return 7; }
+    if (starts("region_subslice") && !word(at(15))) { return 7; }
+    if (starts("region_open") && !word(at(11))) { return 8; }
+    if (starts("region_close") && !word(at(12))) { return 9; }
     if (starts("arena_new") && !word(at(9))) { return 1; }
     if (starts("arena_alloc") && !word(at(11))) { return 2; }
     if (starts("arena_reset") && !word(at(11))) { return 3; }
@@ -59,7 +64,7 @@ fn borrow_origin(tree: i64, id: i64) -> i64 {
 
 fn check_slice(log: i64, tree: i64, arg: i64) -> i64 {
     let view = borrow_origin(tree,arg);
-    if (!view) { return 0; }
+    if (view <= 0) { return 0; }
     let owner = load64(log,view + 8);
     var event = bytes_len(log);
     while (event > view + 24) {
@@ -73,6 +78,19 @@ fn check_slice(log: i64, tree: i64, arg: i64) -> i64 {
         }
     }
     return view;
+}
+
+// Negative origins identify the lexical region binding. A direct return
+// or a write to an older binding would outlive that region's cleanup.
+fn check_escape(symbols: i64, tree: i64, root: i64, destination: i64) -> i64 {
+    let origin = borrow_origin(tree,root);
+    if (origin < 0 && destination < 0 - origin) {
+        let slot = 0 - origin;
+        diag_range(load64(tree,root + 8),load64(tree,root + 16));
+        diag_related(load64(symbols,slot + 8),load64(symbols,slot + 16));
+        fail("escaping region borrow");
+    }
+    return 0;
 }
 
 // Each write shadows the previous origin, including when a helper or
@@ -100,9 +118,19 @@ fn enter_loop(symbols: i64) -> i64 {
     return 0;
 }
 
+fn last_write(log: i64, begin: i64, end: i64, slot: i64) -> i64 {
+    var event = end;
+    while (event > begin) {
+        event = event - 24;
+        if (load64(log,event) == slot) { return event; }
+    }
+    return 0;
+}
+
 // Keep only resets of pre-existing owners and writes to outer bindings.
 // Park them under negative slots so the sibling cannot see their effects.
-// A write becomes an unknown origin, since fresh events in the arm expire.
+// Only the final write matters. Origins created inside the arm expire
+// during compaction, so references to those events must become unknown.
 fn park_arm(log: i64, mark: i64, begin: i64, scope: i64) -> i64 {
     var out = begin;
     var event = begin;
@@ -116,9 +144,10 @@ fn park_arm(log: i64, mark: i64, begin: i64, scope: i64) -> i64 {
             store64(log,out + 16,reset);
             out = out + 24;
         } else {
-            if (slot > 0 && slot < scope) {
+            if (slot > 0 && slot < scope && !last_write(log,event + 24,bytes_len(log),slot)) {
                 store64(log,out,0 - slot);
-                store64(log,out + 8,0);
+                if (owner < mark) { store64(log,out + 8,owner); }
+                else { store64(log,out + 8,0); }
                 store64(log,out + 16,0);
                 out = out + 24;
             }
@@ -127,6 +156,29 @@ fn park_arm(log: i64, mark: i64, begin: i64, scope: i64) -> i64 {
     }
     bytes_resize(log,out);
     return out;
+}
+
+// Both arms continue. Compare each second-arm write with the first arm,
+// consuming its counterpart. Unpaired writes must agree with the incoming
+// value, which local_origin still sees because both arms are parked.
+fn merge_writes(symbols: i64, mark: i64, split: i64) -> i64 {
+    let log = load64(symbols,8);
+    var event = bytes_len(log);
+    while (event > mark) {
+        event = event - 24;
+        let slot = load64(log,event);
+        if (slot < 0 && !load64(log,event + 16)) {
+            var other = 0;
+            if (event >= split) { other = last_write(log,mark,split,slot); }
+            var origin = 0;
+            if (other) {
+                origin = load64(log,other + 8);
+                store64(log,other,0);
+            } else { origin = local_origin(symbols,0 - slot); }
+            if (load64(log,event + 8) != origin) { store64(log,event + 8,0); }
+        }
+    }
+    return 0;
 }
 
 fn reset_in_arm(log: i64, begin: i64, end: i64, owner: i64) -> i64 {
@@ -138,7 +190,7 @@ fn reset_in_arm(log: i64, begin: i64, end: i64, owner: i64) -> i64 {
     return 0;
 }
 
-// On continuing edges intersect resets and union possible writes. Decide
+// Intersect resets and restore writes from continuing edges. Decide
 // which second-arm resets survive before compacting over the first arm.
 fn join_arms(log: i64, mark: i64, split: i64, yes: i64, no: i64) -> i64 {
     var event = split;
@@ -179,6 +231,8 @@ fn try_origin(symbols: i64, tree: i64, operand: i64) -> i64 {
     if (effect == 1) { return borrow_event(log,0,bytes_len(log),0); }
     let arg = load64(tree,call + 32);
     if (!arg) { return 0; }
+    if (effect == 7) { return borrow_origin(tree,arg); }
+    if (effect > 7) { return 0; }
     if (effect <= 3) {
         let owner = borrow_origin(tree,arg);
         if (!owner) { return 0; }

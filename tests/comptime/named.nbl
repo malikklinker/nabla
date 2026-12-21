@@ -1,0 +1,14 @@
+use dimensions;
+
+const Minimum = 9223372036854775807 + 1;
+const Unused = 42;
+fn capacity<T>() -> i64 := array_size(T, Count);
+const Padding = comptime(PairBytes - array_size(i64, Count));
+fn main() -> i64 {
+    decimal(Count); put(10);
+    decimal(PairBytes); put(10);
+    decimal(Minimum); put(10);
+    decimal(Padding); put(10);
+    decimal(capacity<i64>()); put(10);
+    return PairBytes - capacity<Pair>();
+}

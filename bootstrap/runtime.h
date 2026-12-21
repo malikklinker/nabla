@@ -139,6 +139,10 @@ static const struct {
     {"duplicate or shadowed name", "E011", "Choose a name that is unused in the current scope."},
     {"duplicate member", "E011", "Give each member a distinct name."},
     {"read during initialization", "E012", "Use a value defined before this initializer."},
+    {"cannot assign to constant", "E013", "Introduce a local `var` for values that change at runtime."},
+    {"opaque record representation", "E113", "Use the operations exported by the module that declares this record."},
+    {"escaping region borrow", "E112", "Keep this view inside the region or copy its bytes into longer-lived storage."},
+    {"invalid region protocol", "E111", "Import std.region and use a function that propagates ArenaError."},
     {"cannot assign to let", "E013", "Change `let` to `var` at the binding to allow reassignment."},
     {"runtime dependency in comptime", "E100", "Use literals, layout queries and pure integer operators, or evaluate this expression at runtime."},
     {"offset_of requires a record", "E101", "Pass a record type and one of its field names."},
@@ -265,6 +269,7 @@ static void diagnostic_json(const char *reason) {
     if (valid_range(related_start, related_end))
         fprintf(stderr, ",\"related\":{\"start\":%lld,\"end\":%lld,\"message\":\"%s\"}",
                 related_start, related_end,
+                !strcmp(reason, "escaping region borrow") ? "region declared here" :
                 !strcmp(reason, "stale arena borrow") ? "arena reset here" :
                 !strcmp(reason, "type mismatch") || !strcmp(reason, "unhandled result")
                     ? "parameter type declared here" : "first defined here");

@@ -1,5 +1,5 @@
 module scanner;
-use bytes;
+use std.bytes;
 
 fn next_token(offset: i64) -> i64 {
     var i = offset;

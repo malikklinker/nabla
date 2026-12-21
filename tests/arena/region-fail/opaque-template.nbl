@@ -1,0 +1,4 @@
+use std.region;
+fn inspect<T>(value: T) -> ByteSlice := value.marker;
+fn bypass(scope: Region) -> ByteSlice := inspect<Region>(scope);
+fn main() -> i64 := 0;

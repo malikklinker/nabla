@@ -1,0 +1,18 @@
+use arena;
+fn probe(flag: i64) -> ArenaError!i64 {
+    let pool = try arena_new(2);
+    let old = try arena_alloc(pool, 1, 1);
+    try arena_reset(pool);
+    let fresh = try arena_alloc(pool, 1, 1);
+    var selected = old;
+    if (flag) { selected = fresh; } else { selected = old; }
+    try slice_write(selected, 0, 65);
+    put(try slice_read(selected, 0));
+
+    // The new allocation is local to the arm. Its event is discarded.
+    selected = old;
+    if (flag) { selected = try arena_alloc(pool, 1, 1); }
+    else { return 1; }
+    return try slice_read(selected, 0);
+}
+fn main() -> i64 := match probe(1) { Ok(n) => n, Err(e) => 1 };

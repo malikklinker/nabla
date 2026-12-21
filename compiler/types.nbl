@@ -3,14 +3,16 @@ use symbols;
 
 // ID 0 denotes i64. Other IDs are offsets into a sequence of declarations
 // starting at byte 1. Each header holds source offset, member count and
-// enum flag. Each member holds source offset and field or payload type (-1 for nullary variants).
+// kind (record 0, enum 1, result 2, alias 3, opaque record 4 + file end). Each member holds source offset and field or payload type (-1 for nullary variants).
 fn member_count(types: i64, id: i64) -> i64 {
     if (!id) { return 0; }
     return load64(types,id + 8);
 }
 
 fn variant_count(types: i64, id: i64) -> i64 {
-    if (id && load64(types,id + 16)) { return member_count(types,id); }
+    if (!id) { return 0; }
+    let kind = load64(types,id + 16);
+    if (kind == 1 || kind == 2) { return member_count(types,id); }
     return 0;
 }
 
@@ -21,6 +23,19 @@ fn field_type(types: i64, id: i64, index: i64) -> i64 {
 fn type_start(types: i64, id: i64) -> i64 {
     if (!id) { return 0 - 1; }
     return load64(types,id);
+}
+
+// Check the expression's source location, including during generic replay.
+// The current driver module can differ from the template's defining file.
+fn require_representation(types: i64, id: i64, start: i64, end: i64) -> i64 {
+    if (!id) { return 0; }
+    let kind = load64(types,id + 16);
+    if (kind >= 4 && (start < type_start(types,id) || start >= kind - 4)) {
+        diag_range(start,end);
+        diag_related(type_start(types,id),word_end(type_start(types,id)));
+        fail("opaque record representation");
+    }
+    return 0;
 }
 
 fn member_start(types: i64, id: i64, index: i64) -> i64 {
@@ -144,10 +159,10 @@ fn member_index(types: i64, id: i64) -> i64 {
     return index;
 }
 
-fn type_decl(symbols: i64, types: i64, is_enum: i64) -> i64 {
+fn type_decl(symbols: i64, types: i64, is_enum: i64, opaque: i64) -> i64 {
     let start = cursor();
     bind_name(symbols,250);
-    if (!is_enum && take(61)) {
+    if (!opaque && !is_enum && take(61)) {
         let target = read_type(types);
         require(59);
         if (!bytes_len(types)) { bytes_resize(types,1); }
@@ -165,7 +180,11 @@ fn type_decl(symbols: i64, types: i64, is_enum: i64) -> i64 {
     bytes_resize(types,id + 24);
     // Hide this declaration from read_type until all fields have types.
     store64(types,id,0 - 1);
-    store64(types,id + 16,is_enum);
+    if (opaque) {
+        var limit = cursor();
+        while (source_byte(limit) >= 0 && source_byte(limit) != 12) { limit = limit + 1; }
+        store64(types,id + 16,4 + limit);
+    } else { store64(types,id + 16,is_enum); }
     emit("typedef struct { ");
     if (is_enum) { emit("I tag; "); }
     var has_union = 0;
