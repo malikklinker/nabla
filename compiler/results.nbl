@@ -31,17 +31,6 @@ fn result_type(types: i64, error_type: i64, success: i64) -> i64 {
     return id;
 }
 
-fn output_type(types: i64) -> i64 {
-    let start = cursor();
-    let first = read_type(types);
-    if (!take(33)) { return first; }
-    if (!variant_count(types,first)) {
-        diag_range(start,cursor() - 1);
-        fail("error type must be an enum");
-    }
-    let success = read_type(types);
-    return result_type(types,first,success);
-}
 
 fn result_pattern() -> i64 {
     if (starts("Ok") && !word(at(2))) { advance(2); return 0; }

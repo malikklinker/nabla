@@ -1,0 +1,12 @@
+type Item { code: i64 }
+fn map<T>(x: T, f: (T) -> T) -> T := f(x);
+
+fn main() -> i64 {
+    let bias = 2;
+    let delta = Item(3);
+    put(map<i64>(60, |n| n + bias + delta.code));
+    let item = map<Item>(Item(61), |v| Item(v.code + delta.code + bias));
+    put(item.code);
+    put(map<i64>(32, |outer| map<i64>(delta.code, |inner| outer * bias + inner)));
+    return 0;
+}

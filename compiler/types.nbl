@@ -40,7 +40,7 @@ fn find_type(types: i64) -> i64 {
     var id = 1;
     while (id < bytes_len(types)) {
         let start = load64(types,id);
-        if (start < 0) { return 0; }
+        if (start < 0 || (start >= cursor() && load64(types,id + 16) != 2)) { return 0; }
         if (load64(types,id + 16) != 2 && matches_identifier(start)) { return id; }
         id = id + 24 + member_count(types,id) * 16;
     }

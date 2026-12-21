@@ -2,6 +2,9 @@ module symbols;
 use scanner;
 
 fn intrinsic() -> i64 {
+    if (starts("stage") && !word(at(5))) { return 1; }
+    if (starts("seek") && !word(at(4))) { return 1; }
+    if (starts("diag_instance") && !word(at(13))) { return 2; }
     if (!letter(at(0))) { fail("expected name"); }
     if (starts("diag_range") && !word(at(10))) { return 2; }
     if (starts("diag_related") && !word(at(12))) { return 2; }
@@ -30,7 +33,11 @@ fn intrinsic() -> i64 {
     return 255;
 }
 
-// Header (types, signatures, cleanup stack, result type, first unused local start/end/type), then fixed-size records:
+// Header offsets in bytes:
+// 0 types, 8 signatures, 16 cleanup, 24 return type, 32..48 first unused binding,
+// 56 specialization queue, 64 formal spelling, 72 concrete type, 80 registry,
+// 88 chosen implementation, 96 combine alias, 104 innermost callback binder.
+// Each following 40-byte record contains
 // kind, identifier start/end, nominal type ID, signature offset or local read flag.
 // Function arities 0..250, text builtin 251, pending initialization
 // 252, immutable 253, assignable 254, missing 255. Types also use 250
@@ -42,12 +49,13 @@ fn after_name() -> i64 {
 }
 
 fn named_entry(symbols: i64) -> i64 {
+    if (load64(symbols,96) && starts("combine") && !word(at(7))) { return load64(symbols,96); }
     let size = after_name() - cursor();
     var slot = bytes_len(symbols);
-    while (slot > 56) {
+    while (slot > 112) {
         slot = slot - 40;
         let start = load64(symbols,slot + 8);
-        if (load64(symbols,slot + 16) - start == size) {
+        if (slot != load64(symbols,96) && load64(symbols,slot + 16) - start == size) {
             var i = 0;
             while (i < size && source_byte(start + i) == at(i)) { i = i + 1; }
             if (i == size) { return slot; }
@@ -115,12 +123,12 @@ fn suggest_name(symbols: i64, size: i64) -> i64 {
     let call = at(next) == 40;
     var candidate = 0;
     var slot = bytes_len(symbols);
-    while (slot > 56) {
+    while (slot > 112) {
         slot = slot - 40;
         let kind = load64(symbols,slot);
         let start = load64(symbols,slot + 8);
         let length = load64(symbols,slot + 16) - start;
-        if (kind != 252 && ((kind <= 250) == call || (kind == 250 && at(next) == 46)) &&
+        if (slot != load64(symbols,96) && kind != 252 && ((kind <= 250) == call || (kind == 250 && at(next) == 46)) &&
             one_edit(start,length,size)) {
             if (candidate) { return 0; }
             candidate = slot;

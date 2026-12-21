@@ -1,11 +1,15 @@
 (* Executable bootstrap subset. Terminals are case sensitive. *)
 program    = [ "module", name, ";" ], { "use", name, { ".", name }, ";" },
-             { record | enumeration | function } ;
+             { record | enumeration | function | implementation | forwarding } ;
 record     = "type", name, "{", param, { ",", param }, [ "," ], "}" ;
 enumeration = "enum", name, "{", variant, { ",", variant }, [ "," ], "}" ;
 variant    = name, [ "(", typename, ")" ] ;
 typename   = "i64" | name ;
-function   = "fn", name, "(", [ param, { ",", param } ], ")", "->", [ name, "!" ], typename,
+implementation = "impl", "Binary", "<", typename, ">", "using", name, ";" ;
+generic    = "<", name, [ ":", "Binary" ], ">" ;
+forwarding = "fn", name, "<", name, ">", "(", param, ",", name, ":", "(", name, ")",
+             "->", name, ")", "->", name, ":=", name, "(", name, ")", ";" ;
+function   = "fn", name, [ generic ], "(", [ param, { ",", param } ], ")", "->", [ name, "!" ], typename,
              ( block | ":=", expression, ";" ) ;
 param      = name, ":", typename ;
 block      = "{", { statement }, "}" ;
@@ -28,7 +32,8 @@ match      = "match", expression, "{", arm, { ",", arm }, [ "," ], "}" ;
 constructor = name, ".", name, [ "(", expression, ")" ] ;
 arm        = ( name, ".", name, [ "(", name, ")" ]
              | ( "Ok" | "Err" ), "(", name, ")" ), "=>", expression ;
-call       = name, "(", [ expression, { ",", expression } ], ")"
+call       = name, [ "<", typename, [ "using", name ], ">" ], "(",
+             [ expression, { ",", expression | ",", "|", name, "|", expression } ], ")"
            | ("starts" | "emit" | "fail"), "(", text, ")" ;
 name       = letter, { letter | digit } ;
 letter     = ? ASCII letter or underscore ? ;

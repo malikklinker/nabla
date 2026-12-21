@@ -1,0 +1,21 @@
+fn mark(n: i64) -> i64 {
+    put(n);
+    return n;
+}
+
+fn first<T>(x: T, y: T) -> T {
+    emit("}");
+    return x;
+}
+
+fn release<T>(value: T, code: i64) -> T {
+    put(code);
+    return value;
+}
+
+fn main() -> i64 {
+    defer release<i64>(mark(65), 70);
+    put(first<i64>(mark(66), mark(67)));
+    if (0 && first<i64>(mark(88), mark(89))) { return 1; }
+    return mark(69) - 69;
+}

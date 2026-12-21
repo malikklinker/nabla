@@ -37,7 +37,7 @@ On a successful check, the server caches compiler expression spans for the curre
 
 After a successful frontend check, use `textDocument/definition` on a function call, a type name (including either side of a typed error return), a qualified enum variant or a use of a match payload binding. For example, in `Fault.Bad(x) => x`, selecting `Bad` opens its enum declaration and selecting the final `x` opens the binding for that arm. This also works inside nested matches and for bindings introduced by `Ok` and `Err`.
 
-Navigation scans the checked source snapshots in declaration order. It relies on the compiler rejecting shadowing of live declarations. A check failure disables navigation until the next successful check. Record fields, ordinary locals, parameters and implicit result constructors have no targets yet.
+Navigation scans the checked source snapshots in declaration order. It relies on the compiler rejecting shadowing of live declarations. A check failure disables navigation until the next successful check. Function parameters and generic type parameters remain visible through the function body. Local bindings end at their closing brace. In `map<i64>(x, |value| value + bias)`, the use of `value` links to its closure parameter and `bias` links to its enclosing binding. In `identity<Box>(value)`, each name opens its own declaration, including imported declarations. Record fields and implicit result constructors have no targets yet.
 
 ## Extending the server
 

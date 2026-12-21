@@ -1,5 +1,5 @@
 module main;
-use statements;
+use callbacks;
 
 fn read_function(symbols: i64, tree: i64) -> i64 {
     let types = load64(symbols,0);
@@ -9,6 +9,13 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
     let scope = bytes_len(symbols);
     let signature = bytes_len(signatures);
     store64(symbols,slot + 32,signature);
+    let formal = type_parameter(symbols);
+    if (formal && entrypoint) { fail("invalid type parameter"); }
+    store64(symbols,64,spelling(formal));
+    store64(symbols,72,0 - 1);
+    bytes_resize(signatures,signature + 32);
+    store64(signatures,signature,formal);
+    var callback = 0;
     var count = 0;
     require(40);
     var more = at(0) != 41;
@@ -16,13 +23,20 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
         let param = bind_name(symbols,254);
         require(58);
         let annotation = cursor();
-        let param_type = read_type(types);
+        var param_type = 0;
+        if (at(0) == 40) {
+            if (count != 1 || formal <= 0 || symbol_type(symbols,scope) >= 0) {
+                fail("expected immediate callback");
+            }
+            callback = 1;
+            param_type = callback_type(symbols);
+        } else { param_type = argument_type(symbols); }
         store64(symbols,param + 24,param_type);
         count = count + 1;
         if (count > 250) { fail("too many parameters"); }
-        bytes_resize(signatures,signature + count * 16);
-        store64(signatures,signature + count * 16 - 16,param_type);
-        store64(signatures,signature + count * 16 - 8,annotation);
+        bytes_resize(signatures,signature + 32 + count * 16);
+        store64(signatures,signature + 32 + count * 16 - 16,param_type);
+        store64(signatures,signature + 32 + count * 16 - 8,annotation);
         more = take(44);
     }
     require(41);
@@ -30,63 +44,78 @@ fn read_function(symbols: i64, tree: i64) -> i64 {
     if (entrypoint && count != 0) { fail("main takes no arguments"); }
     if (!starts("->")) { fail("expected return type"); }
     advance(2);
-    let result = output_type(types);
-    store64(symbols,24,result);
+    let start = cursor();
+    var result = argument_type(symbols);
+    if (take(33)) {
+        if (result < 0 || !variant_count(types,result)) {
+            diag_range(start,cursor() - 1);
+            fail("error type must be an enum");
+        }
+        let success = argument_type(symbols);
+        if (formal) {
+            store64(signatures,signature + 16,result);
+            result = success;
+        } else { result = result_type(types,result,success); }
+    }
     if (entrypoint && result) { fail("main must return i64"); }
     store64(symbols,slot + 24,result);
-
-    emit_type(types,result);
-    emit(" ");
-    emit_name(symbols,slot);
-    emit("(");
-    if (!count) { emit("void"); }
-    var i = 0;
-    while (i < count) {
-        let arg = scope + i * 40;
-        if (i) { emit(", "); }
-        emit_type(types,symbol_type(symbols,arg));
-        emit(" ");
-        emit_name(symbols,arg);
-        i = i + 1;
+    store64(symbols,64,0);
+    if (callback) {
+        if (count != 2 || result >= 0 || load64(signatures,signature + 16)) {
+            fail("expected immediate callback");
+        }
+        store64(signatures,signature + 8,0 - 1);
+        callback_body(symbols,scope);
+        bytes_resize(symbols,scope);
+        return 0;
     }
-    emit(") ");
-    if (starts(":=")) {
-        advance(2);
-        emit("{ ");
-        exit_value(symbols,tree,result,0);
-        require(59);
-        emit("; }");
-        put(10);
-    } else { block(symbols,tree,result,0); }
+    if (formal) {
+        let saved = bytes_len(signatures);
+        bytes_resize(signatures,saved + count * 40);
+        store64(signatures,signature + 8,cursor());
+        store64(signatures,signature + 24,saved);
+        copy_words(signatures,saved,symbols,scope,count * 40);
+        let work = load64(symbols,56);
+        if (!bytes_len(work)) { bytes_resize(work,1); }
+        skip_template();
+    } else { function_body(symbols,tree,slot,result,0); }
     bytes_resize(symbols,scope);
     return entrypoint;
 }
 
 fn main() -> i64 {
-    let symbols = bytes_new(56);
+    let symbols = bytes_new(112);
     let tree = bytes_new(8);
     let types = bytes_new(0);
     store64(symbols,0,types);
     store64(symbols,8,bytes_new(0));
     store64(symbols,16,bytes_new(0));
+    store64(symbols,56,bytes_new(0));
+    store64(symbols,80,bytes_new(0));
     var found = 0;
     skip();
     while (at(0) >= 0) {
         // A file boundary is valid only between complete declarations.
-        if (at(0) == 12) { advance(1); }
-        else {
-            let is_enum = starts("enum") && !word(at(4));
-            if (is_enum || (starts("type") && !word(at(4)))) {
-                advance(4);
-                type_decl(symbols,types,is_enum);
-            } else {
-                if (!starts("fn") || word(at(2))) { fail("expected fn"); }
-                advance(2);
-                if (read_function(symbols,tree)) { found = 1; }
+        if (starts("impl") && !word(at(4))) {
+            advance(4);
+            register_binary(symbols);
+        } else {
+            if (at(0) == 12) { advance(1); }
+            else {
+                let is_enum = starts("enum") && !word(at(4));
+                if (is_enum || (starts("type") && !word(at(4)))) {
+                    advance(4);
+                    type_decl(symbols,types,is_enum);
+                } else {
+                    if (!starts("fn") || word(at(2))) { fail("expected fn"); }
+                    advance(2);
+                    if (read_function(symbols,tree)) { found = 1; }
+                }
             }
         }
     }
     if (!found && !library_mode()) { fail("missing main"); }
+    instantiate(symbols,tree);
     if (load64(symbols,40)) {
         diag_range(load64(symbols,32),load64(symbols,40));
         if (is_result(types,load64(symbols,48))) { fail("unhandled result"); }
