@@ -25,8 +25,12 @@ The server negotiates full text synchronization and publishes versioned diagnost
 
 GitHub Linguist reads `.gitattributes` to highlight Nabla as Rust. Local editors manage highlighting separately. VS Code can use `"files.associations": {"*.nbl": "rust"}` for temporary coloring, though this may activate Rust tooling. A client for the Nabla server should select files by extension if using that association.
 
+## Expand selection
+
+On a successful check, the server caches compiler expression spans for the current document version. In a client supporting `textDocument/selectionRange`, expand the selection at 2 in `1 + 2 * 3` to select 2, then the product, then the sum. Edits with errors and document close invalidate the cached tree. Positions outside expressions return a collapsed range.
+
 ## Extending the server
 
-Keep language knowledge in the compiler. The adapter in `diagnose` currently reads the frontend's byte offset, converts it to UTF-16 and marks one character. Replace the adapter with structured spans when available. Use compiler symbol information for future hover, navigation and proof goals. Avoid maintaining a separate grammar in Python.
+Keep language knowledge in the compiler. The adapter in `analyze` currently reads the frontend's byte offset, converts it to UTF-16 and marks one character. The compiler sends parent-first span records over stderr when NABLA_REPORT_SPANS is set. Diagnostic ranges still use the cursor. Use compiler symbol information for future hover, navigation and proof goals. Avoid maintaining a separate grammar in Python.
 
 Run `./nabla test` to exercise a framed session with the actual compiler. When adding features, extend `test_server.py` before advertising new capabilities.
