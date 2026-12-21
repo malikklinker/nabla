@@ -1,0 +1,6 @@
+decimal E001 byte 20: leading zero
+delimiter E001 byte 28: expected delimiter
+range E001 byte 38: integer exceeds i64
+text E001 byte 33: invalid text
+token E001 byte 26: expected name
+type E001 byte 13: expected i64

@@ -1,0 +1,233 @@
+// Nabla seed compiler. Read stdin, stream C to stdout.
+// at(0) is the next byte, at(1) is one byte of lookahead.
+fn digit(c: i64) -> i64 {
+    return c >= 48 && c <= 57;
+}
+
+fn letter(c: i64) -> i64 {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn word(c: i64) -> i64 {
+    return letter(c) || digit(c);
+}
+
+fn skip() -> i64 {
+    while (at(0) == 32 || at(0) == 9 || at(0) == 10 || at(0) == 13 || starts("//")) {
+        if (starts("//")) {
+            while (at(0) >= 0 && at(0) != 10) { step(); }
+        } else { step(); }
+    }
+    return 0;
+}
+
+fn advance(count: i64) -> i64 {
+    var i = 0;
+    while (i < count) {
+        step();
+        i = i + 1;
+    }
+    return skip();
+}
+
+fn take(c: i64) -> i64 {
+    if (at(0) != c) { return 0; }
+    advance(1);
+    return 1;
+}
+
+fn require(c: i64) -> i64 {
+    if (!take(c)) { fail("expected delimiter"); }
+    return 0;
+}
+
+fn name() -> i64 {
+    if (!letter(at(0))) { fail("expected name"); }
+    emit("n_");
+    while (word(at(0))) {
+        put(at(0));
+        step();
+    }
+    return skip();
+}
+
+fn integer() -> i64 {
+    if (at(0) == 48 && digit(at(1))) { fail("leading zero"); }
+    var value = 0;
+    while (digit(at(0))) {
+        let d = at(0) - 48;
+        if (value > 922337203685477580 || (value == 922337203685477580 && d > 7)) {
+            fail("integer exceeds i64");
+        }
+        value = value * 10 + d;
+        put(at(0));
+        step();
+    }
+    emit("LL");
+    return skip();
+}
+
+fn text_arg() -> i64 {
+    require(40);
+    if (at(0) != 34) { fail("expected text literal"); }
+    put(34);
+    step();
+    while (at(0) != 34) {
+        if (at(0) < 32 || at(0) > 126 || at(0) == 92) { fail("invalid text"); }
+        put(at(0));
+        step();
+    }
+    put(34);
+    advance(1);
+    return require(41);
+}
+
+fn expression() -> i64 {
+    var more = 1;
+    while (more) {
+        while (take(33)) { emit("! "); }
+        if (take(40)) {
+            emit("(");
+            expression();
+            require(41);
+            emit(")");
+        } else {
+            if (digit(at(0))) {
+                integer();
+            } else {
+                let text = (starts("starts") && !word(at(6))) ||
+                           (starts("emit") && !word(at(4))) ||
+                           (starts("fail") && !word(at(4)));
+                name();
+                if (text) {
+                    emit("(");
+                    text_arg();
+                    emit(")");
+                } else {
+                    if (take(40)) {
+                        emit("(");
+                        if (!take(41)) {
+                            expression();
+                            while (take(44)) {
+                                emit(",");
+                                expression();
+                            }
+                            require(41);
+                        }
+                        emit(")");
+                    }
+                }
+            }
+        }
+        if (starts("==") || starts("!=") || starts("<=") || starts(">=") ||
+            starts("&&") || starts("||")) {
+            put(at(0));
+            put(at(1));
+            advance(2);
+        } else {
+            let c = at(0);
+            if (c == 43 || c == 45 || c == 42 || c == 60 || c == 62) {
+                put(c);
+                advance(1);
+            } else { more = 0; }
+        }
+        emit(" ");
+    }
+    return 0;
+}
+
+fn block() -> i64 {
+    require(123);
+    emit("{");
+    put(10);
+    while (!take(125)) {
+        let loop = starts("while") && !word(at(5));
+        if (loop || (starts("if") && !word(at(2)))) {
+            if (loop) { emit("while("); advance(5); }
+            else { emit("if("); advance(2); }
+            require(40);
+            expression();
+            require(41);
+            emit(")");
+            block();
+            if (!loop && starts("else") && !word(at(4))) {
+                advance(4);
+                emit("else ");
+                block();
+            }
+        } else {
+            let immutable = starts("let") && !word(at(3));
+            if (immutable || (starts("var") && !word(at(3)))) {
+                advance(3);
+                if (immutable) { emit("const "); }
+                emit("I ");
+                name();
+                require(61);
+                emit(" = ");
+                expression();
+            } else {
+                if (starts("return") && !word(at(6))) {
+                    advance(6);
+                    emit("return ");
+                    expression();
+                } else {
+                    if (!letter(at(0))) { fail("expected statement"); }
+                    expression();
+                    if (take(61)) {
+                        emit(" = ");
+                        expression();
+                    }
+                }
+            }
+            require(59);
+            emit(";");
+            put(10);
+        }
+    }
+    emit("}");
+    return put(10);
+}
+
+fn scalar() -> i64 {
+    if (!starts("i64") || word(at(3))) { fail("expected i64"); }
+    return advance(3);
+}
+
+fn main() -> i64 {
+    skip();
+    while (at(0) >= 0) {
+        if (!starts("fn") || word(at(2))) { fail("expected fn"); }
+        advance(2);
+        emit("I ");
+        name();
+        require(40);
+        emit("(");
+        if (take(41)) {
+            emit("void");
+        } else {
+            var another = 1;
+            while (another) {
+                emit("I ");
+                name();
+                require(58);
+                scalar();
+                another = take(44);
+                if (another) { emit(", "); }
+            }
+            require(41);
+        }
+        if (!starts("->")) { fail("expected return type"); }
+        advance(2);
+        scalar();
+        emit(") ");
+        if (starts(":=")) {
+            advance(2);
+            emit("{ return ");
+            expression();
+            require(59);
+            emit("; }");
+            put(10);
+        } else { block(); }
+    }
+    return 0;
+}
