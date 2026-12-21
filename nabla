@@ -94,6 +94,8 @@ case "${1:-}" in
         source tests/storage/check.sh
         source tests/arena/check.sh
         source tests/vector/check.sh
+        source tests/map/check.sh
+        source tests/words/check.sh
         source tests/text/check.sh
         source tests/interner/check.sh
         source tests/names/check.sh

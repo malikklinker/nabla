@@ -1,0 +1,38 @@
+use std.map;
+use std.words;
+
+// Map sparse sensor IDs to positions in a compact array of readings.
+fn sensor_index() -> MapError!I64Map {
+    let ids = try map_new(2);
+    try map_put(ids, 103, 0);
+    try map_put(ids, 9007, 1);
+    return ids;
+}
+
+fn readings() -> ArenaError!I64Slice {
+    let pool = try arena_new(size_of(i64, 2));
+    let data = try words_alloc(pool, 2);
+    try words_set(data, 0, 17);
+    try words_set(data, 1, 42);
+    return data;
+}
+
+fn lookup(ids: I64Map, data: I64Slice, sensor: i64) -> i64 {
+    return match map_get(ids, sensor) {
+        Ok(index) => match words_get(data, index) {
+            Ok(value) => decimal(value),
+            Err(storage_error) => 2
+        },
+        Err(map_error) => 1
+    };
+}
+
+fn main() -> i64 {
+    return match sensor_index() {
+        Ok(ids) => match readings() {
+            Ok(data) => lookup(ids, data, 9007),
+            Err(storage_error) => 2
+        },
+        Err(map_error) => 1
+    };
+}

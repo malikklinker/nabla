@@ -1,5 +1,6 @@
 module evidence;
 use results;
+use signatures;
 
 // Signatures and registrations are both append-only. The first word
 // of the signature buffer links to the oldest registration, or zero.
@@ -24,9 +25,9 @@ fn register_binary(symbols: i64) -> i64 {
     let signatures = signature_table(symbols);
     let signature = symbol_detail(symbols,slot);
     if (symbol_kind(symbols,slot) != 2 || symbol_type(symbols,slot) != concrete ||
-        load64(signatures,signature) || load64(signatures,signature + 16) ||
-        load64(signatures,signature + 32) != concrete ||
-        load64(signatures,signature + 48) != concrete) {
+        signature_formal(signatures,signature) || signature_error(signatures,signature) ||
+        parameter_at(signatures,signature,0).declared != concrete ||
+        parameter_at(signatures,signature,1).declared != concrete) {
         diag_range(start,end);
         diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
         fail("wrong Binary implementation signature");

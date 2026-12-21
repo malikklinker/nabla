@@ -15,13 +15,14 @@ type CompilerTables {
     types: i64, signatures: i64, cleanup: i64, instances: i64, names: i64
 }
 
+type TreeHeader { types: i64, symbols: i64 }
 type CompilerState { symbols: i64, tree: i64, tables: CompilerTables }
 
 // Allocate once. Instantiation copies the header, sharing these handles
 // while keeping a private stack of name bindings for each template.
 fn new_compiler() -> CompilerState {
     let symbols = bytes_new(size_of(SymbolHeader));
-    let tree = bytes_new(8);
+    let tree = bytes_new(size_of(TreeHeader));
     // The signature buffer begins with the Binary registration list head.
     let tables = CompilerTables(bytes_new(0), bytes_new(size_of(i64)), bytes_new(0), bytes_new(0), names_new());
     store64(symbols,offset_of(SymbolHeader, types),tables.types);

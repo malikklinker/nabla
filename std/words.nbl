@@ -1,0 +1,47 @@
+module words;
+use arena;
+
+// Element count is explicit because the bootstrap has no division.
+type I64Slice { bytes: ByteSlice, length: i64 }
+
+fn words_alloc(pool: Arena, count: i64) -> ArenaError!I64Slice {
+    if (count < 0) { fail ArenaError.InvalidLayout; }
+    // The hosted arena holds at most 1048568 payload bytes. Bound before scaling.
+    if (count > 131071) { fail ArenaError.Exhausted; }
+    let data = try arena_alloc(pool, count * 8, 8);
+    return I64Slice(data, count);
+}
+
+fn words_len(view: I64Slice) -> ArenaError!i64 {
+    let offset = try slice_check(view.bytes, 0, view.bytes.length);
+    if (view.length < 0 || view.length > 131071 ||
+        view.length * 8 != view.bytes.length || arena_floor(offset, 8) != offset) {
+        fail ArenaError.InvalidLayout;
+    }
+    return view.length;
+}
+
+fn words_subslice(view: I64Slice, start: i64, count: i64) -> ArenaError!I64Slice {
+    let length = try words_len(view);
+    if (start < 0 || count < 0 || count > length - start) { fail ArenaError.Bounds; }
+    let data = try subslice(view.bytes, start * 8, count * 8);
+    return I64Slice(data, count);
+}
+
+// A checked byte view spans exactly length words. Only scale a valid index.
+// The raw host buffer starts with the arena's eight-byte generation counter.
+fn words_offset(view: I64Slice, index: i64) -> ArenaError!i64 {
+    let length = try words_len(view);
+    if (index < 0 || index >= length) { fail ArenaError.Bounds; }
+    return 8 + view.bytes.offset + index * 8;
+}
+
+fn words_get(view: I64Slice, index: i64) -> ArenaError!i64 {
+    let offset = try words_offset(view, index);
+    return load64(view.bytes.owner.storage, offset);
+}
+
+fn words_set(view: I64Slice, index: i64, value: i64) -> ArenaError!i64 {
+    let offset = try words_offset(view, index);
+    return store64(view.bytes.owner.storage, offset, value);
+}
