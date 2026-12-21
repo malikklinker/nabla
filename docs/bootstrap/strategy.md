@@ -50,6 +50,6 @@ host. The two builds share ancestry and can share bugs.
   byte counts. `compiler/declarations.nbl` folds module constants.
   The Rust seed still accepts only the implementation subset.
 - Run `bash tests/check.sh`, `./nabla test` and `./nabla bootstrap --previous`.
-  Next, track an allocation created on the only continuing arm of an if.
-  A later reset should invalidate it. A fresh allocation after that reset
-  must remain valid.
+  Next, compare two continuing arms that allocate different views of the
+  same arena with a pair that allocate from distinct arenas. After resetting
+  one arena, only the first case has a definitely stale view.

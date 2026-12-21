@@ -9,7 +9,7 @@ fn probe(flag: i64) -> ArenaError!i64 {
     try slice_write(selected, 0, 65);
     put(try slice_read(selected, 0));
 
-    // The new allocation is local to the arm. Its event is discarded.
+    // The only continuing arm replaces the stale origin with a fresh one.
     selected = old;
     if (flag) { selected = try arena_alloc(pool, 1, 1); }
     else { return 1; }

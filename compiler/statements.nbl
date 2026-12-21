@@ -111,8 +111,7 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64) -> i64 {
             let exits = block(symbols,tree,result,depth + 1);
             if (exits) { exits_all = 1; } else { unwind(stack,cleanup); }
             bytes_resize(stack,cleanup);
-            park_arm(log,branch,branch,outer);
-            join_arms(log,branch,bytes_len(log),0,1);
+            leave_scope(log,branch,outer);
             check_reads(symbols,outer);
             bytes_resize(symbols,outer);
             emit("}");
@@ -131,16 +130,24 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64) -> i64 {
                 if (loop) { bytes_resize(log,branch); }
                 else {
                     let outer = bytes_len(symbols);
-                    let split = park_arm(log,branch,branch,outer);
+                    if (yes) { bytes_resize(log,branch); }
+                    let split = bytes_len(log);
+                    toggle_arm(log,branch,split);
                     var no = 0;
                     if (starts("else") && !word(at(4))) {
                         advance(4);
                         emit("else ");
                         no = block(symbols,tree,result,depth + 1);
-                        park_arm(log,branch,split,outer);
+                        if (no) { bytes_resize(log,split); }
                     }
-                    if (!yes && !no) { merge_writes(symbols,branch,split); }
-                    join_arms(log,branch,split,yes,no);
+                    toggle_arm(log,branch,split);
+                    if (yes || no) { leave_scope(log,branch,outer); }
+                    else {
+                        park_range(log,branch,branch,split,outer);
+                        park_range(log,branch,split,bytes_len(log),outer);
+                        merge_writes(symbols,branch,split);
+                        join_arms(log,branch,split,0,0);
+                    }
                     if (yes && no) { exits_all = 1; }
                 }
             } else {

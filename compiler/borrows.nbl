@@ -127,35 +127,52 @@ fn last_write(log: i64, begin: i64, end: i64, slot: i64) -> i64 {
     return 0;
 }
 
-// Keep only resets of pre-existing owners and writes to outer bindings.
-// Park them under negative slots so the sibling cannot see their effects.
-// Only the final write matters. Origins created inside the arm expire
-// during compaction, so references to those events must become unknown.
-fn park_arm(log: i64, mark: i64, begin: i64, scope: i64) -> i64 {
-    var out = begin;
+// Hide a complete arm until we know whether its sibling continues.
+// Reversing this encoding keeps all origin offsets stable, including
+// allocations and resets created inside the only surviving arm.
+fn toggle_arm(log: i64, begin: i64, end: i64) -> i64 {
+    var event = begin;
+    while (event < end) {
+        store64(log,event,0 - 1 - load64(log,event));
+        event = event + 24;
+    }
+    return 0;
+}
+
+// On a single continuing edge keep the event order but unlink bindings
+// whose stack slots can be reused by a subsequent declaration.
+fn leave_scope(log: i64, begin: i64, scope: i64) -> i64 {
     var event = begin;
     while (event < bytes_len(log)) {
+        if (load64(log,event) >= scope) { store64(log,event,0); }
+        event = event + 24;
+    }
+    return 0;
+}
+
+// A two-way join can keep only pre-existing identities. Park the final
+// write to each outer binding and every reset of a pre-existing owner.
+// Leave holes for join_arms to compact after it compares the two ranges.
+fn park_range(log: i64, mark: i64, begin: i64, end: i64, scope: i64) -> i64 {
+    var event = begin;
+    while (event < end) {
         let slot = load64(log,event);
         let owner = load64(log,event + 8);
         let reset = load64(log,event + 16);
         if (reset && owner < mark) {
-            store64(log,out,0 - 1);
-            store64(log,out + 8,owner);
-            store64(log,out + 16,reset);
-            out = out + 24;
+            store64(log,event,0 - 1);
         } else {
-            if (slot > 0 && slot < scope && !last_write(log,event + 24,bytes_len(log),slot)) {
-                store64(log,out,0 - slot);
-                if (owner < mark) { store64(log,out + 8,owner); }
-                else { store64(log,out + 8,0); }
-                store64(log,out + 16,0);
-                out = out + 24;
+            if (slot > 0 && slot < scope && !last_write(log,event + 24,end,slot)) {
+                store64(log,event,0 - slot);
+                if (owner >= mark) { store64(log,event + 8,0); }
+            } else {
+                store64(log,event,0);
+                store64(log,event + 16,0);
             }
         }
         event = event + 24;
     }
-    bytes_resize(log,out);
-    return out;
+    return 0;
 }
 
 // Both arms continue. Compare each second-arm write with the first arm,

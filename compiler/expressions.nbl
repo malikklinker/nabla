@@ -136,10 +136,10 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
             let value = parse(symbols,tree,1,depth + 1);
             // Keep the intersection of prior arms hidden from the next
             // arm. Only a successful reset in every arm survives the match.
-            park_arm(log,branch,mark,scope);
+            park_range(log,branch,mark,bytes_len(log),scope);
             if (arms) {
                 join_arms(log,branch,mark,0,0);
-                park_arm(log,branch,branch,scope);
+                park_range(log,branch,branch,bytes_len(log),scope);
             }
             bytes_resize(symbols,scope);
             if (!arms) { store64(tree,left + 56,expr_type(tree,value)); }
