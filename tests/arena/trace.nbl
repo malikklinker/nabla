@@ -1,0 +1,99 @@
+use arena;
+
+// Exit codes 101 through 106 identify unexpected failures propagated by try.
+fn error_number(reason: ArenaError) -> i64 {
+    return match reason {
+        ArenaError.InvalidLayout => 1,
+        ArenaError.Exhausted => 2,
+        ArenaError.Stale => 3,
+        ArenaError.Bounds => 4,
+        ArenaError.InvalidByte => 5,
+        ArenaError.Retired => 6
+    };
+}
+
+fn check_bounds(view: ByteSlice) -> i64 {
+    let limit = 9223372036854775807;
+    let past = match slice_read(view, view.length) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (past != error_number(ArenaError.Bounds)) { return 11; }
+    let huge = match slice_write(view, limit, 1) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (huge != error_number(ArenaError.Bounds)) { return 12; }
+    let wrap = match subslice(view, 1, limit) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (wrap != error_number(ArenaError.Bounds)) { return 13; }
+    let byte = match slice_write(view, 0, 256) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (byte != error_number(ArenaError.InvalidByte)) { return 14; }
+    return 0;
+}
+
+fn check_stale(view: ByteSlice) -> i64 {
+    let stale = error_number(ArenaError.Stale);
+    let read = match slice_read(view, 0) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (read != stale) { return 1; }
+    let write = match slice_write(view, 0, 99) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (write != stale) { return 2; }
+    let child = match subslice(view, 0, 1) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (child != stale) { return 3; }
+    return 0;
+}
+
+fn trace() -> ArenaError!i64 {
+    let first = try arena_new(8);
+    let second = try arena_new(8);
+    let head = try arena_alloc(first, 3, 1);
+    let other = try arena_alloc(second, 8, 1);
+    if (head.offset != 0 || head.length != 3) { return 1; }
+    try slice_write(other, 1, 42);
+    let alias = try subslice(head, 1, 2);
+    if (try slice_read(alias, 0) != 0) { return 2; }
+    if (0 != try slice_write(alias, 0, 255)) { return 3; }
+    if (255 != try slice_read(head, 1)) { return 4; }
+
+    // Failed requests must leave all five remaining bytes available.
+    let bad = match arena_alloc(first, 1, 0) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (bad != error_number(ArenaError.InvalidLayout)) { return 5; }
+    let huge = match arena_alloc(first, 9223372036854775807, 1) {
+        Ok(v) => 0, Err(e) => error_number(e)
+    };
+    if (huge != error_number(ArenaError.Exhausted)) { return 6; }
+    let padded = match arena_alloc(first, 5, 4) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (padded != error_number(ArenaError.Exhausted)) { return 7; }
+    if (arena_used(first) != 3) { return 9; }
+    let tail = try arena_alloc(first, 4, 4);
+    if (tail.offset != 4 || tail.length != 4) { return 8; }
+    try slice_write(tail, 0, 77);
+    let status = check_bounds(tail);
+    if (status) { return status; }
+    if (77 != try slice_read(tail, 0) || 255 != try slice_read(head, 1)) { return 15; }
+
+    // Reset through a copied handle and reuse the entire range before probing old views.
+    let handle = first;
+    try arena_reset(handle);
+    let fresh = try arena_alloc(first, 8, 1);
+    if (fresh.epoch == head.epoch || fresh.offset != 0) { return 16; }
+    let old_head = check_stale(head);
+    if (old_head) { return 20 + old_head; }
+    let old_alias = check_stale(alias);
+    if (old_alias) { return 30 + old_alias; }
+    let old_tail = check_stale(tail);
+    if (old_tail) { return 40 + old_tail; }
+    var i = 0;
+    while (i < 8) {
+        if (0 != try slice_read(fresh, i)) { return 50 + i; }
+        i = i + 1;
+    }
+    if (42 != try slice_read(other, 1)) { return 60; }
+    if (try slice_copy(fresh, other) != 8) { return 61; }
+    if (try slice_read(fresh, 1) != 42) { return 62; }
+    let small = try subslice(fresh, 0, 2);
+    try slice_write(small, 0, 65);
+    let short = match slice_copy(small, other) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (short != error_number(ArenaError.Bounds)) { return 63; }
+    if (try slice_read(fresh, 0) != 65) { return 64; }
+    let stale = match slice_copy(other, head) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (stale != error_number(ArenaError.Stale)) { return 65; }
+    return 0;
+}
+
+fn main() -> i64 {
+    return match trace() { Ok(status) => status, Err(e) => 100 + error_number(e) };
+}

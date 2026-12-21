@@ -1,0 +1,90 @@
+module arena;
+
+// Offsets are relative to the start of the payload, after an eight-byte
+// generation counter. All copies of an Arena share the same high-water mark.
+type Arena { storage: i64, capacity: i64 }
+type ByteSlice { owner: Arena, epoch: i64, offset: i64, length: i64 }
+enum ArenaError { InvalidLayout, Exhausted, Stale, Bounds, InvalidByte, Retired }
+
+fn arena_new(capacity: i64) -> ArenaError!Arena {
+    if (capacity < 0 || capacity > 1048568) { fail ArenaError.InvalidLayout; }
+    return Arena(bytes_new(8), capacity);
+}
+
+fn arena_used(arena: Arena) -> i64 := bytes_len(arena.storage) - 8;
+
+fn arena_reset(arena: Arena) -> ArenaError!i64 {
+    let epoch = load64(arena.storage, 0);
+    if (epoch == 9223372036854775807) { fail ArenaError.Retired; }
+    store64(arena.storage, 0, epoch + 1);
+    return bytes_resize(arena.storage, 8);
+}
+
+// The bootstrap has no division. Find the greatest multiple of stride
+// at most used by adding back one stride on each recursive return.
+// The caller bounds used and stride to 1 MiB, so doubling is safe.
+fn arena_floor(used: i64, stride: i64) -> i64 {
+    if (stride < 1 || used > 1048576 || used < stride) { return 0; }
+    let base = arena_floor(used, stride * 2);
+    if (used - base >= stride) { return base + stride; }
+    return base;
+}
+
+fn arena_alloc(arena: Arena, count: i64, alignment: i64) -> ArenaError!ByteSlice {
+    if (count < 0 || alignment < 1 || alignment > 1048576) {
+        fail ArenaError.InvalidLayout;
+    }
+    var power = 1;
+    while (power < alignment) { power = power * 2; }
+    if (power != alignment) { fail ArenaError.InvalidLayout; }
+
+    let used = arena_used(arena);
+    var start = arena_floor(used, alignment);
+    if (start < used) { start = start + alignment; }
+    if (count > arena.capacity - start) { fail ArenaError.Exhausted; }
+    bytes_resize(arena.storage, 8 + start + count);
+    return ByteSlice(arena, load64(arena.storage, 0), start, count);
+}
+
+// Subtract before adding to keep a hostile count or index from wrapping.
+fn slice_check(view: ByteSlice, start: i64, count: i64) -> ArenaError!i64 {
+    if (load64(view.owner.storage, 0) != view.epoch) { fail ArenaError.Stale; }
+    if (view.offset < 0 || view.length < 0 ||
+        view.length > arena_used(view.owner) - view.offset) { fail ArenaError.Bounds; }
+    if (start < 0 || count < 0 || count > view.length - start) { fail ArenaError.Bounds; }
+    return view.offset + start;
+}
+
+fn subslice(view: ByteSlice, start: i64, count: i64) -> ArenaError!ByteSlice {
+    let offset = try slice_check(view, start, count);
+    return ByteSlice(view.owner, view.epoch, offset, count);
+}
+
+fn slice_read(view: ByteSlice, index: i64) -> ArenaError!i64 {
+    let offset = try slice_check(view, index, 1);
+    return bytes_get(view.owner.storage, 8 + offset);
+}
+
+fn slice_write(view: ByteSlice, index: i64, value: i64) -> ArenaError!i64 {
+    let offset = try slice_check(view, index, 1);
+    if (value < 0 || value > 255) { fail ArenaError.InvalidByte; }
+    return bytes_set(view.owner.storage, 8 + offset, value);
+}
+
+// Validate both complete ranges before the first store. Copy backward
+// exactly when the destination starts inside the source in the same arena.
+fn slice_copy(dest: ByteSlice, src: ByteSlice) -> ArenaError!i64 {
+    let from = try slice_check(src, 0, src.length);
+    let to = try slice_check(dest, 0, src.length);
+    let source = src.owner.storage;
+    let target = dest.owner.storage;
+    let backward = source == target && from < to && to < from + src.length;
+    var i = 0;
+    while (i < src.length) {
+        var index = i;
+        if (backward) { index = src.length - i - 1; }
+        bytes_set(target, 8 + to + index, bytes_get(source, 8 + from + index));
+        i = i + 1;
+    }
+    return src.length;
+}
