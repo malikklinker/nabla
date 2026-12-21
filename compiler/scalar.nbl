@@ -1,0 +1,20 @@
+module scalar;
+use operators;
+
+// A view of the integer fragment of a checked expression. Operand IDs
+// borrow the current tree and must not survive reset_tree. Group nodes
+// are retained so diagnostics and nesting limits use the original depth.
+enum ScalarOp {
+    Immediate(i64), Group(ExprId), Not(ExprId), Binary(BinaryExpr), Dynamic
+}
+
+fn scalar_op(tree: i64, id: ExprId) -> ScalarOp {
+    let entry = read_node(tree,id);
+    if (entry.tag == ExprFolded || entry.tag == ExprInteger) {
+        return ScalarOp.Immediate(entry.payload);
+    }
+    if (entry.tag == ExprGroup) { return ScalarOp.Group(entry.child); }
+    if (entry.tag == ExprNot) { return ScalarOp.Not(entry.child); }
+    if (entry.tag == ExprBinary) { return ScalarOp.Binary(read_binary(tree,entry)); }
+    return ScalarOp.Dynamic;
+}

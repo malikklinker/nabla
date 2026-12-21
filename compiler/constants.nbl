@@ -1,5 +1,5 @@
 module constants;
-use operators;
+use scalar;
 
 fn apply_binary(op: BinaryOp, a: i64, b: i64) -> i64 {
     return match op {
@@ -19,34 +19,33 @@ fn apply_binary(op: BinaryOp, a: i64, b: i64) -> i64 {
 
 // Return the offending node to the diagnostic boundary. Constant expressions
 // must be pure on both sides, even when runtime evaluation would skip one.
-enum FoldError { Runtime(i64), TooDeep(i64) }
+enum FoldError { Runtime(ExprId), TooDeep(ExprId) }
 
-fn fold(tree: i64, id: i64, depth: i64) -> FoldError!i64 {
-    if (depth > 256) { fail FoldError.TooDeep(id); }
-    let entry = read_node(tree,id);
-    if (entry.tag == 15 || entry.tag == 1) { return entry.payload; }
-    if (entry.tag == 5) { return try fold(tree,entry.child,depth + 1); }
-    if (entry.tag == 6) {
-        let value = try fold(tree,entry.child,depth + 1);
-        return !value;
-    }
-    if (entry.tag == 7) {
-        let binary = read_binary(tree,entry);
-        let a = try fold(tree,binary.left,depth + 1);
-        let b = try fold(tree,binary.right,depth + 1);
-        return apply_binary(binary.op,a,b);
-    }
+fn runtime_value(id: ExprId) -> FoldError!i64 {
     fail FoldError.Runtime(id);
 }
 
-fn fold_failure(tree: i64, id: i64, limit: i64) -> i64 {
+fn fold(tree: i64, id: ExprId, depth: i64) -> FoldError!i64 {
+    if (depth > MaxExprDepth) { fail FoldError.TooDeep(id); }
+    return match scalar_op(tree,id) {
+        ScalarOp.Immediate(value) => value,
+        ScalarOp.Group(inner) => try fold(tree,inner,depth + 1),
+        ScalarOp.Not(operand) => !(try fold(tree,operand,depth + 1)),
+        ScalarOp.Binary(binary) => apply_binary(binary.op,
+            try fold(tree,binary.left,depth + 1),
+            try fold(tree,binary.right,depth + 1)),
+        ScalarOp.Dynamic => try runtime_value(id)
+    };
+}
+
+fn fold_failure(tree: i64, id: ExprId, limit: i64) -> i64 {
     let entry = read_node(tree,id);
     diag_range(entry.start,entry.end);
     if (limit) { return fail("expression nesting limit"); }
     return fail("runtime dependency in comptime");
 }
 
-fn constant_value(tree: i64, id: i64) -> i64 {
+fn constant_value(tree: i64, id: ExprId) -> i64 {
     return match fold(tree,id,0) {
         Ok(value) => value,
         Err(reason) => match reason {

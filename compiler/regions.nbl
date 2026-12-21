@@ -42,12 +42,12 @@ fn begin_region(symbols: i64, tree: i64, result: i64) -> i64 {
     reset_tree(symbols,tree);
     let allocator = parse(symbols,tree,1,0);
     check_type(tree,allocator,region_param(symbols,open_slot));
-    let call = node(tree,3,start,cursor());
+    let call = node(tree,ExprCall,start,cursor());
     store64(tree,call + offset_of(ExprNode,payload),symbol_end(symbols,open_slot));
     store64(tree,call + offset_of(ExprNode,child),allocator);
     store64(tree,call + offset_of(ExprNode,extra),symbol_start(symbols,open_slot));
     store64(tree,call + offset_of(ExprNode,result),opened);
-    let acquire = node(tree,13,start,cursor());
+    let acquire = node(tree,ExprTry,start,cursor());
     store64(tree,acquire + offset_of(ExprNode,child),call);
     store64(tree,acquire + offset_of(ExprNode,result),field_type(types,opened,0));
     emit("{ const __auto_type "); emit_name(symbols,slot); emit(" = ");

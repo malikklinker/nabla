@@ -6,7 +6,7 @@ use nodes;
 type Infix { code: i64, level: i64, width: i64 }
 enum BinaryOp { Add, Subtract, Multiply, Equal, Different, Less, LessEqual,
                 Greater, GreaterEqual, And, Or }
-type BinaryExpr { op: BinaryOp, left: i64, right: i64 }
+type BinaryExpr { op: BinaryOp, left: ExprId, right: ExprId }
 
 fn peek_infix() -> Infix {
     let code = at(0);

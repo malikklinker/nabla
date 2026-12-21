@@ -8,10 +8,26 @@ type ExprNode {
     child: i64, sibling: i64, extra: i64, result: i64
 }
 
-// Tags 1..7: integer, variable, call, text, group, not, binary.
-// Tags 8..13: record, projection, variant, match, arm, try. Tag 14 applies an inline callback.
-// Tag 15 holds a folded constant.
-fn node(tree: i64, tag: i64, start: i64, end: i64) -> i64 {
+// Arena tags are stable across stages. Only the parser writes these codes.
+type ExprId = i64;
+const MaxExprDepth = 256;
+const ExprInteger = 1;
+const ExprVariable = 2;
+const ExprCall = 3;
+const ExprText = 4;
+const ExprGroup = 5;
+const ExprNot = 6;
+const ExprBinary = 7;
+const ExprRecord = 8;
+const ExprField = 9;
+const ExprVariant = 10;
+const ExprMatch = 11;
+const ExprArm = 12;
+const ExprTry = 13;
+const ExprCallback = 14;
+const ExprFolded = 15;
+
+fn node(tree: i64, tag: i64, start: i64, end: i64) -> ExprId {
     let id = bytes_len(tree);
     if (id > 1048576 - size_of(ExprNode)) { fail("expression arena exhausted"); }
     bytes_resize(tree,id + size_of(ExprNode));
@@ -21,12 +37,12 @@ fn node(tree: i64, tag: i64, start: i64, end: i64) -> i64 {
     return id;
 }
 
-fn expr_type(tree: i64, id: i64) -> i64 {
+fn expr_type(tree: i64, id: ExprId) -> i64 {
     return load64(tree,id + offset_of(ExprNode,result));
 }
 
 // Read a completed node by value. Parsing still patches links in place.
-fn read_node(tree: i64, id: i64) -> ExprNode {
+fn read_node(tree: i64, id: ExprId) -> ExprNode {
     return ExprNode(
         load64(tree,id + offset_of(ExprNode,tag)),
         load64(tree,id + offset_of(ExprNode,start)),
