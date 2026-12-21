@@ -13,17 +13,18 @@ compile_c() {
         -include "$root/bootstrap/runtime.h" "$source" -o "$output"
 }
 
-# Build the last seed-compatible compiler in isolation with its own runtime.
+# This revision can be built by the earlier frozen compiler without
+# depending on the working tree or the new snapshot.
+revision=b0eb1c003294d930dcc2b0927ef9086639c6bbcf
 build_from_git() {
-    local revision=3a57e06e4de44c6a064645fbe8495dfc5d7f517e
-    local digest=68d10a612604d784991f23eee290ee45d1c2b35cfe10ed4ea6ac483f57015f7b
+    local digest=b0e43625b422915546634f4ec6727f3b3d181e6ce2760d662920442b563d96fe
     local old="$tmp/previous"
     if ! git -C "$root" cat-file -e "$revision^{commit}" 2>/dev/null; then
         echo "Missing bootstrap commit $revision. Use a full Git checkout." >&2
         exit 1
     fi
     mkdir "$old"
-    git -C "$root" archive "$revision" nabla compiler bootstrap tools | tar -x -C "$old"
+    git -C "$root" archive "$revision" nabla compiler std bootstrap tools | tar -x -C "$old"
     "$old/nabla" build "$old/compiler/main.nbl" -o "$tmp/seed"
     python3 "$old/tools/modules.py" "$old/compiler/main.nbl" |
         "$tmp/seed" > "$tmp/previous.c"
@@ -41,7 +42,12 @@ build_compiler() {
             { echo 'Frozen compiler source missing or changed' >&2; exit 1; }
         rustc --edition=2021 "$root/bootstrap/seed.rs" -o "$tmp/translator"
         "$tmp/translator" < "$root/bootstrap/previous.nbl" > "$tmp/seed.c"
-        compile_c "$tmp/seed.c" "$tmp/seed"
+        compile_c "$tmp/seed.c" "$tmp/legacy"
+        local modern=2d8b311532ea6f896e6f66c8f8eb4692045bd56bca4fcf0a4dc50d5ef36d63a2
+        (cd "$root/bootstrap" && echo "$modern  modern.nbl" | sha256sum --check --status -) ||
+            { echo 'Modern compiler snapshot missing or changed' >&2; exit 1; }
+        "$tmp/legacy" < "$root/bootstrap/modern.nbl" > "$tmp/modern.c"
+        compile_c "$tmp/modern.c" "$tmp/seed"
     fi
     "$tmp/seed" < "$tmp/compiler.nbl" > "$tmp/first.c"
     compile_c "$tmp/first.c" "$tmp/first"
@@ -62,16 +68,8 @@ translate() {
 
 verify_previous() {
     # Git history is optional for the normal offline test and release tarballs.
-    local revision=3a57e06e4de44c6a064645fbe8495dfc5d7f517e
-    local previous="$tmp/release"
-    mkdir "$previous"
-    if ! git -C "$root" cat-file -e "$revision^{commit}" 2>/dev/null; then
-        echo "bootstrap requires local Git history containing $revision" >&2
-        return 1
-    fi
-    git -C "$root" archive "$revision" bootstrap compiler tools nabla | tar -x -C "$previous"
-    (cd "$previous" && ./nabla build compiler/main.nbl -o "$tmp/released")
-    "$tmp/released" < "$tmp/compiler.nbl" > "$tmp/migrated.c"
+    if (( ! from_git )); then build_from_git >&2; fi
+    "$tmp/seed" < "$tmp/compiler.nbl" > "$tmp/migrated.c"
     mkdir "$tmp/migration"
     compile_c "$tmp/migrated.c" "$tmp/migration/first"
     "$tmp/migration/first" < "$tmp/compiler.nbl" > "$tmp/rebuilt.c"

@@ -11,6 +11,12 @@ git archive "$revision" compiler tools | tar -x -C "$work"
 python3 "$work/tools/modules.py" "$work/compiler/main.nbl" |
     sed 's/[[:space:]]*$//' > "$work/snapshot.nbl"
 cmp bootstrap/previous.nbl "$work/snapshot.nbl"
+modern=b0eb1c003294d930dcc2b0927ef9086639c6bbcf
+mkdir "$work/modern"
+git archive "$modern" compiler tools std | tar -x -C "$work/modern"
+python3 "$work/modern/tools/modules.py" "$work/modern/compiler/main.nbl" |
+    sed 's/[[:space:]]*$//' > "$work/modern.nbl"
+cmp bootstrap/modern.nbl "$work/modern.nbl"
 ./nabla emit-c compiler/main.nbl > "$work/snapshot.c"
 ./nabla --previous emit-c compiler/main.nbl > "$work/previous.c"
 test -s "$work/snapshot.c"
