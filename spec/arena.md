@@ -1,6 +1,6 @@
 # Hosted arena prototype
 
-The first [arena library](../std/arena.nbl) uses ordinary Nabla records, byte buffers and typed errors. Use `use std.arena;` from a sibling of the std directory. An example client follows.
+The first [arena library](../std/arena.nbl) uses ordinary Nabla records, byte buffers and typed errors. Import it with `use std.arena;`. An example client follows.
 
 ```nabla
 use std.arena;

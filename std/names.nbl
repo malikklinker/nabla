@@ -1,0 +1,50 @@
+module names;
+
+// 8192 bucket heads followed by 24-byte (start, length, next) records.
+// All links are byte offsets. Zero ends a chain.
+fn names_new() -> i64 := bytes_new(65536);
+
+fn name_bucket(start: i64, end: i64) -> i64 {
+    var hash = 0;
+    var pos = start;
+    while (pos < end) {
+        hash = hash * 17 + source_byte(pos);
+        // Reduce modulo 8192 without division. The sum is below 18 * 8192.
+        if (hash >= 131072) { hash = hash - 131072; }
+        if (hash >= 65536) { hash = hash - 65536; }
+        if (hash >= 32768) { hash = hash - 32768; }
+        if (hash >= 16384) { hash = hash - 16384; }
+        if (hash >= 8192) { hash = hash - 8192; }
+        pos = pos + 1;
+    }
+    return hash * 8;
+}
+
+// Intern complete identifiers only. Each start must have a unique end.
+// Zero asks the caller to fall back to comparing the original spellings.
+fn name_intern(handle: i64, start: i64, end: i64) -> i64 {
+    if (start < 0 || start >= end || source_byte(end - 1) < 0) { return 0; }
+    let bucket = name_bucket(start, end);
+    let size = end - start;
+    let head = load64(handle, bucket);
+    var entry = head;
+    while (entry) {
+        if (load64(handle, entry + 8) == size) {
+            let first = load64(handle, entry);
+            var i = 0;
+            while (i < size && source_byte(first + i) == source_byte(start + i)) {
+                i = i + 1;
+            }
+            if (i == size) { return first + 1; }
+        }
+        entry = load64(handle, entry + 16);
+    }
+    let slot = bytes_len(handle);
+    if (slot > 1048576 - 24) { return 0; }
+    bytes_resize(handle, slot + 24);
+    store64(handle, slot, start);
+    store64(handle, slot + 8, size);
+    store64(handle, slot + 16, head);
+    store64(handle, bucket, slot);
+    return start + 1;
+}

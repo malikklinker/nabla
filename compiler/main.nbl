@@ -9,7 +9,7 @@ fn read_function(state: CompilerState) -> i64 {
     let slot = bind_name(symbols,0);
     let scope = bytes_len(symbols);
     let signature = bytes_len(signatures);
-    store64(symbols,slot + 32,signature);
+    store64(symbols,slot + offset_of(SymbolEntry, detail),signature);
     let formal = type_parameter(symbols);
     if (formal && entrypoint) { fail("invalid type parameter"); }
     store64(symbols,offset_of(SymbolHeader, formal),spelling(formal));
@@ -32,7 +32,7 @@ fn read_function(state: CompilerState) -> i64 {
             callback = 1;
             param_type = callback_type(symbols);
         } else { param_type = argument_type(symbols); }
-        store64(symbols,param + 24,param_type);
+        store64(symbols,param + offset_of(SymbolEntry, result),param_type);
         count = count + 1;
         if (count > 250) { fail("too many parameters"); }
         bytes_resize(signatures,signature + 32 + count * 16);
@@ -41,7 +41,7 @@ fn read_function(state: CompilerState) -> i64 {
         more = take(44);
     }
     require(41);
-    store64(symbols,slot,count);
+    store64(symbols,slot + offset_of(SymbolEntry, kind),count);
     if (entrypoint && count != 0) { fail("main takes no arguments"); }
     if (!starts("->")) { fail("expected return type"); }
     advance(2);
@@ -59,7 +59,7 @@ fn read_function(state: CompilerState) -> i64 {
         } else { result = result_type(types,result,success); }
     }
     if (entrypoint && result) { fail("main must return i64"); }
-    store64(symbols,slot + 24,result);
+    store64(symbols,slot + offset_of(SymbolEntry, result),result);
     store64(symbols,offset_of(SymbolHeader, formal),0);
     if (callback) {
         if (count != 2 || result >= 0 || load64(signatures,signature + 16)) {
@@ -72,10 +72,10 @@ fn read_function(state: CompilerState) -> i64 {
     }
     if (formal) {
         let saved = bytes_len(signatures);
-        bytes_resize(signatures,saved + count * 40);
+        bytes_resize(signatures,saved + count * size_of(SymbolEntry));
         store64(signatures,signature + 8,cursor());
         store64(signatures,signature + 24,saved);
-        copy_words(signatures,saved,symbols,scope,count * 40);
+        copy_words(signatures,saved,symbols,scope,count * size_of(SymbolEntry));
         let work = state.tables.instances;
         if (!bytes_len(work)) { bytes_resize(work,1); }
         skip_template();

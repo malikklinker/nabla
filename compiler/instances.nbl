@@ -42,7 +42,7 @@ fn specialize(symbols: i64, slot: i64, concrete: i64, start: i64, end: i64, meth
     let work = instance_queue(symbols);
     let types = type_table(symbols);
     let signatures = signature_table(symbols);
-    let signature = load64(symbols,slot + 32);
+    let signature = symbol_detail(symbols,slot);
     var id = 1;
     while (id < bytes_len(work)) {
         if (load64(work,id) == slot && load64(work,id + 8) == concrete &&
@@ -64,7 +64,7 @@ fn specialize(symbols: i64, slot: i64, concrete: i64, start: i64, end: i64, meth
     if (error_enum) { output = result_type(types,error_enum,output); }
     store64(work,id + 16,output);
     emit_type(types,output); emit(" "); instance_name(id); emit("(");
-    let count = load64(symbols,slot);
+    let count = symbol_kind(symbols,slot);
     if (!count) { emit("void"); }
     var i = 0;
     while (i < count) {

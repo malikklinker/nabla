@@ -21,8 +21,9 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 ## Remaining bootstrap work
 
 - B9 has a [hosted arena](arena.md) with checked generations and owner validation. Rejecting a stale borrow before C emission, exclusive references, regions and unsafe access rules remain open.
-- B11 uses a [frozen compiler](../docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler) by default. Compiler state, symbol headers and expression nodes have declared layouts. Raw handles and per-binding offsets remain. [Vectors](vector.md), [text views](text.md) and [interned strings](interner.md) are available to clients.
-- Next, migrate symbol entries and test interned names across shadowing, imports and template instantiation. The runtime has eight buffer slots. The current compiler uses all eight during specialization, so a separate interner requires a storage plan.
+- B11 uses a [frozen compiler](../docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler) by default. Compiler state, symbol headers, individual bindings and expression nodes have declared layouts. The compiler imports [std.names](names.md). Raw handles remain. [Vectors](vector.md), [text views](text.md) and [interned strings](interner.md) are available to clients.
+- [Binding tests](../tests/bindings/check.sh) cover scope reuse, imported specializations, full name pools and diagnostic spans. Binary registrations share storage with signatures.
+- Next, give the signature records a declared layout and test limits on saved template parameters and Binary evidence before changing allocation policy.
 
 The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Keep it as a separate reference for the native subset.
 

@@ -96,6 +96,8 @@ case "${1:-}" in
         source tests/vector/check.sh
         source tests/text/check.sh
         source tests/interner/check.sh
+        source tests/names/check.sh
+        source tests/bindings/check.sh
         python3 tests/modules/test_modules.py "$tmp/second"
         source tests/types/check.sh
         source tests/comptime/check.sh

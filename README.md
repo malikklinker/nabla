@@ -24,6 +24,13 @@ Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstr
 
 The default build uses a [frozen Nabla compiler](bootstrap/previous.nbl) included in the source tree. A full Git checkout also supports `./nabla --previous test` to rebuild through a [pinned previous compiler](docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler). See the [hosted arena](spec/arena.md), [growable i64 vector](spec/vector.md), [byte text views](spec/text.md), [string interning](spec/interner.md) and [checked compile-time layout queries](spec/comptime.md).
 
+## Use the standard library
+
+A file outside this checkout can import the bundled library. A local
+`std` directory beside the importing file takes precedence for the entire
+namespace. The compiler itself imports [std.names](spec/names.md) to give
+repeated identifier spellings a shared ID while keeping their source spans.
+
 ## Try imports and pattern matching
 
 ```sh

@@ -1,6 +1,6 @@
 # Interning byte strings
 
-Import `std.interner` from beside the std directory. The module imports
+Import `std.interner` with the bundled module loader. The module imports
 [arena](arena.md) for checked input slices. For example, a scanner can save
 a token's spelling before resetting its scratch arena.
 
