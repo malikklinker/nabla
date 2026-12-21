@@ -1,0 +1,67 @@
+use std.words;
+
+fn word_error(reason: ArenaError) -> i64 {
+    return match reason {
+        ArenaError.InvalidLayout => 1,
+        ArenaError.Exhausted => 2,
+        ArenaError.Stale => 3,
+        ArenaError.Bounds => 4,
+        ArenaError.InvalidByte => 5,
+        ArenaError.Retired => 6
+    };
+}
+
+fn word_trace() -> ArenaError!i64 {
+    let pool = try arena_new(40);
+    let head = try arena_alloc(pool, 1, 1);
+    try slice_write(head, 0, 55);
+    let left = try words_alloc(pool, 3);
+    let right = try words_alloc(pool, 1);
+    if (left.bytes.offset != 8 || right.bytes.offset != 32 || arena_used(pool) != 40) { return 1; }
+    let high = 9223372036854775807;
+    let low = high + 1;
+    try words_set(left, 2, low);
+    try words_set(right, 0, high);
+    let alias = try words_subslice(left, 1, 2);
+    if (try words_len(alias) != 2 || try words_get(alias, 1) != low) { return 2; }
+    try words_set(alias, 0, 513);
+    if (try words_get(left, 1) != 513 || try slice_read(left.bytes, 9) != 2) { return 3; }
+    let end = try words_subslice(alias, 2, 0);
+    if (try words_len(end) != 0) { return 4; }
+
+    // Multiplying this count or index by eight would wrap to zero.
+    let huge = 2305843009213693952;
+    let large = match words_alloc(pool, huge) { Ok(v) => 0, Err(e) => word_error(e) };
+    let full = match words_alloc(pool, 1) { Ok(v) => 0, Err(e) => word_error(e) };
+    let negative = match words_alloc(pool, 0 - 1) { Ok(v) => 0, Err(e) => word_error(e) };
+    if (large != 2 || full != 2 || negative != 1 || arena_used(pool) != 40) { return 5; }
+    let wrap = match words_set(right, huge, 1) { Ok(v) => 0, Err(e) => word_error(e) };
+    let over = match words_set(alias, 2, 1) { Ok(v) => 0, Err(e) => word_error(e) };
+    let past = match words_get(end, 0) { Ok(v) => 0, Err(e) => word_error(e) };
+    let before = match words_get(right, 0 - 1) { Ok(v) => 0, Err(e) => word_error(e) };
+    if (wrap != 4 || over != 4 || past != 4 || before != 4) { return 6; }
+    let bad = match words_subslice(left, huge, 0) { Ok(v) => 0, Err(e) => word_error(e) };
+    let long = match words_subslice(left, 2, huge) { Ok(v) => 0, Err(e) => word_error(e) };
+    if (bad != 4 || long != 4) { return 7; }
+    let forged = I64Slice(right.bytes, huge + 1);
+    let odd = I64Slice(try subslice(left.bytes, 1, 8), 1);
+    let size = match words_set(forged, 0, 1) { Ok(v) => 0, Err(e) => word_error(e) };
+    let align = match words_get(odd, 0) { Ok(v) => 0, Err(e) => word_error(e) };
+    if (size != 1 || align != 1) { return 8; }
+    if (try words_get(right, 0) != high || try slice_read(head, 0) != 55) { return 9; }
+
+    try arena_reset(pool);
+    let fresh = try words_alloc(pool, 5);
+    let read = match words_get(left, 0) { Ok(v) => 0, Err(e) => word_error(e) };
+    let write = match words_set(alias, 1, 1) { Ok(v) => 0, Err(e) => word_error(e) };
+    let stale = match words_subslice(end, 0, 0) { Ok(v) => 0, Err(e) => word_error(e) };
+    if (read != 3 || write != 3 || stale != 3 || try words_get(fresh, 3) != 0) { return 10; }
+
+    let big = try arena_new(1048568);
+    let maximal = try words_alloc(big, 131071);
+    try words_set(maximal, 131070, low);
+    if (try words_get(maximal, 131070) != low) { return 11; }
+    return 0;
+}
+
+fn main() -> i64 := match word_trace() { Ok(status) => status, Err(e) => 100 + word_error(e) };

@@ -1,0 +1,49 @@
+use std.map;
+
+fn map_code(reason: MapError) -> i64 {
+    return match reason { MapError.InvalidLimit => 1, MapError.Missing => 2, MapError.Full => 3 };
+}
+
+fn trace() -> MapError!i64 {
+    let maximum = 9223372036854775807;
+    let minimum = maximum + 1;
+    let negative = match map_new(minimum) { Ok(v) => 0, Err(e) => map_code(e) };
+    let over = match map_new(40960) { Ok(v) => 0, Err(e) => map_code(e) };
+    if (negative != 1 || over != 1) { return 1; }
+    let empty = try map_new(0);
+    let blocked = match map_put(empty, 0, 1) { Ok(v) => 0, Err(e) => map_code(e) };
+    if (blocked != 3 || map_len(empty) != 0) { return 2; }
+
+    let table = try map_new(4);
+    let alias = table;
+    if (map_bucket(0) != map_bucket(6765)) { return 3; }
+    if (try map_put(table, 0, minimum) != 1) { return 4; }
+    let missing = match map_get(alias, 6765) { Ok(v) => 0, Err(e) => map_code(e) };
+    if (missing != 2) { return 5; }
+    try map_put(alias, 6765, maximum);
+    try map_put(alias, minimum, 0);
+    try map_put(table, maximum, 0 - 1);
+    if (try map_get(table, 0) != minimum || try map_get(table, 6765) != maximum) { return 6; }
+    if (try map_get(table, minimum) != 0 || try map_get(table, maximum) != 0 - 1) { return 7; }
+    let full = match map_put(alias, 88, 99) { Ok(v) => 0, Err(e) => map_code(e) };
+    if (full != 3 || map_len(table) != 4) { return 8; }
+    if (try map_put(table, 0, 17) != 0 || map_len(alias) != 4) { return 9; }
+    if (try map_get(alias, 0) != 17 || try map_get(alias, 6765) != maximum) { return 10; }
+
+    let large = try map_new(40959);
+    var i = 0;
+    while (i < 40959) {
+        if (try map_put(large, i * 8, i) != 1) { return 11; }
+        i = i + 1;
+    }
+    while (i > 0) {
+        i = i - 1;
+        if (try map_get(large, i * 8) != i) { return 12; }
+    }
+    if (map_len(large) != 40959 || try map_get(table, 0) != 17) { return 13; }
+    return 0;
+}
+
+fn main() -> i64 {
+    return match trace() { Ok(status) => status, Err(e) => 100 + map_code(e) };
+}
