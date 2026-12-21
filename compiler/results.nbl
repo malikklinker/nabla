@@ -4,7 +4,7 @@ use constants;
 // A distinct result for each (error enum, success type) pair. Use the same
 // layout as a two-variant payload enum. Kind 2 has no user-visible type name.
 fn is_result(types: i64, id: i64) -> i64 {
-    return id && load64(types,id + 16) == 2;
+    return id && type_kind(types,id) == 2;
 }
 
 fn result_type(types: i64, error_type: i64, success: i64) -> i64 {
@@ -14,12 +14,12 @@ fn result_type(types: i64, error_type: i64, success: i64) -> i64 {
             field_type(types,id,1) == error_type) { return id; }
         id = next_type(types,id);
     }
-    bytes_resize(types,id + 56);
-    store64(types,id,type_start(types,error_type));
-    store64(types,id + 8,2);
-    store64(types,id + 16,2);
-    store64(types,id + 32,success);
-    store64(types,id + 48,error_type);
+    bytes_resize(types,member_offset(id,2));
+    store64(types,id + offset_of(TypeHeader,start),type_start(types,error_type));
+    store64(types,id + offset_of(TypeHeader,count),2);
+    store64(types,id + offset_of(TypeHeader,kind),2);
+    store64(types,member_offset(id,0) + offset_of(TypeMember,payload),success);
+    store64(types,member_offset(id,1) + offset_of(TypeMember,payload),error_type);
     finish_layout(types,id);
     emit("typedef struct { I tag; union { ");
     emit_type(types,success);

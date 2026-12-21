@@ -42,7 +42,7 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         return 0;
     }
     if (tag == 13) {
-        let symbols = load64(tree,8);
+        let symbols = load64(tree,offset_of(TreeHeader,symbols));
         emit("({ __auto_type "); result_temp(id); emit(" = ");
         lower(tree,child,depth + 1);
         emit("; if ("); result_temp(id); emit(".tag) { ");

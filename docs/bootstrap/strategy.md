@@ -19,6 +19,23 @@ Follow the imports from main through callbacks, templates, statements, exits, lo
 
 [CompilerState and CompilerTables](../../compiler/symbols.nbl) group the live handles. The SymbolHeader layout also describes the start of a template frame. Frames share the instance queue so specializations discovered in a template reach the outer loop. The parser writes links into the [ExprNode](../../compiler/nodes.nbl) arena by offset. Constant evaluation and lowering read a completed node by value. Reading a snapshot before patching its children would lose those links.
 
+## Compiler storage
+
+The compiler uses seven buffers during parsing and an eighth for the
+specialization frame. The first seven hold bindings, expressions, types,
+signatures and Binary evidence, deferred calls, the instance queue and
+[identifier spellings](../../spec/names.md). The runtime limit remains
+eight buffers of 1 MiB each. The larger 48-byte SymbolEntry reduces the
+maximum number of simultaneously live bindings compared with the old
+40-byte entry.
+
+Signatures and Binary registrations are append-only. The first word of
+the signature buffer points to a list of registrations in declaration
+order. Entries remain at stable byte offsets when other signatures are
+appended. A delayed specialization must stop at registrations after its
+call site. Reversing the list could hide an earlier valid implementation.
+A dense set of registrations and signatures now competes for one buffer.
+
 ## Rebuild through a pinned compiler
 
 Run `./nabla --previous bootstrap --verify` in a full Git checkout. The
@@ -51,3 +68,18 @@ translator or preserve the intermediate stages. Update both revision
 references, regenerate the snapshot and update the source and C digests.
 A source digest detects accidental edits. Reviewing changes to the trusted
 compiler and driver remains necessary.
+
+## Compiler table layouts
+
+[Signature and Parameter](../../compiler/signatures.nbl) describe a fixed
+header followed by a variable number of parameter pairs. A template keeps
+a separate copy of its bindings after its parameters. The signature stores
+the offset of that copy. Instantiation restores the bindings, substitutes
+concrete types and appends an optional operator alias. Counting the alias
+as a parameter would change the restored scope.
+
+The type table stores a TypeHeader, its TypeMember records and a cached
+size word. Synthetic results use the same representation with two members.
+The specialization queue, expression header and deferred call stack use
+their own record strides. Offsets remain byte offsets into checked buffers.
+The record layouts preserve the existing field order and zero sentinels.

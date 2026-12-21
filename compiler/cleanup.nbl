@@ -3,6 +3,8 @@ use expressions;
 
 // Each active defer stores its callee span and argument count. The generated
 // C locals own the values. A block pops its entries after emitting fallthrough.
+type DeferredCall { start: i64, end: i64, count: i64 }
+
 fn call_start(tree: i64, id: i64) -> i64 {
     if (load64(tree,id + offset_of(ExprNode,extra))) { return load64(tree,id + offset_of(ExprNode,extra)); }
     return load64(tree,id + offset_of(ExprNode,start));
@@ -15,11 +17,12 @@ fn capture_name(slot: i64, index: i64) -> i64 {
 fn unwind(stack: i64, until: i64) -> i64 {
     var slot = bytes_len(stack);
     while (slot > until) {
-        slot = slot - 24;
-        callee(load64(stack,slot),load64(stack,slot + 8));
+        slot = slot - size_of(DeferredCall);
+        callee(load64(stack,slot + offset_of(DeferredCall,start)),
+               load64(stack,slot + offset_of(DeferredCall,end)));
         emit("(");
         var i = 0;
-        while (i < load64(stack,slot + 16)) {
+        while (i < load64(stack,slot + offset_of(DeferredCall,count))) {
             if (i) { emit(", "); }
             capture_name(slot,i);
             i = i + 1;
@@ -30,7 +33,7 @@ fn unwind(stack: i64, until: i64) -> i64 {
 }
 
 fn reset_tree(symbols: i64, tree: i64) -> i64 {
-    bytes_resize(tree,16);
-    store64(tree,0,type_table(symbols));
-    return store64(tree,8,symbols);
+    bytes_resize(tree,size_of(TreeHeader));
+    store64(tree,offset_of(TreeHeader,types),type_table(symbols));
+    return store64(tree,offset_of(TreeHeader,symbols),symbols);
 }
