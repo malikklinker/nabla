@@ -25,7 +25,7 @@ Imagine allowing an unrestricted recursive definition of type Nat → False. App
 
 **Proposal for Nabla.** A partial function written as returning A should expose a computation returning A to logic, for example Comp(E,A), where E records possible effects including divergence. A computation of False may loop. There is no general conversion from Comp(E,A) to A. A termination argument alone does not remove IO, errors or unsafe dependencies.
 
-State partial correctness as “for every successful execution, its result satisfies Q.” An infinite loop satisfies that statement vacuously. For a total contract also prove that a successful execution exists on every allowed input and account for nondeterminism. A deterministic pure implementation can be linked to a total specification by proving evaluation yields the specified value. Show termination and failure freedom separately in review.
+State partial correctness as “for every successful execution, its result satisfies Q.” An infinite loop satisfies that statement vacuously. For a total contract also prove that every allowed input admits execution and every permitted maximal execution terminates successfully under the stated assumptions. A deterministic pure implementation can be linked to a total specification by proving evaluation yields the specified value. Show termination and failure freedom separately in review.
 
 ## Checked observations
 
