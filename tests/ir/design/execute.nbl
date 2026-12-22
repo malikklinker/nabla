@@ -1,0 +1,9 @@
+module execute;
+use validate;
+
+fn run_branch(pair: Validated, x: i64) -> i64 {
+    let branch = validated_branch(pair);
+    var arm = branch.zero;
+    if (x) { arm = branch.nonzero; }
+    return match arm { Arm.Return(n) => n, Arm.Write(b) => put(b) };
+}

@@ -1,6 +1,8 @@
 # From mathematical intent to execution
 
 **Proposal.** Elaborate a contract and explicit algorithm into typed IR, expose a graph of operators, optimize under declared obligations and lower through MLIR toward LLVM or WGSL. Keep an independent interpreter for comparison. Require each proposed boundary to establish an invariant and provide a failing example. See the [architecture experiments](../design.md).
+See the [checked IR design and Nabla experiment](../research/checked-ir.md) for proposed graph invariants, verifier interfaces and a short-circuit lowering test.
+
 
 For heat flow, a PDE needs initial and boundary conditions. A finite difference stencil with forward Euler adds grid spacing, step size and stability assumptions. Record the approximation relation before optimizing the stencil.
 

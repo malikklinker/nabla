@@ -1,0 +1,44 @@
+module demo;
+use lower;
+use execute;
+
+fn pipeline(input: Source) -> Invalid!Validated {
+    let checked = try check_source(input);
+    let target = try check_branch(lower(checked));
+    return try validate(checked,target);
+}
+
+fn compare(input: Source, candidate: Branch) -> Invalid!Validated {
+    return try validate(try check_source(input),try check_branch(candidate));
+}
+
+fn exercise() -> Invalid!i64 {
+    let both = try pipeline(Source(Logic.And,65));
+    let either = try pipeline(Source(Logic.Or,66));
+    decimal(run_branch(both,0));
+    decimal(run_branch(both,0 - 7));
+    decimal(run_branch(either,0));
+    decimal(run_branch(either,42));
+    return 0;
+}
+
+fn reason(error: Invalid) -> i64 {
+    return match error {
+        Invalid.SourceByte => 1, Invalid.TargetByte => 2, Invalid.WrongBranch => 3
+    };
+}
+
+fn rejection(input: Source, candidate: Branch) -> i64 {
+    let result = compare(input,candidate);
+    return match result { Ok(v) => 0, Err(e) => reason(e) };
+}
+
+fn main() -> i64 {
+    let input = Source(Logic.And,65);
+    if (rejection(Source(Logic.And,256),Branch(Arm.Write(65),Arm.Return(0))) != 1) { return 1; }
+    if (rejection(input,Branch(Arm.Write(256),Arm.Return(0))) != 2) { return 2; }
+    if (rejection(input,Branch(Arm.Return(0),Arm.Write(65))) != 3) { return 3; }
+    if (rejection(input,Branch(Arm.Write(66),Arm.Return(0))) != 3) { return 4; }
+    if (rejection(input,Branch(Arm.Write(65),Arm.Return(1))) != 3) { return 5; }
+    return match exercise() { Ok(v) => v, Err(e) => 6 };
+}

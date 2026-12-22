@@ -1,0 +1,10 @@
+fn both(x: i64) -> i64 := x && put(65);
+fn either(x: i64) -> i64 := x || put(66);
+
+fn main() -> i64 {
+    decimal(both(0));
+    decimal(both(0 - 7));
+    decimal(either(0));
+    decimal(either(42));
+    return 0;
+}

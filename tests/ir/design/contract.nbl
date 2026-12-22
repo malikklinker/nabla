@@ -1,0 +1,14 @@
+module contract;
+
+// A single free i64 parameter x. The RHS of both operators is put(byte).
+enum Logic { And, Or }
+type Source { op: Logic, byte: i64 }
+enum Invalid { SourceByte, TargetByte, WrongBranch }
+opaque type CheckedSource { value: Source }
+
+fn check_source(input: Source) -> Invalid!CheckedSource {
+    if (input.byte < 0 || input.byte > 255) { fail Invalid.SourceByte; }
+    return CheckedSource(input);
+}
+
+fn inspect(input: CheckedSource) -> Source := input.value;

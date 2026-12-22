@@ -25,7 +25,7 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 - [Binding tests](../tests/bindings/check.sh) cover scope reuse, imported specializations, full name pools and diagnostic spans. Binary registrations share storage with signatures.
 - [Signatures and parameters](../compiler/signatures.nbl), specialization records, type headers and members, tree headers and deferred calls now use named layouts. The native suite checks the last of 250 parameters with two Binary implementations.
 - The [scalar backend](scalar-ir.md) and constant folder operate on typed integer expressions. Scalar lowering now builds a bounded instruction block before printing. The native compiler still replays template bodies and emits C while processing declarations.
-- Next, represent conditional control flow before supporting effects in scalar IR. Test a skipped right operand with observable output and a taken operand that runs exactly once.
+- First, [verify a frozen scalar function](../docs/research/checked-ir.md#alternatives-and-next-experiment), including its return operand and independence from builder resets. Then represent conditional control flow before supporting effects in scalar IR. Test a skipped right operand with observable output and a taken operand that runs exactly once.
 
 The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Keep it as a separate reference for the native subset.
 

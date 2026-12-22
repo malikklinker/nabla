@@ -135,6 +135,7 @@ case "${1:-}" in
         source tests/conformance.sh
         source tests/numeric/check.sh
         source tests/ir/check.sh
+        source tests/ir/design/check.sh
         source tests/generics/check.sh
         source tests/native/check.sh
         source tests/storage/check.sh
