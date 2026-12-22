@@ -1,0 +1,27 @@
+use constants;
+
+// No input text exists at these spans. Folding must use decoded operands.
+fn main() -> i64 {
+    let tree = bytes_new(size_of(TreeHeader));
+    let left = node(tree,ExprInteger,100,101);
+    let right = node(tree,ExprInteger,104,105);
+    let root = node(tree,ExprBinary,100,105);
+    store64(tree,left + offset_of(ExprNode,payload),6);
+    store64(tree,right + offset_of(ExprNode,payload),7);
+    store64(tree,left + offset_of(ExprNode,sibling),right);
+    store64(tree,root + offset_of(ExprNode,child),left);
+    store64(tree,root + offset_of(ExprNode,payload),42);
+    if (constant_value(tree,root) != 42) { return 1; }
+
+    // A dynamic right operand fails at that node, even for false && rhs.
+    store64(tree,left + offset_of(ExprNode,payload),0);
+    store64(tree,right + offset_of(ExprNode,tag),ExprCall);
+    store64(tree,root + offset_of(ExprNode,payload),38);
+    return match fold(tree,root,0) {
+        Ok(value) => 2,
+        Err(reason) => match reason {
+            FoldError.Runtime(bad) => bad != right,
+            FoldError.TooDeep(deep) => 3
+        }
+    };
+}

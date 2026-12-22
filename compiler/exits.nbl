@@ -6,7 +6,7 @@ fn register_defer(symbols: i64, tree: i64) -> i64 {
     let slot = bytes_len(stack);
     reset_tree(symbols,tree);
     let call = parse(symbols,tree,1,0);
-    if (load64(tree,call + offset_of(ExprNode,tag)) != 3 || is_result(type_table(symbols),expr_type(tree,call))) {
+    if (load64(tree,call + offset_of(ExprNode,tag)) != ExprCall || is_result(type_table(symbols),expr_type(tree,call))) {
         diag_range(load64(tree,call + offset_of(ExprNode,start)),load64(tree,call + offset_of(ExprNode,end)));
         fail("defer requires an infallible function call");
     }

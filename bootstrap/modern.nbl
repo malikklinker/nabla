@@ -1,0 +1,2575 @@
+
+// ASCII source operations shared by the bootstrap front end. Positions passed
+// to word_end are absolute. None of the classification or extent queries move
+// the input cursor.
+fn digit(c: i64) -> i64 {
+    return c >= 48 && c <= 57;
+}
+
+fn letter(c: i64) -> i64 {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn word(c: i64) -> i64 {
+    return letter(c) || digit(c);
+}
+
+fn source_space(c: i64) -> i64 {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+fn word_end(start: i64) -> i64 {
+    var end = start;
+    while (word(source_byte(end))) { end = end + 1; }
+    return end;
+}
+
+fn after_name() -> i64 {
+    return word_end(cursor());
+}
+
+// Match repeated step() calls, including saturation at EOF. An unchecked
+// seek(cursor() + count) would abort on a request past the input.
+fn source_advance(count: i64) -> i64 {
+    if (count <= 0) { return 0; }
+    if (at(count - 1) >= 0) { return seek(cursor() + count); }
+    while (at(0) >= 0) { step(); }
+    return 0;
+}
+
+
+
+
+fn next_token(offset: i64) -> i64 {
+    var i = offset;
+    while (source_space(at(i)) ||
+        (at(i) == 47 && at(i + 1) == 47)) {
+        if (at(i) == 47) {
+            while (at(i) >= 0 && at(i) != 10 && at(i) != 12) { i = i + 1; }
+        } else { i = i + 1; }
+    }
+    return i;
+}
+
+fn skip() -> i64 {
+    return source_advance(next_token(0));
+}
+
+fn advance(count: i64) -> i64 {
+    source_advance(count);
+    return skip();
+}
+
+fn take(c: i64) -> i64 {
+    if (at(0) != c) { return 0; }
+    advance(1);
+    return 1;
+}
+
+fn require(c: i64) -> i64 {
+    if (!take(c)) { diag_expected(c); fail("expected delimiter"); }
+    return 0;
+}
+
+fn name() -> i64 {
+    if (!letter(at(0))) { fail("expected name"); }
+    emit("n_");
+    let end = after_name();
+    source_slice(cursor(),end);
+    seek(end);
+    return skip();
+}
+
+fn integer() -> i64 {
+    if (at(0) == 48 && digit(at(1))) { fail("leading zero"); }
+    var value = 0;
+    while (digit(at(0))) {
+        let d = at(0) - 48;
+        if (value > 922337203685477580 || (value == 922337203685477580 && d > 7)) {
+            fail("integer exceeds i64");
+        }
+        value = value * 10 + d;
+        step();
+    }
+    return value;
+}
+
+fn text_arg() -> i64 {
+    if (at(0) != 34) { fail("expected text literal"); }
+    step();
+    while (at(0) != 34) {
+        if (at(0) < 32 || at(0) > 126 || at(0) == 92) { fail("invalid text"); }
+        step();
+    }
+    return step();
+}
+
+
+
+// 8192 bucket heads followed by 24-byte (start, length, next) records.
+// All links are byte offsets. Zero ends a chain.
+fn names_new() -> i64 := bytes_new(65536);
+
+fn name_bucket(start: i64, end: i64) -> i64 {
+    var hash = 0;
+    var pos = start;
+    while (pos < end) {
+        hash = hash * 17 + source_byte(pos);
+        // Reduce modulo 8192 without division. The sum is below 18 * 8192.
+        if (hash >= 131072) { hash = hash - 131072; }
+        if (hash >= 65536) { hash = hash - 65536; }
+        if (hash >= 32768) { hash = hash - 32768; }
+        if (hash >= 16384) { hash = hash - 16384; }
+        if (hash >= 8192) { hash = hash - 8192; }
+        pos = pos + 1;
+    }
+    return hash * 8;
+}
+
+// Intern complete identifiers only. Each start must have a unique end.
+// Zero asks the caller to fall back to comparing the original spellings.
+fn name_intern(handle: i64, start: i64, end: i64) -> i64 {
+    if (start < 0 || start >= end || source_byte(end - 1) < 0) { return 0; }
+    let bucket = name_bucket(start, end);
+    let size = end - start;
+    let head = load64(handle, bucket);
+    var entry = head;
+    while (entry) {
+        if (load64(handle, entry + 8) == size) {
+            let first = load64(handle, entry);
+            var i = 0;
+            while (i < size && source_byte(first + i) == source_byte(start + i)) {
+                i = i + 1;
+            }
+            if (i == size) { return first + 1; }
+        }
+        entry = load64(handle, entry + 16);
+    }
+    let slot = bytes_len(handle);
+    if (slot > 1048576 - 24) { return 0; }
+    bytes_resize(handle, slot + 24);
+    store64(handle, slot, start);
+    store64(handle, slot + 8, size);
+    store64(handle, slot + 16, head);
+    store64(handle, bucket, slot);
+    return start + 1;
+}
+
+
+
+
+
+// The symbol buffer starts with this header. Keep the three unused binding
+// fields contiguous so instantiation can copy the diagnostic as one range.
+type SymbolHeader {
+    types: i64, signatures: i64, cleanup: i64, result: i64,
+    unused_start: i64, unused_end: i64, unused_type: i64,
+    instances: i64, formal: i64, concrete: i64, names: i64,
+    implementation: i64, combine_alias: i64, binder: i64,
+    borrow_base: i64, arena: i64
+}
+
+type CompilerTables {
+    types: i64, signatures: i64, cleanup: i64, instances: i64, names: i64
+}
+
+type TreeHeader { types: i64, symbols: i64 }
+type CompilerState { symbols: i64, tree: i64, tables: CompilerTables }
+
+// Allocate once. Instantiation copies the header, sharing these handles
+// while keeping a private stack of name bindings for each template.
+fn new_compiler() -> CompilerState {
+    let symbols = bytes_new(size_of(SymbolHeader));
+    let tree = bytes_new(size_of(TreeHeader));
+    // The signature buffer begins with the Binary registration list head.
+    let tables = CompilerTables(bytes_new(0), bytes_new(size_of(i64)), bytes_new(0), bytes_new(0), names_new());
+    store64(symbols,offset_of(SymbolHeader, types),tables.types);
+    store64(symbols,offset_of(SymbolHeader, signatures),tables.signatures);
+    store64(symbols,offset_of(SymbolHeader, cleanup),tables.cleanup);
+    store64(symbols,offset_of(SymbolHeader, instances),tables.instances);
+    store64(symbols,offset_of(SymbolHeader, names),tables.names);
+    return CompilerState(symbols,tree,tables);
+}
+
+fn type_table(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, types)); }
+fn signature_table(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, signatures)); }
+fn defer_stack(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, cleanup)); }
+fn instance_queue(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, instances)); }
+fn name_table(symbols: i64) -> i64 { return load64(symbols,offset_of(SymbolHeader, names)); }
+
+fn intrinsic() -> i64 {
+    if (starts("stage") && !word(at(5))) { return 1; }
+    if (starts("seek") && !word(at(4))) { return 1; }
+    if (starts("diag_instance") && !word(at(13))) { return 2; }
+    if (!letter(at(0))) { fail("expected name"); }
+    if (starts("diag_range") && !word(at(10))) { return 2; }
+    if (starts("diag_related") && !word(at(12))) { return 2; }
+    if (starts("diag_types") && !word(at(10))) { return 2; }
+    if (starts("diag_arity") && !word(at(10))) { return 2; }
+    if (starts("diag_missing") && !word(at(12))) { return 1; }
+    if (starts("diag_expected") && !word(at(13))) { return 1; }
+    if (starts("source_byte") && !word(at(11))) { return 1; }
+    if (starts("library_mode") && !word(at(12))) { return 0; }
+    if (starts("cursor") && !word(at(6))) { return 0; }
+    if (starts("decimal") && !word(at(7))) { return 1; }
+    if (starts("span") && !word(at(4))) { return 2; }
+    if (starts("source_slice") && !word(at(12))) { return 2; }
+    if (starts("load64") && !word(at(6))) { return 2; }
+    if (starts("store64") && !word(at(7))) { return 3; }
+    if (starts("step") && !word(at(4))) { return 0; }
+    if ((starts("at") && !word(at(2))) || (starts("put") && !word(at(3))) ||
+        (starts("bytes_new") && !word(at(9))) || (starts("bytes_len") && !word(at(9)))) {
+        return 1;
+    }
+    if ((starts("bytes_get") && !word(at(9))) ||
+        (starts("bytes_resize") && !word(at(12)))) { return 2; }
+    if (starts("bytes_set") && !word(at(9))) { return 3; }
+    if ((starts("starts") && !word(at(6))) || (starts("emit") && !word(at(4))) ||
+        (starts("fail") && !word(at(4)))) { return 251; }
+    return 255;
+}
+
+// SymbolEntry records follow the header. The detail field holds the
+// signature offset for a function, read flag for a local, or folded
+// integer value for a module constant (kind 256).
+// Function arities 0..250, text builtin 251, pending initialization
+// 252, immutable 253, assignable 254, missing 255. Types also use 250
+// and are distinguished by the type table.
+type SymbolEntry {
+    kind: i64, start: i64, end: i64, result: i64, detail: i64, name_id: i64
+}
+
+fn symbol_kind(symbols: i64, slot: i64) -> i64 {
+    return load64(symbols,slot + offset_of(SymbolEntry, kind));
+}
+
+fn symbol_start(symbols: i64, slot: i64) -> i64 {
+    return load64(symbols,slot + offset_of(SymbolEntry, start));
+}
+
+fn symbol_end(symbols: i64, slot: i64) -> i64 {
+    return load64(symbols,slot + offset_of(SymbolEntry, end));
+}
+
+fn symbol_detail(symbols: i64, slot: i64) -> i64 {
+    return load64(symbols,slot + offset_of(SymbolEntry, detail));
+}
+
+// The pool identifies spellings, never declarations. Reused spellings
+// still resolve against the current frame, from newest binding to oldest.
+fn lookup_binding(symbols: i64, key: i64, stop: i64) -> i64 {
+    let alias = load64(symbols,offset_of(SymbolHeader, combine_alias));
+    if (alias && starts("combine") && !word(at(7))) { return alias; }
+    var slot = bytes_len(symbols);
+    while (slot > size_of(SymbolHeader)) {
+        slot = slot - size_of(SymbolEntry);
+        if (slot != alias && load64(symbols,slot + offset_of(SymbolEntry,name_id)) == key) {
+            if (key) { return slot; }
+            // Full pool. Compare uninterned names by their original bytes.
+            let start = symbol_start(symbols,slot);
+            let size = stop - cursor();
+            if (symbol_end(symbols,slot) - start == size) {
+                var i = 0;
+                while (i < size && source_byte(start + i) == at(i)) { i = i + 1; }
+                if (i == size) { return slot; }
+            }
+        }
+    }
+    return 0;
+}
+
+fn named_entry(symbols: i64) -> i64 {
+    let stop = after_name();
+    return lookup_binding(symbols,name_intern(name_table(symbols),cursor(),stop),stop);
+}
+
+fn layout_keyword() -> i64 {
+    return (starts("array_size") && !word(at(10))) || (starts("size_of") && !word(at(7))) ||
+        (starts("align_of") && !word(at(8))) || (starts("offset_of") && !word(at(9)));
+}
+
+fn bind_name(symbols: i64, kind: i64) -> i64 {
+    if (!letter(at(0))) { fail("expected name"); }
+    // Locals may hide a hosted intrinsic, never a live source declaration.
+    let stop = after_name();
+    let key = name_intern(name_table(symbols),cursor(),stop);
+    let previous = lookup_binding(symbols,key,stop);
+    if (((kind < 252 || kind == 256) && intrinsic() != 255) || previous != 0) {
+        diag_range(cursor(),stop);
+        if (previous) { diag_related(symbol_start(symbols,previous),symbol_end(symbols,previous)); }
+        fail("duplicate or shadowed name");
+    }
+    if ((starts("try") && !word(at(3))) || (starts("defer") && !word(at(5))) ||
+        (starts("match") && !word(at(5))) || (starts("i64") && !word(at(3)))) {
+        fail("reserved name");
+    }
+    if (layout_keyword() || (starts("comptime") && !word(at(8)))) { fail("reserved name"); }
+    let slot = bytes_len(symbols);
+    bytes_resize(symbols,slot + size_of(SymbolEntry));
+    store64(symbols,slot + offset_of(SymbolEntry, kind),kind);
+    store64(symbols,slot + offset_of(SymbolEntry, start),cursor());
+    store64(symbols,slot + offset_of(SymbolEntry, end),stop);
+    store64(symbols,slot + offset_of(SymbolEntry, name_id),key);
+    advance(symbol_end(symbols,slot) - cursor());
+    return slot;
+}
+
+fn emit_name(symbols: i64, slot: i64) -> i64 {
+    emit("n_");
+    return source_slice(symbol_start(symbols,slot),symbol_end(symbols,slot));
+}
+
+fn symbol_type(symbols: i64, slot: i64) -> i64 {
+    if (slot == 0) { return 0; }
+    return load64(symbols,slot + offset_of(SymbolEntry, result));
+}
+
+// Compare the common prefix and suffix around one insertion, deletion,
+// substitution or adjacent transposition. Work is linear in candidate length.
+fn one_edit(start: i64, size: i64, typed: i64) -> i64 {
+    if (size < 3 || size > typed + 1 || typed > size + 1) { return 0; }
+    var i = 0;
+    while (i < size && i < typed && source_byte(start + i) == at(i)) { i = i + 1; }
+    var left = size;
+    var right = typed;
+    while (left > i && right > i && source_byte(start + left - 1) == at(right - 1)) {
+        left = left - 1;
+        right = right - 1;
+    }
+    if (left <= i + 1 && right <= i + 1) { return 1; }
+    return left == i + 2 && right == i + 2 &&
+        source_byte(start + i) == at(i + 1) && source_byte(start + i + 1) == at(i);
+}
+
+fn suggest_name(symbols: i64, size: i64) -> i64 {
+    if (size < 3) { return 0; }
+    var next = size;
+    while (source_space(at(next))) {
+        next = next + 1;
+    }
+    if (at(next) == 47 && at(next + 1) == 47) { return 0; }
+    let call = at(next) == 40;
+    var candidate = 0;
+    var slot = bytes_len(symbols);
+    while (slot > size_of(SymbolHeader)) {
+        slot = slot - size_of(SymbolEntry);
+        let kind = symbol_kind(symbols,slot);
+        let start = symbol_start(symbols,slot);
+        let length = symbol_end(symbols,slot) - start;
+        if (slot != load64(symbols,offset_of(SymbolHeader, combine_alias)) && kind != 252 && ((kind <= 250) == call || (kind == 250 && at(next) == 46)) &&
+            one_edit(start,length,size)) {
+            if (candidate) { return 0; }
+            candidate = slot;
+        }
+    }
+    if (candidate) {
+        diag_related(symbol_start(symbols,candidate),symbol_end(symbols,candidate));
+    }
+    return 0;
+}
+
+fn resolve(symbols: i64) -> i64 {
+    let builtin = intrinsic();
+    let slot = named_entry(symbols);
+    if (!slot && builtin != 255) { return builtin; }
+    if (!slot) {
+        diag_range(cursor(),after_name());
+        suggest_name(symbols,after_name() - cursor());
+        fail("unknown name");
+    }
+    let kind = symbol_kind(symbols,slot);
+    if (kind == 252) {
+        diag_range(cursor(),after_name());
+        diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
+        fail("read during initialization");
+    }
+    return kind;
+}
+
+
+
+
+// ID 0 denotes i64. Other IDs are offsets into a sequence of declarations
+// starting at byte 1. Each header holds source offset, member count and
+// kind (record 0, enum 1, result 2, alias 3, opaque record 4 + file end). Each member holds source offset and field or payload type (-1 for nullary variants).
+type TypeHeader { start: i64, count: i64, kind: i64 }
+type TypeMember { start: i64, payload: i64 }
+
+fn member_offset(id: i64, index: i64) -> i64 {
+    return id + size_of(TypeHeader) + index * size_of(TypeMember);
+}
+
+fn type_kind(types: i64, id: i64) -> i64 {
+    return load64(types,id + offset_of(TypeHeader,kind));
+}
+
+fn member_count(types: i64, id: i64) -> i64 {
+    if (!id) { return 0; }
+    return load64(types,id + offset_of(TypeHeader,count));
+}
+
+fn variant_count(types: i64, id: i64) -> i64 {
+    if (!id) { return 0; }
+    let kind = type_kind(types,id);
+    if (kind == 1 || kind == 2) { return member_count(types,id); }
+    return 0;
+}
+
+fn field_type(types: i64, id: i64, index: i64) -> i64 {
+    return load64(types,member_offset(id,index) + offset_of(TypeMember,payload));
+}
+
+fn type_start(types: i64, id: i64) -> i64 {
+    if (!id) { return 0 - 1; }
+    return load64(types,id + offset_of(TypeHeader,start));
+}
+
+// Check the expression's source location, including during generic replay.
+// The current driver module can differ from the template's defining file.
+fn require_representation(types: i64, id: i64, start: i64, end: i64) -> i64 {
+    if (!id) { return 0; }
+    let kind = type_kind(types,id);
+    if (kind >= 4 && (start < type_start(types,id) || start >= kind - 4)) {
+        diag_range(start,end);
+        diag_related(type_start(types,id),word_end(type_start(types,id)));
+        fail("opaque record representation");
+    }
+    return 0;
+}
+
+fn member_start(types: i64, id: i64, index: i64) -> i64 {
+    return load64(types,member_offset(id,index) + offset_of(TypeMember,start));
+}
+
+// Completed declarations have one size word after their member pairs.
+// All fields refer to earlier declarations, so a single pass suffices even
+// for deeply nested records with repeated subtrees.
+fn next_type(types: i64, id: i64) -> i64 {
+    return member_offset(id,member_count(types,id)) + size_of(i64);
+}
+
+fn layout_size(types: i64, id: i64) -> i64 {
+    if (!id) { return 8; }
+    return load64(types,next_type(types,id) - size_of(i64));
+}
+
+fn layout_overflow(start: i64) -> i64 {
+    diag_range(start,word_end(start));
+    return fail("type layout overflow");
+}
+
+fn finish_layout(types: i64, id: i64) -> i64 {
+    let tagged = variant_count(types,id);
+    var size = 0;
+    var i = 0;
+    while (i < member_count(types,id)) {
+        let field = field_type(types,id,i);
+        if (field >= 0) {
+            let width = layout_size(types,field);
+            if (tagged) {
+                if (width > size) { size = width; }
+            } else {
+                if (width > 9223372036854775807 - size) {
+                    return layout_overflow(member_start(types,id,i));
+                }
+                size = size + width;
+            }
+        }
+        i = i + 1;
+    }
+    if (tagged) {
+        if (size > 9223372036854775807 - 8) {
+            return layout_overflow(type_start(types,id));
+        }
+        size = size + 8;
+    }
+    let limit = next_type(types,id);
+    bytes_resize(types,limit);
+    return store64(types,limit - size_of(i64),size);
+}
+
+fn matches_identifier(start: i64) -> i64 {
+    var i = 0;
+    while (word(at(i))) {
+        if (source_byte(start + i) != at(i)) { return 0; }
+        i = i + 1;
+    }
+    return !word(source_byte(start + i));
+}
+
+fn find_type(types: i64) -> i64 {
+    var id = 1;
+    while (id < bytes_len(types)) {
+        let start = load64(types,id + offset_of(TypeHeader,start));
+        if (start < 0 || (start >= cursor() && type_kind(types,id) != 2)) { return 0; }
+        if (type_kind(types,id) != 2 && matches_identifier(start)) { return id; }
+        id = next_type(types,id);
+    }
+    return 0;
+}
+
+// Kind 3 entries have no members. Their final word is the canonical
+// target ID, including zero for an alias of i64. Resolve once on insertion.
+fn canonical_type(types: i64, id: i64) -> i64 {
+    if (id && type_kind(types,id) == 3) { return load64(types,id + size_of(TypeHeader)); }
+    return id;
+}
+
+fn read_type(types: i64) -> i64 {
+    if (starts("i64") && !word(at(3))) { return advance(3); }
+    let id = find_type(types);
+    if (!id) { diag_range(cursor(),after_name()); fail("expected i64"); }
+    seek(after_name());
+    skip();
+    return canonical_type(types,id);
+}
+
+// A type parameter denotes -1 while reading the signature and its concrete
+// argument when checking a specialized body, including layout queries.
+fn argument_type(symbols: i64) -> i64 {
+    let formal = load64(symbols,offset_of(SymbolHeader,formal));
+    if (formal && matches_identifier(formal)) {
+        advance(after_name() - cursor());
+        return load64(symbols,offset_of(SymbolHeader,concrete));
+    }
+    return read_type(type_table(symbols));
+}
+
+fn emit_type(types: i64, id: i64) -> i64 {
+    if (!id) { return emit("I"); }
+    emit("T");
+    return decimal(id);
+}
+
+fn find_member(types: i64, id: i64) -> i64 {
+    var i = 0;
+    while (i < member_count(types,id)) {
+        if (matches_identifier(member_start(types,id,i))) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn member_index(types: i64, id: i64) -> i64 {
+    let index = find_member(types,id);
+    if (index < 0) { diag_range(cursor(),after_name()); fail("unknown member"); }
+    seek(after_name());
+    skip();
+    return index;
+}
+
+fn type_decl(symbols: i64, types: i64, is_enum: i64, opaque: i64) -> i64 {
+    let start = cursor();
+    bind_name(symbols,250);
+    if (!opaque && !is_enum && take(61)) {
+        let target = read_type(types);
+        require(59);
+        if (!bytes_len(types)) { bytes_resize(types,1); }
+        let alias = bytes_len(types);
+        bytes_resize(types,alias + size_of(TypeHeader) + size_of(i64));
+        store64(types,alias + offset_of(TypeHeader,start),start);
+        store64(types,alias + offset_of(TypeHeader,kind),3);
+        return store64(types,alias + size_of(TypeHeader),target);
+    }
+    require(123);
+    if (at(0) == 125) { fail("expected member"); }
+
+    if (!bytes_len(types)) { bytes_resize(types,1); }
+    let id = bytes_len(types);
+    bytes_resize(types,id + size_of(TypeHeader));
+    // Hide this declaration from read_type until all fields have types.
+    store64(types,id + offset_of(TypeHeader,start),0 - 1);
+    if (opaque) {
+        var limit = cursor();
+        while (source_byte(limit) >= 0 && source_byte(limit) != 12) { limit = limit + 1; }
+        store64(types,id + offset_of(TypeHeader,kind),4 + limit);
+    } else { store64(types,id + offset_of(TypeHeader,kind),is_enum); }
+    emit("typedef struct { ");
+    if (is_enum) { emit("I tag; "); }
+    var has_union = 0;
+    var count = 0;
+    while (at(0) != 125) {
+        if (!letter(at(0))) { fail("expected member"); }
+        let previous = find_member(types,id);
+        if (previous >= 0) {
+            let prior = member_start(types,id,previous);
+            diag_range(cursor(),after_name());
+            diag_related(prior,prior + after_name() - cursor());
+            fail("duplicate member");
+        }
+        let entry = bytes_len(types);
+        bytes_resize(types,entry + size_of(TypeMember));
+        store64(types,entry + offset_of(TypeMember,start),cursor());
+        seek(after_name());
+        skip();
+        if (is_enum && !take(40)) {
+            store64(types,entry + offset_of(TypeMember,payload),0 - 1);
+        } else {
+            if (!is_enum) { require(58); }
+            let field = read_type(types);
+            if (is_enum) {
+                require(41);
+                if (!has_union) { emit("union { "); has_union = 1; }
+            }
+            store64(types,entry + offset_of(TypeMember,payload),field);
+            emit_type(types,field);
+            emit(" f");
+            decimal(count);
+            emit("; ");
+        }
+        count = count + 1;
+        store64(types,id + offset_of(TypeHeader,count),count);
+        if (at(0) != 125) { require(44); }
+    }
+    require(125);
+    if (has_union) { emit("}; "); }
+    store64(types,id + offset_of(TypeHeader,start),start);
+    finish_layout(types,id);
+    emit("} ");
+    emit_type(types,id);
+    emit(";");
+    return put(10);
+}
+
+
+
+
+// Consume the 63 nonnegative count bits most significant first. The seed
+// has no division or shifts. Size is width times the prefix consumed so far.
+fn array_bytes(width: i64, count: i64, start: i64, end: i64, array: i64) -> i64 {
+    if (count < 0) {
+        diag_range(start,end);
+        // Keep the original negative-count diagnostic for size_of(T, n).
+        if (!array) { return fail("negative array count"); }
+        return fail("negative array length");
+    }
+    let high = 4611686018427387904;
+    let limit = 9223372036854775807;
+    var rest = count;
+    var size = 0;
+    var bits = 63;
+    while (bits) {
+        var extra = 0;
+        if (rest >= high) {
+            rest = rest - high;
+            extra = width;
+        }
+        // Check 2 * size + extra before either addition can wrap.
+        if (size > limit - size - extra) {
+            diag_range(start,end);
+            return fail("type layout overflow");
+        }
+        size = size + size + extra;
+        rest = rest + rest;
+        bits = bits - 1;
+    }
+    return size;
+}
+
+// Every bootstrap value is aligned to eight bytes and occupies a multiple
+// of eight bytes. The caller has resolved a valid field or payload index.
+// Prefix sums fit because finish_layout checked the entire declaration.
+fn field_offset(types: i64, id: i64, index: i64) -> i64 {
+    if (variant_count(types,id)) { return 8; }
+    var offset = 0;
+    var i = 0;
+    while (i < index) {
+        offset = offset + layout_size(types,field_type(types,id,i));
+        i = i + 1;
+    }
+    return offset;
+}
+
+
+
+
+// Byte offsets identify nodes. Links stay valid as the buffer grows.
+// Match arms reuse extra and result for the binder's source range.
+type ExprNode {
+    tag: i64, start: i64, end: i64, payload: i64,
+    child: i64, sibling: i64, extra: i64, result: i64
+}
+
+// Tags 1..7: integer, variable, call, text, group, not, binary.
+// Tags 8..13: record, projection, variant, match, arm, try. Tag 14 applies an inline callback.
+// Tag 15 holds a folded constant.
+fn node(tree: i64, tag: i64, start: i64, end: i64) -> i64 {
+    let id = bytes_len(tree);
+    if (id > 1048576 - size_of(ExprNode)) { fail("expression arena exhausted"); }
+    bytes_resize(tree,id + size_of(ExprNode));
+    store64(tree,id + offset_of(ExprNode,tag),tag);
+    store64(tree,id + offset_of(ExprNode,start),start);
+    store64(tree,id + offset_of(ExprNode,end),end);
+    return id;
+}
+
+fn expr_type(tree: i64, id: i64) -> i64 {
+    return load64(tree,id + offset_of(ExprNode,result));
+}
+
+// Read a completed node by value. Parsing still patches links in place.
+fn read_node(tree: i64, id: i64) -> ExprNode {
+    return ExprNode(
+        load64(tree,id + offset_of(ExprNode,tag)),
+        load64(tree,id + offset_of(ExprNode,start)),
+        load64(tree,id + offset_of(ExprNode,end)),
+        load64(tree,id + offset_of(ExprNode,payload)),
+        load64(tree,id + offset_of(ExprNode,child)),
+        load64(tree,id + offset_of(ExprNode,sibling)),
+        load64(tree,id + offset_of(ExprNode,extra)),
+        load64(tree,id + offset_of(ExprNode,result)));
+}
+
+
+
+
+// Only the scanner and the arena codec know the numeric encoding.
+// The high byte distinguishes the two inclusive comparisons.
+type Infix { code: i64, level: i64, width: i64 }
+enum BinaryOp { Add, Subtract, Multiply, Equal, Different, Less, LessEqual,
+                Greater, GreaterEqual, And, Or }
+type BinaryExpr { op: BinaryOp, left: i64, right: i64 }
+
+fn peek_infix() -> Infix {
+    let code = at(0);
+    if (starts("||")) { return Infix(code,1,2); }
+    if (starts("&&")) { return Infix(code,2,2); }
+    if (starts("==") || starts("!=")) { return Infix(code,3,2); }
+    if (code == 60 || code == 62) {
+        if (at(1) == 61) { return Infix(code + 256,4,2); }
+        return Infix(code,4,1);
+    }
+    if (code == 43 || code == 45) { return Infix(code,5,1); }
+    if (code == 42) { return Infix(code,6,1); }
+    return Infix(0,0,0);
+}
+
+fn decode_op(code: i64) -> BinaryOp {
+    if (code == 43) { return BinaryOp.Add; }
+    if (code == 45) { return BinaryOp.Subtract; }
+    if (code == 42) { return BinaryOp.Multiply; }
+    if (code == 61) { return BinaryOp.Equal; }
+    if (code == 33) { return BinaryOp.Different; }
+    if (code == 60) { return BinaryOp.Less; }
+    if (code == 60 + 256) { return BinaryOp.LessEqual; }
+    if (code == 62) { return BinaryOp.Greater; }
+    if (code == 62 + 256) { return BinaryOp.GreaterEqual; }
+    if (code == 38) { return BinaryOp.And; }
+    if (code == 124) { return BinaryOp.Or; }
+    fail("invalid binary opcode");
+    return BinaryOp.Add;
+}
+
+fn read_binary(tree: i64, entry: ExprNode) -> BinaryExpr {
+    let right = load64(tree,entry.child + offset_of(ExprNode,sibling));
+    return BinaryExpr(decode_op(entry.payload),entry.child,right);
+}
+
+
+
+
+fn apply_binary(op: BinaryOp, a: i64, b: i64) -> i64 {
+    return match op {
+        BinaryOp.Add => a + b,
+        BinaryOp.Subtract => a - b,
+        BinaryOp.Multiply => a * b,
+        BinaryOp.Equal => a == b,
+        BinaryOp.Different => a != b,
+        BinaryOp.Less => a < b,
+        BinaryOp.LessEqual => a <= b,
+        BinaryOp.Greater => a > b,
+        BinaryOp.GreaterEqual => a >= b,
+        BinaryOp.And => a && b,
+        BinaryOp.Or => a || b
+    };
+}
+
+// Return the offending node to the diagnostic boundary. Constant expressions
+// must be pure on both sides, even when runtime evaluation would skip one.
+enum FoldError { Runtime(i64), TooDeep(i64) }
+
+fn fold(tree: i64, id: i64, depth: i64) -> FoldError!i64 {
+    if (depth > 256) { fail FoldError.TooDeep(id); }
+    let entry = read_node(tree,id);
+    if (entry.tag == 15 || entry.tag == 1) { return entry.payload; }
+    if (entry.tag == 5) { return try fold(tree,entry.child,depth + 1); }
+    if (entry.tag == 6) {
+        let value = try fold(tree,entry.child,depth + 1);
+        return !value;
+    }
+    if (entry.tag == 7) {
+        let binary = read_binary(tree,entry);
+        let a = try fold(tree,binary.left,depth + 1);
+        let b = try fold(tree,binary.right,depth + 1);
+        return apply_binary(binary.op,a,b);
+    }
+    fail FoldError.Runtime(id);
+}
+
+fn fold_failure(tree: i64, id: i64, limit: i64) -> i64 {
+    let entry = read_node(tree,id);
+    diag_range(entry.start,entry.end);
+    if (limit) { return fail("expression nesting limit"); }
+    return fail("runtime dependency in comptime");
+}
+
+fn constant_value(tree: i64, id: i64) -> i64 {
+    return match fold(tree,id,0) {
+        Ok(value) => value,
+        Err(reason) => match reason {
+            FoldError.Runtime(bad) => fold_failure(tree,bad,0),
+            FoldError.TooDeep(deep) => fold_failure(tree,deep,1)
+        }
+    };
+}
+
+fn layout_query(symbols: i64) -> i64 {
+    let types = type_table(symbols);
+    let offset = starts("offset_of");
+    let alignment = starts("align_of");
+    advance(after_name() - cursor());
+    require(40);
+    let begin = cursor();
+    let end = after_name();
+    let id = argument_type(symbols);
+    var value = layout_size(types,id);
+    if (alignment) { value = 8; }
+    if (offset) {
+        if (!id || variant_count(types,id)) {
+            diag_range(begin,end);
+            fail("offset_of requires a record");
+        }
+        require(44);
+        require_representation(types,id,begin,end);
+        let index = member_index(types,id);
+        value = field_offset(types,id,index);
+    }
+    return value;
+}
+
+// Spell the minimum i64 as two signed operations. Its magnitude alone
+// would force an out-of-range signed literal in the C translation.
+fn emit_constant(value: i64) -> i64 {
+    if (value < 0 - 9223372036854775807) { return emit("(-9223372036854775807LL - 1LL)"); }
+    emit("("); decimal(value); return emit("LL)");
+}
+
+
+
+
+// A distinct result for each (error enum, success type) pair. Use the same
+// layout as a two-variant payload enum. Kind 2 has no user-visible type name.
+fn is_result(types: i64, id: i64) -> i64 {
+    return id && type_kind(types,id) == 2;
+}
+
+fn result_type(types: i64, error_type: i64, success: i64) -> i64 {
+    var id = 1;
+    while (id < bytes_len(types)) {
+        if (is_result(types,id) && field_type(types,id,0) == success &&
+            field_type(types,id,1) == error_type) { return id; }
+        id = next_type(types,id);
+    }
+    bytes_resize(types,member_offset(id,2));
+    store64(types,id + offset_of(TypeHeader,start),type_start(types,error_type));
+    store64(types,id + offset_of(TypeHeader,count),2);
+    store64(types,id + offset_of(TypeHeader,kind),2);
+    store64(types,member_offset(id,0) + offset_of(TypeMember,payload),success);
+    store64(types,member_offset(id,1) + offset_of(TypeMember,payload),error_type);
+    finish_layout(types,id);
+    emit("typedef struct { I tag; union { ");
+    emit_type(types,success);
+    emit(" f0; ");
+    emit_type(types,error_type);
+    emit(" f1; }; } ");
+    emit_type(types,id);
+    emit(";");
+    put(10);
+    return id;
+}
+
+
+fn result_pattern() -> i64 {
+    if (starts("Ok") && !word(at(2))) { advance(2); return 0; }
+    if (starts("Err") && !word(at(3))) { advance(3); return 1; }
+    diag_range(cursor(),after_name());
+    return fail("expected Ok or Err");
+}
+
+
+
+// Each signature is followed by its parameters in declaration order.
+// A zero formal is monomorphic, a negative spelling requires Binary.
+// A negative body denotes an immediate callback. Saved bindings are
+// SymbolEntry records copied into the same buffer after the parameters.
+type Signature { formal: i64, body: i64, error_enum: i64, saved: i64 }
+type Parameter { declared: i64, annotation: i64 }
+
+fn signature_formal(signatures: i64, signature: i64) -> i64 {
+    return load64(signatures,signature + offset_of(Signature,formal));
+}
+
+fn signature_body(signatures: i64, signature: i64) -> i64 {
+    return load64(signatures,signature + offset_of(Signature,body));
+}
+
+fn signature_error(signatures: i64, signature: i64) -> i64 {
+    return load64(signatures,signature + offset_of(Signature,error_enum));
+}
+
+fn parameter_offset(signature: i64, index: i64) -> i64 {
+    return signature + size_of(Signature) + index * size_of(Parameter);
+}
+
+fn append_parameter(signatures: i64, param: Parameter) -> i64 {
+    let pos = bytes_len(signatures);
+    bytes_resize(signatures,pos + size_of(Parameter));
+    store64(signatures,pos + offset_of(Parameter,declared),param.declared);
+    return store64(signatures,pos + offset_of(Parameter,annotation),param.annotation);
+}
+
+fn parameter_at(signatures: i64, signature: i64, index: i64) -> Parameter {
+    let pos = parameter_offset(signature,index);
+    return Parameter(load64(signatures,pos + offset_of(Parameter,declared)),
+                     load64(signatures,pos + offset_of(Parameter,annotation)));
+}
+
+
+
+
+
+// Signatures and registrations are both append-only. The first word
+// of the signature buffer links to the oldest registration, or zero.
+// Source order matters for ambiguity diagnostics and delayed calls.
+type BinaryEntry { next: i64, concrete: i64, slot: i64, start: i64, end: i64 }
+
+fn register_binary(symbols: i64) -> i64 {
+    if (!starts("Binary") || word(at(6))) { fail("expected Binary"); }
+    advance(6);
+    require(60);
+    let concrete = read_type(type_table(symbols));
+    require(62);
+    if (!starts("using") || word(at(5))) { fail("expected using"); }
+    advance(5);
+    let start = cursor();
+    let end = after_name();
+    let slot = named_entry(symbols);
+    if (!slot) {
+        diag_range(start,end);
+        fail("unregistered Binary implementation");
+    }
+    let signatures = signature_table(symbols);
+    let signature = symbol_detail(symbols,slot);
+    if (symbol_kind(symbols,slot) != 2 || symbol_type(symbols,slot) != concrete ||
+        signature_formal(signatures,signature) || signature_error(signatures,signature) ||
+        parameter_at(signatures,signature,0).declared != concrete ||
+        parameter_at(signatures,signature,1).declared != concrete) {
+        diag_range(start,end);
+        diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
+        fail("wrong Binary implementation signature");
+    }
+    var link = 0;
+    var pos = load64(signatures,link);
+    while (pos) {
+        if (load64(signatures,pos + offset_of(BinaryEntry,slot)) == slot) {
+            diag_range(start,end);
+            diag_related(load64(signatures,pos + offset_of(BinaryEntry,start)),
+                         load64(signatures,pos + offset_of(BinaryEntry,end)));
+            fail("duplicate Binary implementation");
+        }
+        link = pos + offset_of(BinaryEntry,next);
+        pos = load64(signatures,link);
+    }
+    advance(end - start);
+    require(59);
+    pos = bytes_len(signatures);
+    bytes_resize(signatures,pos + size_of(BinaryEntry));
+    store64(signatures,link,pos);
+    store64(signatures,pos + offset_of(BinaryEntry,concrete),concrete);
+    store64(signatures,pos + offset_of(BinaryEntry,slot),slot);
+    store64(signatures,pos + offset_of(BinaryEntry,start),start);
+    return store64(signatures,pos + offset_of(BinaryEntry,end),end);
+}
+
+fn choose_binary(symbols: i64, concrete: i64, start: i64, end: i64, forward: i64) -> i64 {
+    let explicit = starts("using") && !word(at(5));
+    if (explicit) { advance(5); }
+    if (!explicit && forward && load64(symbols,offset_of(SymbolHeader, implementation))) { return load64(symbols,offset_of(SymbolHeader, implementation)); }
+    let entries = signature_table(symbols);
+    var pos = load64(entries,0);
+    var chosen = 0;
+    // Delayed specialization may see registrations after this call.
+    // Stop at the first such entry, even for explicit selection.
+    while (pos && load64(entries,pos + offset_of(BinaryEntry,start)) < cursor()) {
+        if (load64(entries,pos + offset_of(BinaryEntry,concrete)) == concrete) {
+            if (explicit) {
+                if (matches_identifier(load64(entries,pos + offset_of(BinaryEntry,start)))) {
+                    advance(after_name() - cursor());
+                    return load64(entries,pos + offset_of(BinaryEntry,slot));
+                }
+            } else {
+                if (chosen) {
+                    diag_range(start,end);
+                    diag_related(load64(entries,pos + offset_of(BinaryEntry,start)),load64(entries,pos + offset_of(BinaryEntry,end)));
+                    fail("ambiguous Binary evidence");
+                }
+                chosen = load64(entries,pos + offset_of(BinaryEntry,slot));
+            }
+        }
+        pos = load64(entries,pos + offset_of(BinaryEntry,next));
+    }
+    if (explicit) {
+        diag_range(cursor(),after_name());
+        let slot = named_entry(symbols);
+        if (slot) { diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot)); }
+        fail("unregistered Binary implementation");
+    }
+    if (!chosen) {
+        diag_range(start,end);
+        fail("missing Binary evidence");
+    }
+    return chosen;
+}
+
+
+
+
+// During signature checking -1 denotes the formal type in SymbolHeader.concrete.
+// A negative spelling marks a Binary constraint.
+fn spelling(formal: i64) -> i64 {
+    if (formal < 0) { return 0 - formal; }
+    return formal;
+}
+
+fn substitute(declared: i64, concrete: i64) -> i64 {
+    if (declared < 0) { return concrete; }
+    return declared;
+}
+
+fn instance_name(id: i64) -> i64 {
+    emit("generic_");
+    return decimal(id);
+}
+
+fn callee(start: i64, end: i64) -> i64 {
+    if (end < 0) { return instance_name(0 - end); }
+    emit("n_");
+    return source_slice(start,end);
+}
+
+// Instance IDs are byte offsets beginning at one. Zero means no instance.
+type Specialization { slot: i64, concrete: i64, result: i64, start: i64, end: i64, method: i64 }
+
+fn instance_result(work: i64, id: i64) -> i64 {
+    return load64(work,id + offset_of(Specialization,result));
+}
+
+// Reserve before lowering any body so direct recursion reuses its entry.
+fn specialize(symbols: i64, slot: i64, concrete: i64, start: i64, end: i64, method: i64) -> i64 {
+    let work = instance_queue(symbols);
+    let types = type_table(symbols);
+    let signatures = signature_table(symbols);
+    let signature = symbol_detail(symbols,slot);
+    var id = 1;
+    while (id < bytes_len(work)) {
+        if (load64(work,id + offset_of(Specialization,slot)) == slot && load64(work,id + offset_of(Specialization,concrete)) == concrete &&
+            load64(work,id + offset_of(Specialization,method)) == method) { return id; }
+        id = id + size_of(Specialization);
+    }
+    if (id > 4096 * size_of(Specialization)) { fail("specialization limit"); }
+    bytes_resize(work,id + size_of(Specialization));
+    store64(work,id + offset_of(Specialization,method),method);
+    store64(work,id + offset_of(Specialization,slot),slot);
+    store64(work,id + offset_of(Specialization,concrete),concrete);
+    store64(work,id + offset_of(Specialization,start),start);
+    store64(work,id + offset_of(Specialization,end),end);
+
+    // Hoist the prototype and any new result typedef ahead of the caller.
+    stage(0);
+    var output = substitute(symbol_type(symbols,slot),concrete);
+    let error_enum = signature_error(signatures,signature);
+    if (error_enum) { output = result_type(types,error_enum,output); }
+    store64(work,id + offset_of(Specialization,result),output);
+    emit_type(types,output); emit(" "); instance_name(id); emit("(");
+    let count = symbol_kind(symbols,slot);
+    if (!count) { emit("void"); }
+    var i = 0;
+    while (i < count) {
+        if (i) { emit(", "); }
+        emit_type(types,substitute(parameter_at(signatures,signature,i).declared,concrete));
+        i = i + 1;
+    }
+    emit(");"); put(10);
+    stage(1);
+    return id;
+}
+
+
+
+
+fn arena_module() -> i64 {
+    return starts("// @nabla-arena-v1") && (at(18) == 10 || at(18) == 13);
+}
+
+// Only declarations in the marked hosted library supply these effects.
+// Ordinary signatures use Signature.saved for the effect instead of template bindings.
+fn arena_effect() -> i64 {
+    if (starts("region_alloc") && !word(at(12))) { return 7; }
+    if (starts("region_ref") && !word(at(10))) { return 7; }
+    if (starts("region_subslice") && !word(at(15))) { return 7; }
+    if (starts("region_open") && !word(at(11))) { return 8; }
+    if (starts("region_close") && !word(at(12))) { return 9; }
+    if (starts("arena_new") && !word(at(9))) { return 1; }
+    if (starts("arena_alloc") && !word(at(11))) { return 2; }
+    if (starts("arena_reset") && !word(at(11))) { return 3; }
+    if (starts("subslice") && !word(at(8))) { return 4; }
+    if ((starts("slice_read") && !word(at(10))) ||
+        (starts("slice_write") && !word(at(11))) ||
+        (starts("slice_check") && !word(at(11)))) { return 5; }
+    if (starts("slice_copy") && !word(at(10))) { return 6; }
+    return 0;
+}
+
+// Signatures are frozen while checking a body. Use their unused tail as
+// a scoped log of triples (binding slot, origin, reset location). A fresh
+// arena points to itself, a slice points to its arena, and aliases refer
+// directly to the original event. A reset records its arena and source.
+type BorrowEvent { slot: i64, origin: i64, reset: i64 }
+
+fn borrow_event(log: i64, slot: i64, origin: i64, reset: i64) -> i64 {
+    let event = bytes_len(log);
+    bytes_resize(log,event + size_of(BorrowEvent));
+    store64(log,event + offset_of(BorrowEvent,slot),slot);
+    store64(log,event + offset_of(BorrowEvent,origin),origin);
+    store64(log,event + offset_of(BorrowEvent,reset),reset);
+    return event;
+}
+
+fn local_origin(symbols: i64, slot: i64) -> i64 {
+    let log = signature_table(symbols);
+    var event = bytes_len(log);
+    while (event > load64(symbols,offset_of(SymbolHeader,borrow_base))) {
+        event = event - size_of(BorrowEvent);
+        if (load64(log,event + offset_of(BorrowEvent,slot)) == slot) { return load64(log,event + offset_of(BorrowEvent,origin)); }
+    }
+    return 0;
+}
+
+fn ungroup(tree: i64, id: i64) -> i64 {
+    var node_id = id;
+    while (load64(tree,node_id + offset_of(ExprNode,tag)) == 5) { node_id = load64(tree,node_id + offset_of(ExprNode,child)); }
+    return node_id;
+}
+
+// Variable and try nodes carry origins. Other expressions, including
+// explicitly matched results, retain the library's dynamic checks.
+fn borrow_origin(tree: i64, id: i64) -> i64 {
+    let value = ungroup(tree,id);
+    let tag = load64(tree,value + offset_of(ExprNode,tag));
+    if (tag == 2 || tag == 13) { return load64(tree,value + offset_of(ExprNode,payload)); }
+    return 0;
+}
+
+fn check_slice(log: i64, tree: i64, arg: i64) -> i64 {
+    let view = borrow_origin(tree,arg);
+    if (view <= 0) { return 0; }
+    let owner = load64(log,view + offset_of(BorrowEvent,origin));
+    var event = bytes_len(log);
+    while (event > view + size_of(BorrowEvent)) {
+        event = event - size_of(BorrowEvent);
+        let reset = load64(log,event + offset_of(BorrowEvent,reset));
+        if (reset && !load64(log,event + offset_of(BorrowEvent,slot)) && load64(log,event + offset_of(BorrowEvent,origin)) == owner) {
+            let name_id = ungroup(tree,arg);
+            diag_range(load64(tree,name_id + offset_of(ExprNode,start)),load64(tree,name_id + offset_of(ExprNode,end)));
+            diag_related(reset,reset + 11);
+            fail("stale arena borrow");
+        }
+    }
+    return view;
+}
+
+// Negative origins identify the lexical region binding. A direct return
+// or a write to an older binding would outlive that region's cleanup.
+fn check_escape(symbols: i64, tree: i64, root: i64, destination: i64) -> i64 {
+    let origin = borrow_origin(tree,root);
+    if (origin < 0 && destination < 0 - origin) {
+        let slot = 0 - origin;
+        diag_range(load64(tree,root + offset_of(ExprNode,start)),load64(tree,root + offset_of(ExprNode,end)));
+        diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
+        fail("escaping region borrow");
+    }
+    return 0;
+}
+
+// Each write shadows the previous origin, including when a helper or
+// projection produces an unknown value. Copies retain their original event.
+fn assign_origin(symbols: i64, slot: i64, origin: i64) -> i64 {
+    if (origin || local_origin(symbols,slot)) {
+        borrow_event(signature_table(symbols),slot,origin,0);
+    }
+    return 0;
+}
+
+// The condition and body may see a different assignment on the back edge.
+// Forget mutable facts before checking either. Immutable aliases survive.
+fn enter_loop(symbols: i64) -> i64 {
+    let log = signature_table(symbols);
+    let end = bytes_len(log);
+    var event = load64(symbols,offset_of(SymbolHeader,borrow_base));
+    while (event < end) {
+        let slot = load64(log,event + offset_of(BorrowEvent,slot));
+        if (slot > 0 && symbol_kind(symbols,slot) == 254) {
+            assign_origin(symbols,slot,0);
+        }
+        event = event + size_of(BorrowEvent);
+    }
+    return 0;
+}
+
+fn last_write(log: i64, begin: i64, end: i64, slot: i64) -> i64 {
+    var event = end;
+    while (event > begin) {
+        event = event - size_of(BorrowEvent);
+        if (load64(log,event + offset_of(BorrowEvent,slot)) == slot) { return event; }
+    }
+    return 0;
+}
+
+// Hide a complete arm until we know whether its sibling continues.
+// Reversing this encoding keeps all origin offsets stable, including
+// allocations and resets created inside the only surviving arm.
+fn toggle_arm(log: i64, begin: i64, end: i64) -> i64 {
+    var event = begin;
+    while (event < end) {
+        store64(log,event + offset_of(BorrowEvent,slot),0 - 1 - load64(log,event + offset_of(BorrowEvent,slot)));
+        event = event + size_of(BorrowEvent);
+    }
+    return 0;
+}
+
+// On a single continuing edge keep the event order but unlink bindings
+// whose stack slots can be reused by a subsequent declaration.
+fn leave_scope(log: i64, begin: i64, scope: i64) -> i64 {
+    var event = begin;
+    while (event < bytes_len(log)) {
+        if (load64(log,event + offset_of(BorrowEvent,slot)) >= scope) { store64(log,event + offset_of(BorrowEvent,slot),0); }
+        event = event + size_of(BorrowEvent);
+    }
+    return 0;
+}
+
+// A two-way join can keep only pre-existing identities. Park the final
+// write to each outer binding and every reset of a pre-existing owner.
+// Leave holes for join_arms to compact after it compares the two ranges.
+fn park_range(log: i64, mark: i64, begin: i64, end: i64, scope: i64) -> i64 {
+    var event = begin;
+    while (event < end) {
+        let slot = load64(log,event + offset_of(BorrowEvent,slot));
+        let owner = load64(log,event + offset_of(BorrowEvent,origin));
+        let reset = load64(log,event + offset_of(BorrowEvent,reset));
+        if (reset && owner < mark) {
+            store64(log,event + offset_of(BorrowEvent,slot),0 - 1);
+        } else {
+            if (slot > 0 && slot < scope && !last_write(log,event + size_of(BorrowEvent),end,slot)) {
+                store64(log,event + offset_of(BorrowEvent,slot),0 - slot);
+                if (owner >= mark) { store64(log,event + offset_of(BorrowEvent,origin),0); }
+            } else {
+                store64(log,event + offset_of(BorrowEvent,slot),0);
+                store64(log,event + offset_of(BorrowEvent,reset),0);
+            }
+        }
+        event = event + size_of(BorrowEvent);
+    }
+    return 0;
+}
+
+// Both arms continue. Compare each second-arm write with the first arm,
+// consuming its counterpart. Unpaired writes must agree with the incoming
+// value, which local_origin still sees because both arms are parked.
+fn merge_writes(symbols: i64, mark: i64, split: i64) -> i64 {
+    let log = signature_table(symbols);
+    var event = bytes_len(log);
+    while (event > mark) {
+        event = event - size_of(BorrowEvent);
+        let slot = load64(log,event + offset_of(BorrowEvent,slot));
+        if (slot < 0 && !load64(log,event + offset_of(BorrowEvent,reset))) {
+            var other = 0;
+            if (event >= split) { other = last_write(log,mark,split,slot); }
+            var origin = 0;
+            if (other) {
+                origin = load64(log,other + offset_of(BorrowEvent,origin));
+                store64(log,other + offset_of(BorrowEvent,slot),0);
+            } else { origin = local_origin(symbols,0 - slot); }
+            if (load64(log,event + offset_of(BorrowEvent,origin)) != origin) { store64(log,event + offset_of(BorrowEvent,origin),0); }
+        }
+    }
+    return 0;
+}
+
+fn reset_in_arm(log: i64, begin: i64, end: i64, owner: i64) -> i64 {
+    var event = begin;
+    while (event < end) {
+        if (load64(log,event + offset_of(BorrowEvent,reset)) && load64(log,event + offset_of(BorrowEvent,origin)) == owner) { return 1; }
+        event = event + size_of(BorrowEvent);
+    }
+    return 0;
+}
+
+// Intersect resets and restore writes from continuing edges. Decide
+// which second-arm resets survive before compacting over the first arm.
+fn join_arms(log: i64, mark: i64, split: i64, yes: i64, no: i64) -> i64 {
+    var event = split;
+    while (event < bytes_len(log)) {
+        if (load64(log,event + offset_of(BorrowEvent,reset)) && !yes &&
+            !reset_in_arm(log,mark,split,load64(log,event + offset_of(BorrowEvent,origin)))) {
+            store64(log,event + offset_of(BorrowEvent,slot),0);
+        }
+        event = event + size_of(BorrowEvent);
+    }
+    var out = mark;
+    event = mark;
+    while (event < bytes_len(log)) {
+        let slot = load64(log,event + offset_of(BorrowEvent,slot));
+        let reset = load64(log,event + offset_of(BorrowEvent,reset));
+        let keep_first = event < split && !yes && (!reset || no);
+        let keep_second = event >= split && !no;
+        if (slot && (keep_first || keep_second)) {
+            if (reset) { store64(log,out + offset_of(BorrowEvent,slot),0); }
+            else { store64(log,out + offset_of(BorrowEvent,slot),0 - slot); }
+            store64(log,out + offset_of(BorrowEvent,origin),load64(log,event + offset_of(BorrowEvent,origin)));
+            store64(log,out + offset_of(BorrowEvent,reset),reset);
+            out = out + size_of(BorrowEvent);
+        }
+        event = event + size_of(BorrowEvent);
+    }
+    return bytes_resize(log,out);
+}
+
+// Called after argument evaluation. On the continuing edge of try,
+// reset succeeded. A failed reset exits the function without a next use.
+fn try_origin(symbols: i64, tree: i64, operand: i64) -> i64 {
+    let call = ungroup(tree,operand);
+    if (load64(tree,call + offset_of(ExprNode,tag)) != 3) { return 0; }
+    let effect = 0 - load64(tree,call + offset_of(ExprNode,extra));
+    if (effect <= 0) { return 0; }
+    let log = signature_table(symbols);
+    if (effect == 1) { return borrow_event(log,0,bytes_len(log),0); }
+    let arg = load64(tree,call + offset_of(ExprNode,child));
+    if (!arg) { return 0; }
+    if (effect == 7) { return borrow_origin(tree,arg); }
+    if (effect > 7) { return 0; }
+    if (effect <= 3) {
+        let owner = borrow_origin(tree,arg);
+        if (!owner) { return 0; }
+        if (effect == 2) { return borrow_event(log,0,owner,0); }
+        borrow_event(log,0,owner,load64(tree,call + offset_of(ExprNode,start)));
+        return 0;
+    }
+    let view = check_slice(log,tree,arg);
+    if (effect == 4) { return view; }
+    if (effect == 6 && load64(tree,arg + offset_of(ExprNode,sibling))) {
+        check_slice(log,tree,load64(tree,arg + offset_of(ExprNode,sibling)));
+    }
+    return 0;
+}
+
+
+
+
+fn check_type(tree: i64, id: i64, expected: i64) -> i64 {
+    let actual = expr_type(tree,id);
+    if (actual != expected) {
+        let types = load64(tree,offset_of(TreeHeader,types));
+        diag_range(load64(tree,id + offset_of(ExprNode,start)),load64(tree,id + offset_of(ExprNode,end)));
+        if (is_result(types,actual)) { fail("unhandled result"); }
+        diag_types(type_start(types,expected),type_start(types,actual));
+        fail("type mismatch");
+    }
+    return 0;
+}
+
+fn pattern(types: i64, expected: i64) -> i64 {
+    if (is_result(types,expected)) { return result_pattern(); }
+    let begin = cursor();
+    if (read_type(types) != expected) {
+        diag_range(begin,cursor());
+        fail("wrong enum in pattern");
+    }
+    require(46);
+    return member_index(types,expected);
+}
+
+fn find_arm(tree: i64, subject: i64, index: i64) -> i64 {
+    var seen = load64(tree,subject + offset_of(ExprNode,sibling));
+    while (seen) {
+        if (load64(tree,seen + offset_of(ExprNode,payload)) == index) { return seen; }
+        seen = load64(tree,seen + offset_of(ExprNode,sibling));
+    }
+    return 0;
+}
+
+fn read_arm(symbols: i64, tree: i64, subject: i64) -> i64 {
+    let types = type_table(symbols);
+    let tag = expr_type(tree,subject);
+    let start = cursor();
+    let variant = pattern(types,tag);
+    let previous = find_arm(tree,subject,variant);
+    if (previous) {
+        diag_range(start,cursor());
+        diag_related(load64(tree,previous + offset_of(ExprNode,start)),load64(tree,previous + offset_of(ExprNode,end)));
+        fail("duplicate match arm");
+    }
+    let arm = node(tree,12,start,0);
+    store64(tree,arm + offset_of(ExprNode,payload),variant);
+    let payload_type = field_type(types,tag,variant);
+    if (payload_type >= 0) {
+        require(40);
+        store64(tree,arm + offset_of(ExprNode,extra),cursor());
+        store64(tree,arm + offset_of(ExprNode,result),after_name());
+        let slot = bind_name(symbols,253);
+        store64(symbols,slot + offset_of(SymbolEntry, result),payload_type);
+        require(41);
+    } else {
+        if (at(0) == 40) { fail("unexpected variant payload"); }
+    }
+    if (!starts("=>")) { fail("expected =>"); }
+    advance(2);
+    return arm;
+}
+
+fn check_arms(tree: i64, subject: i64) -> i64 {
+    let types = load64(tree,offset_of(TreeHeader,types));
+    let tag = expr_type(tree,subject);
+    var index = 0;
+    while (index < variant_count(types,tag)) {
+        if (!find_arm(tree,subject,index)) {
+            if (is_result(types,tag)) {
+                diag_missing(0 - index - 1);
+            } else {
+                diag_missing(member_start(types,tag,index));
+            }
+        }
+        index = index + 1;
+    }
+    fail("non-exhaustive match");
+    return 0;
+}
+
+fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> i64 {
+    if (depth > 256) { fail("expression nesting limit"); }
+    let types = type_table(symbols);
+    let start = cursor();
+    if (at(0) == 124) { fail("escaping closure"); }
+    let log = signature_table(symbols);
+    var left = 0;
+    if (starts("match") && !word(at(5))) {
+        advance(5);
+        let subject = parse(symbols,tree,1,depth + 1);
+        let tag = expr_type(tree,subject);
+        if (!tag || !variant_count(types,tag)) { fail("match requires an enum"); }
+        left = node(tree,11,start,0);
+        store64(tree,left + offset_of(ExprNode,child),subject);
+        require(123);
+        var tail = subject;
+        var arms = 0;
+        let branch = bytes_len(log);
+        while (at(0) != 125) {
+            let scope = bytes_len(symbols);
+            let arm = read_arm(symbols,tree,subject);
+            let mark = bytes_len(log);
+            let value = parse(symbols,tree,1,depth + 1);
+            // Keep the intersection of prior arms hidden from the next
+            // arm. Only a successful reset in every arm survives the match.
+            park_range(log,branch,mark,bytes_len(log),scope);
+            if (arms) {
+                join_arms(log,branch,mark,0,0);
+                park_range(log,branch,branch,bytes_len(log),scope);
+            }
+            bytes_resize(symbols,scope);
+            if (!arms) { store64(tree,left + offset_of(ExprNode,result),expr_type(tree,value)); }
+            check_type(tree,value,expr_type(tree,left));
+            store64(tree,arm + offset_of(ExprNode,end),load64(tree,value + offset_of(ExprNode,end)));
+            store64(tree,arm + offset_of(ExprNode,child),value);
+            store64(tree,tail + offset_of(ExprNode,sibling),arm);
+            tail = arm;
+            arms = arms + 1;
+            if (at(0) != 125) { require(44); }
+        }
+        if (arms != variant_count(types,tag)) { check_arms(tree,subject); }
+        join_arms(log,branch,bytes_len(log),0,1);
+        store64(tree,left + offset_of(ExprNode,end),cursor() + 1);
+        require(125);
+    }
+    if (!left && starts("try") && !word(at(3))) {
+        let destination = load64(symbols,offset_of(SymbolHeader,result));
+        if (!is_result(types,destination)) {
+            diag_range(start,start + 3);
+            fail("try requires a fallible function");
+        }
+        advance(3);
+        let operand = parse(symbols,tree,7,depth + 1);
+        let source = expr_type(tree,operand);
+        if (!is_result(types,source)) {
+            diag_range(start,load64(tree,operand + offset_of(ExprNode,end)));
+            fail("try requires a result");
+        }
+        if (field_type(types,destination,1) != field_type(types,source,1)) {
+            diag_range(start,load64(tree,operand + offset_of(ExprNode,end)));
+            diag_types(type_start(types,destination),type_start(types,source));
+            fail("incompatible error type");
+        }
+        left = node(tree,13,start,load64(tree,operand + offset_of(ExprNode,end)));
+        store64(tree,left + offset_of(ExprNode,payload),try_origin(symbols,tree,operand));
+        store64(tree,left + offset_of(ExprNode,child),operand);
+        store64(tree,left + offset_of(ExprNode,result),field_type(types,source,0));
+    }
+    if (!left && starts("comptime") && !word(at(8))) {
+        advance(8);
+        require(40);
+        let inner = parse(symbols,tree,1,depth + 1);
+        let value = constant_value(tree,inner);
+        left = node(tree,15,start,cursor() + 1);
+        store64(tree,left + offset_of(ExprNode,payload),value);
+        require(41);
+    }
+    if (!left && layout_keyword()) {
+        let array = starts("array_size");
+        let sized = starts("size_of");
+        var value = layout_query(symbols);
+        if (array || (sized && at(0) == 44)) {
+            require(44);
+            let count = parse(symbols,tree,1,depth + 1);
+            check_type(tree,count,0);
+            let extent = read_node(tree,count);
+            value = array_bytes(value,constant_value(tree,count),extent.start,extent.end,array);
+        }
+        left = node(tree,15,start,cursor() + 1);
+        store64(tree,left + offset_of(ExprNode,payload),value);
+        require(41);
+    }
+    if (!left && take(33)) {
+        let operand = parse(symbols,tree,7,depth + 1);
+        check_type(tree,operand,0);
+        left = node(tree,6,start,load64(tree,operand + offset_of(ExprNode,end)));
+        store64(tree,left + offset_of(ExprNode,child),operand);
+    }
+    if (!left && take(40)) {
+        let inner = parse(symbols,tree,1,depth + 1);
+        left = node(tree,5,start,cursor() + 1);
+        store64(tree,left + offset_of(ExprNode,child),inner);
+        store64(tree,left + offset_of(ExprNode,result),expr_type(tree,inner));
+        require(41);
+    }
+    if (!left && digit(at(0))) {
+        let value = integer();
+        left = node(tree,1,start,cursor());
+        store64(tree,left + offset_of(ExprNode,payload),value);
+        skip();
+    }
+    if (!left) {
+        let kind = resolve(symbols);
+        let slot = named_entry(symbols);
+        var nominal = 0;
+        if (kind == 250) {
+            let declaration = find_type(types);
+            nominal = canonical_type(types,declaration);
+            require_representation(types,nominal,start,after_name());
+            if (declaration && !nominal) {
+                diag_range(start,after_name());
+                fail("value is not callable");
+            }
+        }
+        let end = after_name();
+        advance(end - start);
+        var callback = 0;
+        var instance = 0;
+        var concrete = 0;
+        if (slot && kind <= 250 && !nominal) {
+            let info = symbol_detail(symbols,slot);
+            let formal = signature_formal(signature_table(symbols),info);
+            if (formal) {
+                if (!take(60)) {
+                    diag_range(start,end);
+                    fail("expected explicit type argument");
+                }
+                let forward = load64(symbols,offset_of(SymbolHeader,formal)) && matches_identifier(load64(symbols,offset_of(SymbolHeader,formal)));
+                concrete = argument_type(symbols);
+                var method = 0;
+                if (formal < 0) {
+                    method = choose_binary(symbols,concrete,start,end,forward);
+                }
+                require(62);
+                callback = signature_body(signature_table(symbols),info) < 0;
+                if (!callback) { instance = specialize(symbols,slot,concrete,start,end,method); }
+            }
+        }
+        if (nominal && variant_count(types,nominal)) {
+            require(46);
+            left = node(tree,10,start,after_name());
+            let variant = member_index(types,nominal);
+            store64(tree,left + offset_of(ExprNode,payload),variant);
+            let expected = field_type(types,nominal,variant);
+            if (expected >= 0) {
+                require(40);
+                let value = parse(symbols,tree,1,depth + 1);
+                check_type(tree,value,expected);
+                store64(tree,left + offset_of(ExprNode,child),value);
+                store64(tree,left + offset_of(ExprNode,end),cursor() + 1);
+                require(41);
+            } else {
+                if (at(0) == 40) { fail("unexpected variant payload"); }
+            }
+            store64(tree,left + offset_of(ExprNode,result),nominal);
+        } else {
+            if (take(40)) {
+                if (kind > 251) { diag_range(start,end); fail("value is not callable"); }
+                left = node(tree,3,start,0);
+                store64(tree,left + offset_of(ExprNode,payload),end);
+                store64(tree,left + offset_of(ExprNode,result),symbol_type(symbols,slot));
+                if (slot && !nominal && !instance && !callback) {
+                    let effect = load64(log,symbol_detail(symbols,slot) + offset_of(Signature,saved));
+                    store64(tree,left + offset_of(ExprNode,extra),0 - effect);
+                }
+                if (slot && slot == load64(symbols,offset_of(SymbolHeader,combine_alias))) {
+                    store64(tree,left + offset_of(ExprNode,extra),symbol_start(symbols,slot));
+                    store64(tree,left + offset_of(ExprNode,payload),symbol_end(symbols,slot));
+                }
+                if (instance) {
+                    store64(tree,left + offset_of(ExprNode,payload),0 - instance);
+                    store64(tree,left + offset_of(ExprNode,result),instance_result(instance_queue(symbols),instance));
+                }
+                if (callback) {
+                    store64(tree,left + offset_of(ExprNode,tag),14);
+                    store64(tree,left + offset_of(ExprNode,result),concrete);
+                }
+                var arity = kind;
+                if (nominal) {
+                    store64(tree,left + offset_of(ExprNode,tag),8);
+                    store64(tree,left + offset_of(ExprNode,result),nominal);
+                    arity = member_count(types,nominal);
+                }
+                if (kind == 251) {
+                    let quote = cursor();
+                    text_arg();
+                    let literal = node(tree,4,quote,cursor());
+                    store64(tree,left + offset_of(ExprNode,child),literal);
+                    skip();
+                } else {
+                    var count = 0;
+                    var link = left + offset_of(ExprNode,child);
+                    var more = at(0) != 41;
+                    while (more) {
+                        let scope = bytes_len(symbols);
+                        let enclosing = load64(symbols,offset_of(SymbolHeader,binder));
+                        if (callback && count == 1) {
+                            if (!take(124)) { fail("expected inline closure"); }
+                            let binder = bind_name(symbols,253);
+                            store64(symbols,binder + offset_of(SymbolEntry, result),concrete);
+                            store64(tree,left + offset_of(ExprNode,payload),symbol_start(symbols,binder));
+                            store64(tree,left + offset_of(ExprNode,extra),symbol_end(symbols,binder));
+                            require(124);
+                            store64(symbols,offset_of(SymbolHeader,binder),binder);
+                        }
+                        let arg = parse(symbols,tree,1,depth + 1);
+                        if (callback && count == 1) {
+                            bytes_resize(symbols,scope);
+                            store64(symbols,offset_of(SymbolHeader,binder),enclosing);
+                        }
+                        if (count < arity) {
+                            var expected = 0;
+                            if (nominal) {
+                                expected = field_type(types,nominal,count);
+                            } else {
+                                if (slot) {
+                                    let signature = symbol_detail(symbols,slot);
+                                    let param = parameter_at(signature_table(symbols),signature,count);
+                                    expected = substitute(param.declared,concrete);
+                                    if (expected != expr_type(tree,arg)) {
+                                        let annotation = param.annotation;
+                                        diag_related(annotation,word_end(annotation));
+                                    }
+                                }
+                            }
+                            check_type(tree,arg,expected);
+                        }
+                        store64(tree,link,arg);
+                        link = arg + offset_of(ExprNode,sibling);
+                        count = count + 1;
+                        more = take(44);
+                    }
+                    if (count != arity) {
+                        diag_range(start,end);
+                        diag_arity(arity,count);
+                        if (slot) { diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot)); }
+                        fail("wrong argument count");
+                    }
+                }
+                store64(tree,left + offset_of(ExprNode,end),cursor() + 1);
+                require(41);
+            } else {
+                if (kind <= 251) { fail("expected function call"); }
+                if (kind == 254 && slot < load64(symbols,offset_of(SymbolHeader,binder))) {
+                    diag_range(start,end);
+                    diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
+                    fail("mutable capture");
+                }
+                if (kind == 256) {
+                    left = node(tree,15,start,end);
+                    store64(tree,left + offset_of(ExprNode,payload),symbol_detail(symbols,slot));
+                } else {
+                    left = node(tree,2,start,end);
+                    store64(tree,left + offset_of(ExprNode,payload),local_origin(symbols,slot));
+                    store64(symbols,slot + offset_of(SymbolEntry,detail),1);
+                    store64(tree,left + offset_of(ExprNode,result),symbol_type(symbols,slot));
+                }
+            }
+        }
+    }
+    while (take(46)) {
+        let owner = expr_type(tree,left);
+        if (!owner || variant_count(types,owner)) { fail("expected record"); }
+        require_representation(types,owner,cursor(),after_name());
+        let access = node(tree,9,start,after_name());
+        let field = member_index(types,owner);
+        store64(tree,access + offset_of(ExprNode,payload),field);
+        store64(tree,access + offset_of(ExprNode,child),left);
+        store64(tree,access + offset_of(ExprNode,result),field_type(types,owner,field));
+        left = access;
+    }
+    // Raising the right-hand minimum makes each binary level left associative.
+    var op = peek_infix();
+    while (op.level >= minimum) {
+        advance(op.width);
+        let mark = bytes_len(log);
+        let right = parse(symbols,tree,op.level + 1,depth + 1);
+        if (op.level <= 2) { bytes_resize(log,mark); }
+        check_type(tree,left,0);
+        check_type(tree,right,0);
+        let parent = node(tree,7,start,load64(tree,right + offset_of(ExprNode,end)));
+        store64(tree,parent + offset_of(ExprNode,payload),op.code);
+        store64(tree,parent + offset_of(ExprNode,child),left);
+        store64(tree,left + offset_of(ExprNode,sibling),right);
+        left = parent;
+        op = peek_infix();
+    }
+    return left;
+}
+
+
+
+
+// Each active defer stores its callee span and argument count. The generated
+// C locals own the values. A block pops its entries after emitting fallthrough.
+type DeferredCall { start: i64, end: i64, count: i64 }
+
+fn call_start(tree: i64, id: i64) -> i64 {
+    if (load64(tree,id + offset_of(ExprNode,extra)) > 0) { return load64(tree,id + offset_of(ExprNode,extra)); }
+    return load64(tree,id + offset_of(ExprNode,start));
+}
+
+fn capture_name(slot: i64, index: i64) -> i64 {
+    emit("d"); decimal(slot); emit("_"); return decimal(index);
+}
+
+fn unwind(stack: i64, until: i64) -> i64 {
+    var slot = bytes_len(stack);
+    while (slot > until) {
+        slot = slot - size_of(DeferredCall);
+        callee(load64(stack,slot + offset_of(DeferredCall,start)),
+               load64(stack,slot + offset_of(DeferredCall,end)));
+        emit("(");
+        var i = 0;
+        while (i < load64(stack,slot + offset_of(DeferredCall,count))) {
+            if (i) { emit(", "); }
+            capture_name(slot,i);
+            i = i + 1;
+        }
+        emit("); ");
+    }
+    return 0;
+}
+
+fn reset_tree(symbols: i64, tree: i64) -> i64 {
+    bytes_resize(tree,size_of(TreeHeader));
+    store64(tree,offset_of(TreeHeader,types),type_table(symbols));
+    return store64(tree,offset_of(TreeHeader,symbols),symbols);
+}
+
+
+
+
+fn temp(id: i64) -> i64 {
+    emit("t");
+    return decimal(id);
+}
+
+// Keep an expression's internal result distinct from a parent temporary
+// holding that expression, for example the left operand of a comparison.
+fn result_temp(id: i64) -> i64 {
+    emit("r");
+    return decimal(id);
+}
+
+fn emit_binary_op(op: BinaryOp) -> i64 {
+    return match op {
+        BinaryOp.Add => emit("+"),
+        BinaryOp.Subtract => emit("-"),
+        BinaryOp.Multiply => emit("*"),
+        BinaryOp.Equal => emit("=="),
+        BinaryOp.Different => emit("!="),
+        BinaryOp.Less => emit("<"),
+        BinaryOp.LessEqual => emit("<="),
+        BinaryOp.Greater => emit(">"),
+        BinaryOp.GreaterEqual => emit(">="),
+        BinaryOp.And => emit("&&"),
+        BinaryOp.Or => emit("||")
+    };
+}
+
+// Emit inside the expression's own dynamic scope, including loop tests.
+// GNU statement expressions sequence effects without hoisting skipped calls.
+fn lower(tree: i64, id: i64, depth: i64) -> i64 {
+    if (depth > 256) { fail("expression nesting limit"); }
+    let entry = read_node(tree,id);
+    let tag = entry.tag;
+    let start = entry.start;
+    let end = entry.end;
+    let payload = entry.payload;
+    let child = entry.child;
+    span(start,end);
+    if (tag == 15) { return emit_constant(payload); }
+    if (tag == 1) { decimal(payload); return emit("LL"); }
+    if (tag == 2 || tag == 4) {
+        if (tag == 2) { emit("n_"); }
+        source_slice(start,end);
+        return 0;
+    }
+    if (tag == 14) {
+        // One evaluation, even for an unused or multiply referenced binder.
+        let stop = entry.extra;
+        emit("({ const __auto_type n_"); source_slice(payload,stop); emit(" = ");
+        lower(tree,child,depth + 1);
+        emit("; (void)n_"); source_slice(payload,stop); emit("; ");
+        lower(tree,load64(tree,child + offset_of(ExprNode,sibling)),depth + 1);
+        emit("; })");
+        return 0;
+    }
+    if (tag == 13) {
+        let symbols = load64(tree,offset_of(TreeHeader,symbols));
+        emit("({ __auto_type "); result_temp(id); emit(" = ");
+        lower(tree,child,depth + 1);
+        emit("; if ("); result_temp(id); emit(".tag) { ");
+        unwind(defer_stack(symbols),0);
+        emit("return (T"); decimal(load64(symbols,offset_of(SymbolHeader,result)));
+        emit("){.tag=1, .f1="); result_temp(id); emit(".f1}; } ");
+        result_temp(id); emit(".f0; })");
+        return 0;
+    }
+    if (tag == 9) {
+        emit("(");
+        lower(tree,child,depth + 1);
+        emit(").f");
+        decimal(payload);
+        return 0;
+    }
+    if (tag == 10) {
+        emit("(T"); decimal(expr_type(tree,id)); emit("){");
+        emit(".tag = "); decimal(payload);
+        if (child) {
+            emit(", .f"); decimal(payload); emit(" = ");
+            lower(tree,child,depth + 1);
+        }
+        emit("}");
+        return 0;
+    }
+    if (tag == 11) {
+        // A switch evaluates its subject once and runs only the selected arm.
+        emit("({ ");
+        let result = expr_type(tree,id);
+        if (result) { emit("T"); decimal(result); } else { emit("I"); }
+        emit(" "); result_temp(id); emit("; __auto_type "); temp(child); emit(" = ");
+        lower(tree,child,depth + 1);
+        emit("; switch ("); temp(child); emit(".tag) { ");
+        var arm = load64(tree,child + offset_of(ExprNode,sibling));
+        while (arm) {
+            span(load64(tree,arm + offset_of(ExprNode,start)),load64(tree,arm + offset_of(ExprNode,end)));
+            emit("case "); decimal(load64(tree,arm + offset_of(ExprNode,payload)));
+            emit(": { ");
+            let binder = load64(tree,arm + offset_of(ExprNode,extra));
+            if (binder) {
+                let stop = load64(tree,arm + offset_of(ExprNode,result));
+                emit("const __auto_type n_"); source_slice(binder,stop);
+                emit(" = "); temp(child); emit(".f"); decimal(load64(tree,arm + offset_of(ExprNode,payload)));
+                emit("; (void)n_"); source_slice(binder,stop); emit("; ");
+            }
+            result_temp(id); emit(" = ");
+            lower(tree,load64(tree,arm + offset_of(ExprNode,child)),depth + 1);
+            emit("; break; } ");
+            arm = load64(tree,arm + offset_of(ExprNode,sibling));
+        }
+        emit("default: abort(); } "); result_temp(id); emit("; })");
+        return 0;
+    }
+    if (tag == 3 || tag == 8) {
+        var arg = child;
+        let bind = child != 0 && load64(tree,child + offset_of(ExprNode,tag)) != 4;
+        if (bind) {
+            emit("({ ");
+            while (arg != 0) {
+                emit("__auto_type "); temp(arg); emit(" = ");
+                lower(tree,arg,depth + 1);
+                emit("; ");
+                arg = load64(tree,arg + offset_of(ExprNode,sibling));
+            }
+        }
+        if (tag == 8) {
+            emit("(T"); decimal(expr_type(tree,id)); emit("){");
+        } else {
+            callee(call_start(tree,id),payload); emit("(");
+        }
+        arg = child;
+        while (arg != 0) {
+            if (bind) { temp(arg); }
+            else { lower(tree,arg,depth + 1); }
+            arg = load64(tree,arg + offset_of(ExprNode,sibling));
+            if (arg != 0) { emit(", "); }
+        }
+        if (tag == 8) { emit("}"); } else { emit(")"); }
+        if (bind) { emit("; })"); }
+        return 0;
+    }
+    if (tag == 5 || tag == 6) {
+        emit("(");
+        if (tag == 6) { emit("(I)!"); }
+        emit("(");
+        lower(tree,child,depth + 1);
+        emit("))");
+        return 0;
+    }
+    if (tag != 7) { return fail("invalid expression node"); }
+    let binary = read_binary(tree,entry);
+    emit("({ I "); temp(binary.left); emit(" = ");
+    lower(tree,binary.left,depth + 1);
+    emit("; (I)("); temp(binary.left); emit(" ");
+    emit_binary_op(binary.op);
+    emit(" ");
+    lower(tree,binary.right,depth + 1);
+    emit("); })");
+    return 0;
+}
+
+fn expression(symbols: i64, tree: i64, expected: i64) -> i64 {
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    if (expected >= 0) { check_type(tree,root,expected); }
+    lower(tree,root,0);
+    return expr_type(tree,root);
+}
+
+
+
+
+fn register_defer(symbols: i64, tree: i64) -> i64 {
+    let stack = defer_stack(symbols);
+    let slot = bytes_len(stack);
+    reset_tree(symbols,tree);
+    let call = parse(symbols,tree,1,0);
+    if (load64(tree,call + offset_of(ExprNode,tag)) != 3 || is_result(type_table(symbols),expr_type(tree,call))) {
+        diag_range(load64(tree,call + offset_of(ExprNode,start)),load64(tree,call + offset_of(ExprNode,end)));
+        fail("defer requires an infallible function call");
+    }
+    // Do not register until all captures succeed. A try in an argument
+    // must run only the cleanup actions that were already active.
+    var arg = load64(tree,call + offset_of(ExprNode,child));
+    var count = 0;
+    while (arg) {
+        emit("__auto_type "); capture_name(slot,count); emit(" = ");
+        lower(tree,arg,0);
+        emit("; ");
+        arg = load64(tree,arg + offset_of(ExprNode,sibling));
+        count = count + 1;
+    }
+    bytes_resize(stack,slot + size_of(DeferredCall));
+    store64(stack,slot + offset_of(DeferredCall,start),call_start(tree,call));
+    store64(stack,slot + offset_of(DeferredCall,end),load64(tree,call + offset_of(ExprNode,payload)));
+    return store64(stack,slot + offset_of(DeferredCall,count),count);
+}
+
+fn exit_value(symbols: i64, tree: i64, result: i64, failed: i64) -> i64 {
+    let types = type_table(symbols);
+    let stack = defer_stack(symbols);
+    let fallible = is_result(types,result);
+    if (failed && !fallible) { fail("fail requires a fallible function"); }
+    var expected = result;
+    if (fallible) { expected = field_type(types,result,failed); }
+    // Evaluate before cleanup. Scope the temporary even on adjacent exits.
+    emit("{ __auto_type exit_value = ");
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    check_type(tree,root,expected);
+    check_escape(symbols,tree,root,0);
+    lower(tree,root,0);
+    emit("; ");
+    unwind(stack,0);
+    emit("return ");
+    if (fallible) {
+        emit("(T"); decimal(result); emit("){ .tag = "); decimal(failed);
+        emit(", .f"); decimal(failed); emit(" = exit_value }");
+    } else { emit("exit_value"); }
+    emit("; }");
+    return 0;
+}
+
+
+
+
+// Locate the ordinary unary hooks marked by the hosted library. A
+// same-named unmarked declaration cannot supply an implicit operation.
+fn region_hook(symbols: i64, effect: i64) -> i64 {
+    let log = signature_table(symbols);
+    var slot = bytes_len(symbols);
+    while (slot > size_of(SymbolHeader)) {
+        slot = slot - size_of(SymbolEntry);
+        if (symbol_kind(symbols,slot) == 1) {
+            let signature = symbol_detail(symbols,slot);
+            if (!signature_formal(log,signature) && load64(log,signature + offset_of(Signature,saved)) == effect) { return slot; }
+        }
+    }
+    return 0;
+}
+
+fn region_param(symbols: i64, slot: i64) -> i64 {
+    return parameter_at(signature_table(symbols),symbol_detail(symbols,slot),0).declared;
+}
+
+// Lower to an immutable binding initialized by try, followed by an
+// infallible deferred close. Install the cleanup only after acquisition.
+fn begin_region(symbols: i64, tree: i64, result: i64) -> i64 {
+    let start = cursor();
+    let open_slot = region_hook(symbols,8);
+    let close_slot = region_hook(symbols,9);
+    let types = type_table(symbols);
+    let opened = symbol_type(symbols,open_slot);
+    if (!open_slot || !close_slot || !is_result(types,opened) ||
+        !is_result(types,result) || field_type(types,result,1) != field_type(types,opened,1) ||
+        region_param(symbols,close_slot) != field_type(types,opened,0) ||
+        symbol_type(symbols,close_slot) != 0) {
+        diag_range(start,start + 6);
+        fail("invalid region protocol");
+    }
+    advance(6);
+    let slot = bind_name(symbols,252);
+    if (!starts("using") || word(at(5))) { fail("expected using"); }
+    advance(5);
+    reset_tree(symbols,tree);
+    let allocator = parse(symbols,tree,1,0);
+    check_type(tree,allocator,region_param(symbols,open_slot));
+    let call = node(tree,3,start,cursor());
+    store64(tree,call + offset_of(ExprNode,payload),symbol_end(symbols,open_slot));
+    store64(tree,call + offset_of(ExprNode,child),allocator);
+    store64(tree,call + offset_of(ExprNode,extra),symbol_start(symbols,open_slot));
+    store64(tree,call + offset_of(ExprNode,result),opened);
+    let acquire = node(tree,13,start,cursor());
+    store64(tree,acquire + offset_of(ExprNode,child),call);
+    store64(tree,acquire + offset_of(ExprNode,result),field_type(types,opened,0));
+    emit("{ const __auto_type "); emit_name(symbols,slot); emit(" = ");
+    lower(tree,acquire,0);
+    store64(symbols,slot + offset_of(SymbolEntry,kind),253);
+    store64(symbols,slot + offset_of(SymbolEntry,result),expr_type(tree,acquire));
+    borrow_event(signature_table(symbols),slot,0 - slot,0);
+    let stack = defer_stack(symbols);
+    let entry = bytes_len(stack);
+    emit("; __auto_type "); capture_name(entry,0); emit(" = "); emit_name(symbols,slot); emit("; ");
+    bytes_resize(stack,entry + size_of(DeferredCall));
+    store64(stack,entry + offset_of(DeferredCall,start),symbol_start(symbols,close_slot));
+    store64(stack,entry + offset_of(DeferredCall,end),symbol_end(symbols,close_slot));
+    return store64(stack,entry + offset_of(DeferredCall,count),1);
+}
+
+
+
+
+fn binding(symbols: i64, tree: i64, immutable: i64) -> i64 {
+    advance(3);
+    if (immutable) { emit("const "); }
+    emit("__auto_type ");
+    let slot = bind_name(symbols,252);
+    emit_name(symbols,slot);
+    require(61);
+    emit(" = ");
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    let inferred = expr_type(tree,root);
+    let origin = borrow_origin(tree,root);
+    if (origin) { borrow_event(signature_table(symbols),slot,origin,0); }
+    lower(tree,root,0);
+    store64(symbols,slot + offset_of(SymbolEntry,result),inferred);
+    return store64(symbols,slot + offset_of(SymbolEntry,kind),254 - immutable);
+}
+
+// Only the legacy abort intrinsic takes a string literal.
+fn raises_error() -> i64 {
+    if (!starts("fail") || word(at(4))) { return 0; }
+    let next = next_token(4);
+    return at(next) != 40 || at(next_token(next + 1)) != 34;
+}
+
+// Return one when the statement exits the function on every path.
+fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
+    if (starts("defer") && !word(at(5))) {
+        advance(5);
+        register_defer(symbols,tree);
+        return 0;
+    }
+    if (raises_error()) {
+        advance(4);
+        exit_value(symbols,tree,result,1);
+        return 1;
+    }
+    if (starts("return") && !word(at(6))) {
+        advance(6);
+        exit_value(symbols,tree,result,0);
+        return 1;
+    }
+    let immutable = starts("let") && !word(at(3));
+    if (immutable || (starts("var") && !word(at(3)))) {
+        binding(symbols,tree,immutable);
+        return 0;
+    }
+    if (!letter(at(0))) { fail("expected statement"); }
+    let start = cursor();
+    if ((starts("try") && !word(at(3))) || resolve(symbols) <= 251) {
+        let ignored = expression(symbols,tree,0 - 1);
+        if (is_result(type_table(symbols),ignored)) {
+            diag_range(start,cursor());
+            fail("unhandled result");
+        }
+        return 0;
+    }
+    let slot = named_entry(symbols);
+    if (symbol_kind(symbols,slot) != 254) {
+        diag_range(start,after_name());
+        diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
+        if (symbol_kind(symbols,slot) == 256) { fail("cannot assign to constant"); }
+        fail("cannot assign to let");
+    }
+    name();
+    require(61);
+    emit(" = ");
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    check_type(tree,root,symbol_type(symbols,slot));
+    check_escape(symbols,tree,root,slot);
+    assign_origin(symbols,slot,borrow_origin(tree,root));
+    lower(tree,root,0);
+    return 0;
+}
+
+// Defer this diagnostic until parsing succeeds so an unresolved reference
+// outside a block takes priority over an unused binding inside it.
+fn check_reads(symbols: i64, scope: i64) -> i64 {
+    var slot = scope;
+    while (slot < bytes_len(symbols) && !load64(symbols,offset_of(SymbolHeader, unused_end))) {
+        if (!symbol_detail(symbols,slot)) {
+            store64(symbols,offset_of(SymbolHeader, unused_start),symbol_start(symbols,slot));
+            store64(symbols,offset_of(SymbolHeader, unused_end),symbol_end(symbols,slot));
+            store64(symbols,offset_of(SymbolHeader, unused_type),symbol_type(symbols,slot));
+        }
+        slot = slot + size_of(SymbolEntry);
+    }
+    return 0;
+}
+
+fn block(symbols: i64, tree: i64, result: i64, depth: i64) -> i64 {
+    if (depth > 256) { fail("block nesting limit"); }
+    let stack = defer_stack(symbols);
+    let mark = bytes_len(stack);
+    let log = signature_table(symbols);
+    let scope = bytes_len(symbols);
+    require(123);
+    emit("{");
+    put(10);
+    var exits_all = 0;
+    while (at(0) != 125) {
+        if (starts("region") && !word(at(6)) && letter(at(next_token(6)))) {
+            let cleanup = bytes_len(stack);
+            let outer = bytes_len(symbols);
+            let branch = bytes_len(log);
+            begin_region(symbols,tree,result);
+            let exits = block(symbols,tree,result,depth + 1);
+            if (exits) { exits_all = 1; } else { unwind(stack,cleanup); }
+            bytes_resize(stack,cleanup);
+            leave_scope(log,branch,outer);
+            check_reads(symbols,outer);
+            bytes_resize(symbols,outer);
+            emit("}");
+            put(10);
+        } else {
+            let loop = starts("while") && !word(at(5));
+            if (loop || (starts("if") && !word(at(2)))) {
+                if (loop) { enter_loop(symbols); emit("while("); advance(5); }
+                else { emit("if("); advance(2); }
+                require(40);
+                expression(symbols,tree,0);
+                require(41);
+                emit(")");
+                let branch = bytes_len(log);
+                let yes = block(symbols,tree,result,depth + 1);
+                if (loop) { bytes_resize(log,branch); }
+                else {
+                    let outer = bytes_len(symbols);
+                    if (yes) { bytes_resize(log,branch); }
+                    let split = bytes_len(log);
+                    toggle_arm(log,branch,split);
+                    var no = 0;
+                    if (starts("else") && !word(at(4))) {
+                        advance(4);
+                        emit("else ");
+                        no = block(symbols,tree,result,depth + 1);
+                        if (no) { bytes_resize(log,split); }
+                    }
+                    toggle_arm(log,branch,split);
+                    if (yes || no) { leave_scope(log,branch,outer); }
+                    else {
+                        park_range(log,branch,branch,split,outer);
+                        park_range(log,branch,split,bytes_len(log),outer);
+                        merge_writes(symbols,branch,split);
+                        join_arms(log,branch,split,0,0);
+                    }
+                    if (yes && no) { exits_all = 1; }
+                }
+            } else {
+                if (simple_statement(symbols,tree,result)) { exits_all = 1; }
+                require(59);
+                emit(";");
+                put(10);
+            }
+        }
+    }
+    if (!exits_all && !depth) { fail("missing return"); }
+    advance(1);
+    if (!exits_all) { unwind(stack,mark); }
+    bytes_resize(stack,mark);
+    check_reads(symbols,scope);
+    bytes_resize(symbols,scope);
+    emit("}");
+    put(10);
+    return exits_all;
+}
+
+
+
+
+fn copy_words(dest: i64, offset: i64, src: i64, begin: i64, size: i64) -> i64 {
+    var i = 0;
+    while (i < size) {
+        store64(dest,offset + i,load64(src,begin + i));
+        i = i + 8;
+    }
+    return 0;
+}
+
+fn type_parameter(symbols: i64) -> i64 {
+    if (!take(60)) { return 0; }
+    if (!letter(at(0)) || (starts("i64") && !word(at(3)))) { fail("invalid type parameter"); }
+    if (named_entry(symbols)) { fail("type parameter shadows declaration"); }
+    let formal = cursor();
+    advance(after_name() - formal);
+    if (take(58)) {
+        if (!starts("Binary") || word(at(6))) { fail("unsupported generic constraint"); }
+        advance(6);
+        require(62);
+        return 0 - formal;
+    }
+    require(62);
+    return formal;
+}
+
+// The body is parsed in its declaration scope when a call needs it.
+// Skip comments and strings without interpreting delimiters inside them.
+fn skip_template() -> i64 {
+    let short = starts(":=");
+    if (!short && at(0) != 123) { fail("expected generic body"); }
+    var level = 0;
+    while (at(0) >= 0 && at(0) != 12) {
+        if (at(0) == 34) { text_arg(); skip(); }
+        else {
+            if (short && at(0) == 59) { return advance(1); }
+            if (at(0) == 123) { level = level + 1; }
+            if (at(0) == 125) {
+                level = level - 1;
+                if (!short && !level) { return advance(1); }
+            }
+            advance(1);
+        }
+    }
+    return fail("unterminated generic body");
+}
+
+fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64) -> i64 {
+    let signatures = signature_table(symbols);
+    store64(symbols,offset_of(SymbolHeader,borrow_base),bytes_len(signatures));
+    let types = type_table(symbols);
+    let count = symbol_kind(symbols,slot);
+    store64(symbols,offset_of(SymbolHeader, result),result);
+    let buffering = bytes_len(instance_queue(symbols));
+    if (buffering) { stage(1); }
+    emit_type(types,result);
+    emit(" ");
+    if (instance) { instance_name(instance); }
+    else { emit_name(symbols,slot); }
+    emit("(");
+    if (!count) { emit("void"); }
+    var i = 0;
+    while (i < count) {
+        let arg = slot + (i + 1) * size_of(SymbolEntry);
+        if (i) { emit(", "); }
+        emit_type(types,symbol_type(symbols,arg));
+        emit(" ");
+        emit_name(symbols,arg);
+        i = i + 1;
+    }
+    emit(") ");
+    if (starts(":=")) {
+        advance(2);
+        emit("{ ");
+        exit_value(symbols,tree,result,0);
+        require(59);
+        emit("; }");
+        put(10);
+    } else { block(symbols,tree,result,0); }
+    if (buffering) { stage(2); }
+    bytes_resize(signatures,load64(symbols,offset_of(SymbolHeader,borrow_base)));
+    return 0;
+}
+
+// Restore only declarations visible before this template, plus itself.
+// Saved bindings keep the original source spans even for imported bodies.
+fn instantiate(symbols: i64, tree: i64) -> i64 {
+    let work = instance_queue(symbols);
+    if (bytes_len(work) <= 1) { return 0; }
+    let frame = bytes_new(0);
+    let signatures = signature_table(symbols);
+    var id = 1;
+    while (id < bytes_len(work)) {
+        let slot = load64(work,id + offset_of(Specialization,slot));
+        let concrete = load64(work,id + offset_of(Specialization,concrete));
+        let signature = symbol_detail(symbols,slot);
+        let scope = slot + size_of(SymbolEntry);
+        let params = symbol_kind(symbols,slot) * size_of(SymbolEntry);
+        bytes_resize(frame,scope + params);
+        copy_words(frame,0,symbols,0,scope);
+        copy_words(frame,scope,signatures,load64(signatures,signature + offset_of(Signature,saved)),params);
+        var arg = scope;
+        while (arg < scope + params) {
+            store64(frame,arg + offset_of(SymbolEntry, result),substitute(symbol_type(frame,arg),concrete));
+            arg = arg + size_of(SymbolEntry);
+        }
+        store64(frame,offset_of(SymbolHeader, formal),spelling(signature_formal(signatures,signature)));
+        let method = load64(work,id + offset_of(Specialization,method));
+        if (method) {
+            // Copy just the selected signature. Only combine sees this slot.
+            let alias = bytes_len(frame);
+            bytes_resize(frame,alias + size_of(SymbolEntry));
+            copy_words(frame,alias,symbols,method,size_of(SymbolEntry));
+            store64(frame,offset_of(SymbolHeader, implementation),method);
+            store64(frame,offset_of(SymbolHeader, combine_alias),alias);
+        }
+        store64(frame,offset_of(SymbolHeader, concrete),concrete);
+        diag_instance(load64(work,id + offset_of(Specialization,start)),load64(work,id + offset_of(Specialization,end)));
+        seek(signature_body(signatures,signature));
+        function_body(frame,tree,slot,instance_result(work,id),id);
+        let unused = offset_of(SymbolHeader, unused_start);
+        let limit = offset_of(SymbolHeader, unused_type) + size_of(i64);
+        copy_words(symbols,unused,frame,unused,limit - unused);
+        id = id + size_of(Specialization);
+    }
+    return diag_instance(0 - 1,0 - 1);
+}
+
+
+
+
+// A callback parameter is currently accepted only for an immediate
+// application. Verify the forwarding body before eliminating the call.
+fn callback_type(symbols: i64) -> i64 {
+    require(40);
+    if (argument_type(symbols) != 0 - 1) { fail("expected immediate callback"); }
+    require(41);
+    if (!starts("->")) { fail("expected immediate callback"); }
+    advance(2);
+    if (argument_type(symbols) != 0 - 1) { fail("expected immediate callback"); }
+    return 0 - 1;
+}
+
+fn callback_body(symbols: i64, scope: i64) -> i64 {
+    if (!starts(":=")) { fail("expected immediate callback"); }
+    advance(2);
+    if (named_entry(symbols) != scope + size_of(SymbolEntry)) { fail("expected immediate callback"); }
+    advance(after_name() - cursor());
+    if (!take(40) || named_entry(symbols) != scope) { fail("expected immediate callback"); }
+    advance(after_name() - cursor());
+    if (!take(41) || !take(59)) { fail("expected immediate callback"); }
+    return 0;
+}
+
+
+
+
+// Check each initializer exactly once, even for an unused declaration.
+// Pending names reject self-reference. Later uses copy the folded value.
+fn constant_decl(symbols: i64, tree: i64) -> i64 {
+    let slot = bind_name(symbols,256);
+    store64(symbols,slot + offset_of(SymbolEntry,kind),252);
+    require(61);
+    // A previous function's result type and borrow log do not apply here.
+    store64(symbols,offset_of(SymbolHeader,result),0);
+    store64(symbols,offset_of(SymbolHeader,borrow_base),bytes_len(signature_table(symbols)));
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    check_type(tree,root,0);
+    let value = constant_value(tree,root);
+    require(59);
+    store64(symbols,slot + offset_of(SymbolEntry,detail),value);
+    return store64(symbols,slot + offset_of(SymbolEntry,kind),256);
+}
+
+
+
+
+fn read_function(state: CompilerState) -> i64 {
+    let symbols = state.symbols;
+    let types = state.tables.types;
+    let signatures = state.tables.signatures;
+    let entrypoint = starts("main") && !word(at(4));
+    var effect = 0;
+    if (load64(symbols,offset_of(SymbolHeader,arena))) { effect = arena_effect(); }
+    let slot = bind_name(symbols,0);
+    let scope = bytes_len(symbols);
+    let signature = bytes_len(signatures);
+    store64(symbols,slot + offset_of(SymbolEntry, detail),signature);
+    let formal = type_parameter(symbols);
+    if (formal && entrypoint) { fail("invalid type parameter"); }
+    store64(symbols,offset_of(SymbolHeader, formal),spelling(formal));
+    store64(symbols,offset_of(SymbolHeader, concrete),0 - 1);
+    bytes_resize(signatures,signature + size_of(Signature));
+    store64(signatures,signature + offset_of(Signature,formal),formal);
+    if (!formal) { store64(signatures,signature + offset_of(Signature,saved),effect); }
+    var callback = 0;
+    var count = 0;
+    require(40);
+    var more = at(0) != 41;
+    while (more) {
+        let param = bind_name(symbols,254);
+        require(58);
+        let annotation = cursor();
+        var param_type = 0;
+        if (at(0) == 40) {
+            if (count != 1 || formal <= 0 || symbol_type(symbols,scope) >= 0) {
+                fail("expected immediate callback");
+            }
+            callback = 1;
+            param_type = callback_type(symbols);
+        } else { param_type = argument_type(symbols); }
+        store64(symbols,param + offset_of(SymbolEntry, result),param_type);
+        count = count + 1;
+        if (count > 250) { fail("too many parameters"); }
+        append_parameter(signatures,Parameter(param_type,annotation));
+        more = take(44);
+    }
+    require(41);
+    store64(symbols,slot + offset_of(SymbolEntry, kind),count);
+    if (entrypoint && count != 0) { fail("main takes no arguments"); }
+    if (!starts("->")) { fail("expected return type"); }
+    advance(2);
+    let start = cursor();
+    var result = argument_type(symbols);
+    if (take(33)) {
+        if (result < 0 || !variant_count(types,result)) {
+            diag_range(start,cursor() - 1);
+            fail("error type must be an enum");
+        }
+        let success = argument_type(symbols);
+        if (formal) {
+            store64(signatures,signature + offset_of(Signature,error_enum),result);
+            result = success;
+        } else { result = result_type(types,result,success); }
+    }
+    if (entrypoint && result) { fail("main must return i64"); }
+    store64(symbols,slot + offset_of(SymbolEntry, result),result);
+    store64(symbols,offset_of(SymbolHeader, formal),0);
+    if (callback) {
+        if (count != 2 || result >= 0 || signature_error(signatures,signature)) {
+            fail("expected immediate callback");
+        }
+        store64(signatures,signature + offset_of(Signature,body),0 - 1);
+        callback_body(symbols,scope);
+        bytes_resize(symbols,scope);
+        return 0;
+    }
+    if (formal) {
+        let saved = bytes_len(signatures);
+        bytes_resize(signatures,saved + count * size_of(SymbolEntry));
+        store64(signatures,signature + offset_of(Signature,body),cursor());
+        store64(signatures,signature + offset_of(Signature,saved),saved);
+        copy_words(signatures,saved,symbols,scope,count * size_of(SymbolEntry));
+        let work = state.tables.instances;
+        if (!bytes_len(work)) { bytes_resize(work,1); }
+        skip_template();
+    } else { function_body(symbols,state.tree,slot,result,0); }
+    bytes_resize(symbols,scope);
+    return entrypoint;
+}
+
+fn main() -> i64 {
+    let state = new_compiler();
+    let symbols = state.symbols;
+    let types = state.tables.types;
+    var found = 0;
+    store64(symbols,offset_of(SymbolHeader,arena),arena_module());
+    skip();
+    while (at(0) >= 0) {
+        // A file boundary is valid only between complete declarations.
+        let constant = starts("const") && !word(at(5));
+        if (constant || (starts("impl") && !word(at(4)))) {
+            if (constant) {
+                advance(5);
+                constant_decl(symbols,state.tree);
+            } else {
+                advance(4);
+                register_binary(symbols);
+            }
+        } else {
+            if (at(0) == 12) {
+                step();
+                if (at(0) == 10) { step(); }
+                store64(symbols,offset_of(SymbolHeader,arena),arena_module());
+                skip();
+            }
+            else {
+                let opaque = starts("opaque") && !word(at(6));
+                if (opaque) {
+                    advance(6);
+                    if (!starts("type") || word(at(4))) { fail("expected type"); }
+                }
+                let is_enum = starts("enum") && !word(at(4));
+                if (is_enum || (starts("type") && !word(at(4)))) {
+                    advance(4);
+                    type_decl(symbols,types,is_enum,opaque);
+                } else {
+                    if (!starts("fn") || word(at(2))) { fail("expected fn"); }
+                    advance(2);
+                    if (read_function(state)) { found = 1; }
+                }
+            }
+        }
+    }
+    if (!found && !library_mode()) { fail("missing main"); }
+    instantiate(symbols,state.tree);
+    if (load64(symbols,offset_of(SymbolHeader, unused_end))) {
+        diag_range(load64(symbols,offset_of(SymbolHeader, unused_start)),load64(symbols,offset_of(SymbolHeader, unused_end)));
+        if (is_result(types,load64(symbols,offset_of(SymbolHeader, unused_type)))) { fail("unhandled result"); }
+        fail("unused local");
+    }
+    return 0;
+}

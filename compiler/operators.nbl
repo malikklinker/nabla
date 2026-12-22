@@ -1,0 +1,44 @@
+module operators;
+use nodes;
+
+// Only the scanner and the arena codec know the numeric encoding.
+// The high byte distinguishes the two inclusive comparisons.
+type Infix { code: i64, level: i64, width: i64 }
+enum BinaryOp { Add, Subtract, Multiply, Equal, Different, Less, LessEqual,
+                Greater, GreaterEqual, And, Or }
+type BinaryExpr { op: BinaryOp, left: ExprId, right: ExprId }
+
+fn peek_infix() -> Infix {
+    let code = at(0);
+    if (starts("||")) { return Infix(code,1,2); }
+    if (starts("&&")) { return Infix(code,2,2); }
+    if (starts("==") || starts("!=")) { return Infix(code,3,2); }
+    if (code == 60 || code == 62) {
+        if (at(1) == 61) { return Infix(code + 256,4,2); }
+        return Infix(code,4,1);
+    }
+    if (code == 43 || code == 45) { return Infix(code,5,1); }
+    if (code == 42) { return Infix(code,6,1); }
+    return Infix(0,0,0);
+}
+
+fn decode_op(code: i64) -> BinaryOp {
+    if (code == 43) { return BinaryOp.Add; }
+    if (code == 45) { return BinaryOp.Subtract; }
+    if (code == 42) { return BinaryOp.Multiply; }
+    if (code == 61) { return BinaryOp.Equal; }
+    if (code == 33) { return BinaryOp.Different; }
+    if (code == 60) { return BinaryOp.Less; }
+    if (code == 60 + 256) { return BinaryOp.LessEqual; }
+    if (code == 62) { return BinaryOp.Greater; }
+    if (code == 62 + 256) { return BinaryOp.GreaterEqual; }
+    if (code == 38) { return BinaryOp.And; }
+    if (code == 124) { return BinaryOp.Or; }
+    fail("invalid binary opcode");
+    return BinaryOp.Add;
+}
+
+fn read_binary(tree: i64, entry: ExprNode) -> BinaryExpr {
+    let right = load64(tree,entry.child + offset_of(ExprNode,sibling));
+    return BinaryExpr(decode_op(entry.payload),entry.child,right);
+}

@@ -52,7 +52,7 @@ fn integer() -> i64 {
         value = value * 10 + d;
         step();
     }
-    return 0;
+    return value;
 }
 
 fn text_arg() -> i64 {

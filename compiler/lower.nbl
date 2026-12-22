@@ -13,10 +13,26 @@ fn result_temp(id: i64) -> i64 {
     return decimal(id);
 }
 
+fn emit_binary_op(op: BinaryOp) -> i64 {
+    return match op {
+        BinaryOp.Add => emit("+"),
+        BinaryOp.Subtract => emit("-"),
+        BinaryOp.Multiply => emit("*"),
+        BinaryOp.Equal => emit("=="),
+        BinaryOp.Different => emit("!="),
+        BinaryOp.Less => emit("<"),
+        BinaryOp.LessEqual => emit("<="),
+        BinaryOp.Greater => emit(">"),
+        BinaryOp.GreaterEqual => emit(">="),
+        BinaryOp.And => emit("&&"),
+        BinaryOp.Or => emit("||")
+    };
+}
+
 // Emit inside the expression's own dynamic scope, including loop tests.
 // GNU statement expressions sequence effects without hoisting skipped calls.
-fn lower(tree: i64, id: i64, depth: i64) -> i64 {
-    if (depth > 256) { fail("expression nesting limit"); }
+fn lower(tree: i64, id: ExprId, depth: i64) -> i64 {
+    if (depth > MaxExprDepth) { fail("expression nesting limit"); }
     let entry = read_node(tree,id);
     let tag = entry.tag;
     let start = entry.start;
@@ -24,14 +40,14 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
     let payload = entry.payload;
     let child = entry.child;
     span(start,end);
-    if (tag == 15) { return emit_constant(payload); }
-    if (tag == 1 || tag == 2 || tag == 4) {
-        if (tag == 2) { emit("n_"); }
+    if (tag == ExprFolded) { return emit_constant(payload); }
+    if (tag == ExprInteger) { decimal(payload); return emit("LL"); }
+    if (tag == ExprVariable || tag == ExprText) {
+        if (tag == ExprVariable) { emit("n_"); }
         source_slice(start,end);
-        if (tag == 1) { emit("LL"); }
         return 0;
     }
-    if (tag == 14) {
+    if (tag == ExprCallback) {
         // One evaluation, even for an unused or multiply referenced binder.
         let stop = entry.extra;
         emit("({ const __auto_type n_"); source_slice(payload,stop); emit(" = ");
@@ -41,7 +57,7 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         emit("; })");
         return 0;
     }
-    if (tag == 13) {
+    if (tag == ExprTry) {
         let symbols = load64(tree,offset_of(TreeHeader,symbols));
         emit("({ __auto_type "); result_temp(id); emit(" = ");
         lower(tree,child,depth + 1);
@@ -52,14 +68,14 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         result_temp(id); emit(".f0; })");
         return 0;
     }
-    if (tag == 9) {
+    if (tag == ExprField) {
         emit("(");
         lower(tree,child,depth + 1);
         emit(").f");
         decimal(payload);
         return 0;
     }
-    if (tag == 10) {
+    if (tag == ExprVariant) {
         emit("(T"); decimal(expr_type(tree,id)); emit("){");
         emit(".tag = "); decimal(payload);
         if (child) {
@@ -69,7 +85,7 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         emit("}");
         return 0;
     }
-    if (tag == 11) {
+    if (tag == ExprMatch) {
         // A switch evaluates its subject once and runs only the selected arm.
         emit("({ ");
         let result = expr_type(tree,id);
@@ -97,9 +113,9 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
         emit("default: abort(); } "); result_temp(id); emit("; })");
         return 0;
     }
-    if (tag == 3 || tag == 8) {
+    if (tag == ExprCall || tag == ExprRecord) {
         var arg = child;
-        let bind = child != 0 && load64(tree,child + offset_of(ExprNode,tag)) != 4;
+        let bind = child != 0 && load64(tree,child + offset_of(ExprNode,tag)) != ExprText;
         if (bind) {
             emit("({ ");
             while (arg != 0) {
@@ -109,7 +125,7 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
                 arg = load64(tree,arg + offset_of(ExprNode,sibling));
             }
         }
-        if (tag == 8) {
+        if (tag == ExprRecord) {
             emit("(T"); decimal(expr_type(tree,id)); emit("){");
         } else {
             callee(call_start(tree,id),payload); emit("(");
@@ -121,25 +137,26 @@ fn lower(tree: i64, id: i64, depth: i64) -> i64 {
             arg = load64(tree,arg + offset_of(ExprNode,sibling));
             if (arg != 0) { emit(", "); }
         }
-        if (tag == 8) { emit("}"); } else { emit(")"); }
+        if (tag == ExprRecord) { emit("}"); } else { emit(")"); }
         if (bind) { emit("; })"); }
         return 0;
     }
-    if (tag == 5 || tag == 6) {
+    if (tag == ExprGroup || tag == ExprNot) {
         emit("(");
-        if (tag == 6) { emit("(I)!"); }
+        if (tag == ExprNot) { emit("(I)!"); }
         emit("(");
         lower(tree,child,depth + 1);
         emit("))");
         return 0;
     }
-    let right = load64(tree,child + offset_of(ExprNode,sibling));
-    emit("({ I "); temp(child); emit(" = ");
-    lower(tree,child,depth + 1);
-    emit("; (I)("); temp(child); emit(" ");
-    source_slice(payload,entry.extra);
+    if (tag != ExprBinary) { return fail("invalid expression node"); }
+    let binary = read_binary(tree,entry);
+    emit("({ I "); temp(binary.left); emit(" = ");
+    lower(tree,binary.left,depth + 1);
+    emit("; (I)("); temp(binary.left); emit(" ");
+    emit_binary_op(binary.op);
     emit(" ");
-    lower(tree,right,depth + 1);
+    lower(tree,binary.right,depth + 1);
     emit("); })");
     return 0;
 }

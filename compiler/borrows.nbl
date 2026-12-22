@@ -51,7 +51,7 @@ fn local_origin(symbols: i64, slot: i64) -> i64 {
 
 fn ungroup(tree: i64, id: i64) -> i64 {
     var node_id = id;
-    while (load64(tree,node_id + offset_of(ExprNode,tag)) == 5) { node_id = load64(tree,node_id + offset_of(ExprNode,child)); }
+    while (load64(tree,node_id + offset_of(ExprNode,tag)) == ExprGroup) { node_id = load64(tree,node_id + offset_of(ExprNode,child)); }
     return node_id;
 }
 
@@ -60,7 +60,7 @@ fn ungroup(tree: i64, id: i64) -> i64 {
 fn borrow_origin(tree: i64, id: i64) -> i64 {
     let value = ungroup(tree,id);
     let tag = load64(tree,value + offset_of(ExprNode,tag));
-    if (tag == 2 || tag == 13) { return load64(tree,value + offset_of(ExprNode,payload)); }
+    if (tag == ExprVariable || tag == ExprTry) { return load64(tree,value + offset_of(ExprNode,payload)); }
     return 0;
 }
 
@@ -243,7 +243,7 @@ fn join_arms(log: i64, mark: i64, split: i64, yes: i64, no: i64) -> i64 {
 // reset succeeded. A failed reset exits the function without a next use.
 fn try_origin(symbols: i64, tree: i64, operand: i64) -> i64 {
     let call = ungroup(tree,operand);
-    if (load64(tree,call + offset_of(ExprNode,tag)) != 3) { return 0; }
+    if (load64(tree,call + offset_of(ExprNode,tag)) != ExprCall) { return 0; }
     let effect = 0 - load64(tree,call + offset_of(ExprNode,extra));
     if (effect <= 0) { return 0; }
     let log = signature_table(symbols);
