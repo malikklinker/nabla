@@ -66,6 +66,12 @@ translate() {
     compile_c "$tmp/program.c" "$tmp/program"
 }
 
+build_ir() {
+    python3 "$root/tools/modules.py" "$root/compiler/ir_main.nbl" |
+        "$1" > "$2.c"
+    compile_c "$2.c" "$2"
+}
+
 verify_previous() {
     # Git history is optional for the normal offline test and release tarballs.
     if (( ! from_git )); then build_from_git >&2; fi
@@ -82,7 +88,7 @@ verify_previous() {
 }
 
 usage() {
-    echo 'usage: ./nabla [--previous] lsp | test | bootstrap {--verify|--previous} | {check|run|emit-c} FILE | build FILE -o OUTPUT' >&2
+    echo 'usage: ./nabla [--previous] lsp | test | bootstrap {--verify|--previous} | {check|run|emit-c|emit-ir} FILE | build FILE -o OUTPUT' >&2
     exit 2
 }
 
@@ -111,6 +117,7 @@ case "${1:-}" in
         python3 -B tools/lsp/test_server.py "$tmp/second"
         source tests/conformance.sh
         source tests/numeric/check.sh
+        source tests/ir/check.sh
         source tests/generics/check.sh
         source tests/native/check.sh
         source tests/storage/check.sh
@@ -127,6 +134,12 @@ case "${1:-}" in
         source tests/comptime/check.sh
         source tests/errors/check.sh
         bash tests/check.sh ;;
+    emit-ir)
+        [[ $# == 2 ]] || usage
+        build_compiler
+        build_ir "$tmp/second" "$tmp/ir"
+        python3 "$root/tools/modules.py" --check "$tmp/ir" "$2" > "$tmp/program.ir"
+        cat "$tmp/program.ir" ;;
     run|check|emit-c|build)
         if [[ $1 == build ]]; then
             [[ $# == 4 && $3 == -o ]] || usage

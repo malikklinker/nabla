@@ -4,7 +4,7 @@ Nabla is an experimental scientific computing language built around a question. 
 Our [design principles](docs/principles.md) explain how mathematical definitions, local mutation and explicit control over hardware fit together.
 
 
-The proposed compiler uses MLIR to lower typed operations toward LLVM and WGSL. A reference interpreter would provide a way to check backend results. Proof checking and a wgpu runtime are research goals.
+The native compiler emits C. An experimental [scalar IR](spec/scalar-ir.md) and a small test interpreter cover pure integer expressions. Lowering through MLIR to LLVM and WGSL remains a design goal. Proof checking and a wgpu runtime are research goals.
 
 ## Run the bootstrap compiler
 
@@ -24,7 +24,14 @@ This early subset supports i64 functions, expressions, local variables, branches
 
 Read the [working specification](spec/README.md), [bootstrap chain](docs/bootstrap/strategy.md) and [agent workflow](docs/workflow.md).
 
-The default build uses a [frozen Nabla compiler](bootstrap/previous.nbl) included in the source tree. A full Git checkout also supports `./nabla --previous test` to rebuild through a [pinned previous compiler](docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler).
+The default build compiles the [legacy source](bootstrap/previous.nbl), then the [modern frozen compiler](bootstrap/modern.nbl), then the working compiler. All three sources ship in the checkout. A full Git checkout also supports `./nabla --previous test` to rebuild through a [pinned previous compiler](docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler).
+
+## Inspect scalar IR
+
+Run `./nabla emit-ir examples/scalar.nbl` to see how two pure integer
+functions lower. The first computes `x * scale + Bias`. The compiler folds
+`Bias` to 6 and emits a multiply, a constant and an add. See the
+[format and current limits](spec/scalar-ir.md).
 
 ## Use the standard library
 

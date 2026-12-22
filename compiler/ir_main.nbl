@@ -1,0 +1,4 @@
+module ir_main;
+use program;
+
+fn main() -> i64 := compile_program(Backend.Scalar(new_ir_builder()));
