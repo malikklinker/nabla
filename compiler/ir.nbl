@@ -1,62 +1,9 @@
 module ir;
 use declarations;
-
-// Single-block scalar IR. Parameters use source names. Instruction results
-// use decimal IDs, which cannot collide with source identifiers.
-opaque type IrBuilder { storage: i64 }
-
-fn new_ir_builder() -> IrBuilder := IrBuilder(bytes_new(size_of(i64)));
-
-enum IrValue { Parameter(ExprNode), Temporary(i64) }
-
-fn ir_value(value: IrValue) -> i64 {
-    emit("%");
-    return match value {
-        IrValue.Parameter(arg) => source_slice(arg.start,arg.end),
-        IrValue.Temporary(number) => decimal(number)
-    };
-}
-
-fn ir_result(builder: IrBuilder) -> IrValue {
-    let number = load64(builder.storage,0);
-    store64(builder.storage,0,number + 1);
-    let result = IrValue.Temporary(number);
-    emit("  "); ir_value(result); emit(" = ");
-    return result;
-}
-
-fn ir_constant(builder: IrBuilder, value: i64) -> IrValue {
-    let result = ir_result(builder);
-    emit("const.i64 "); decimal(value); put(10);
-    return result;
-}
-
-fn ir_not(builder: IrBuilder, value: IrValue) -> IrValue {
-    let result = ir_result(builder);
-    emit("not.i64 "); ir_value(value); put(10);
-    return result;
-}
+use ir_print;
 
 // Eager logical operations are valid only for pure, total operands.
 // Reject calls, including calls in skipped branches, before publishing IR.
-fn ir_opcode(op: BinaryOp) -> i64 {
-    return match op {
-        BinaryOp.Add => emit("add"), BinaryOp.Subtract => emit("sub"),
-        BinaryOp.Multiply => emit("mul"), BinaryOp.Equal => emit("eq"),
-        BinaryOp.Different => emit("ne"), BinaryOp.Less => emit("lt"),
-        BinaryOp.LessEqual => emit("le"), BinaryOp.Greater => emit("gt"),
-        BinaryOp.GreaterEqual => emit("ge"), BinaryOp.And => emit("and"),
-        BinaryOp.Or => emit("or")
-    };
-}
-
-fn ir_binary(builder: IrBuilder, op: BinaryOp, left: IrValue, right: IrValue) -> IrValue {
-    let result = ir_result(builder);
-    ir_opcode(op);
-    emit(".i64 "); ir_value(left); emit(", "); ir_value(right); put(10);
-    return result;
-}
-
 fn ir_unsupported(entry: ExprNode) -> IrValue {
     diag_range(entry.start,entry.end);
     fail("scalar IR requires a pure i64 expression");
@@ -69,7 +16,7 @@ fn ir_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64) -> IrVal
     if (depth > MaxExprDepth) { fail("expression nesting limit"); }
     return match scalar_op(tree,id) {
         ScalarOp.Immediate(value) => ir_constant(builder,value),
-        ScalarOp.Input(arg) => IrValue.Parameter(arg),
+        ScalarOp.Input(arg) => IrValue.Parameter(IrSpan(arg.start,arg.end)),
         ScalarOp.Group(inner) => ir_expression(builder,tree,inner,depth + 1),
         ScalarOp.Not(operand) => ir_not(builder,ir_expression(builder,tree,operand,depth + 1)),
         ScalarOp.Binary(binary) => ir_binary(builder,binary.op,
@@ -89,19 +36,8 @@ fn ir_function(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     let root = parse(symbols,tree,1,0);
     check_type(tree,root,0);
     require(59);
-    store64(builder.storage,0,0);
-    emit("fn @"); source_slice(symbol_start(symbols,slot),symbol_end(symbols,slot));
-    emit("(");
-    var i = 0;
-    while (i < symbol_kind(symbols,slot)) {
-        let arg = slot + (i + 1) * size_of(SymbolEntry);
-        if (i) { emit(", "); }
-        emit("%"); source_slice(symbol_start(symbols,arg),symbol_end(symbols,arg)); emit(": i64");
-        i = i + 1;
-    }
-    emit(") -> i64 {"); put(10);
-    let value = ir_expression(builder,tree,root,0);
-    emit("  ret "); ir_value(value); put(10);
-    emit("}"); put(10);
+    ir_reset(builder);
+    let body_ir = IrBlock(builder,ir_expression(builder,tree,root,0));
+    print_ir_function(symbols,slot,body_ir);
     return end_body(symbols);
 }

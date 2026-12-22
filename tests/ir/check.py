@@ -81,3 +81,20 @@ failure = subprocess.run([sys.argv[1]], input=bad, stdout=subprocess.PIPE,
 diagnostic = json.loads(failure.stderr)
 assert failure.returncode == 1 and diagnostic["code"] == "E120", diagnostic
 assert bad[diagnostic["start"]:diagnostic["end"]] == b"put(65)", diagnostic
+
+# A rejected function must not leak a partial header or instructions.
+assert failure.stdout == b"", failure.stdout
+
+# Reuse the instruction buffer across large bodies, a bare parameter and
+# another definition. Balanced trees stay below the parser's depth limit.
+wide = "1"
+for _ in range(11):
+    wide = "(" + wide + " + " + wide + ")"
+batch = ("fn wide() -> i64 := " + wide + ";\n"
+         "fn identity(x: i64) -> i64 := x;\n"
+         "fn last() -> i64 := 9;\n")
+blocks = subprocess.check_output([sys.argv[1]], input=batch.encode()).decode().split("}\n")
+assert len(blocks) == 4
+assert interpret(blocks[0].splitlines()[1:], 0, 0) == 2048
+assert blocks[1].splitlines()[1:] == ["  ret %x"]
+assert blocks[2].splitlines()[1:] == ["  %0 = const.i64 9", "  ret %0"]
