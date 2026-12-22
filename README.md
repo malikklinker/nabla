@@ -1,6 +1,8 @@
 # ∇ Nabla
 
 Nabla is an experimental scientific computing language built around a question. Can we specify what a computation must achieve, choose an algorithm separately, and check that optimized kernels still meet the original contract?
+Our [design principles](docs/principles.md) explain how mathematical definitions, local mutation and explicit control over hardware fit together.
+
 
 The proposed compiler uses MLIR to lower typed operations toward LLVM and WGSL. A reference interpreter would provide a way to check backend results. Proof checking and a wgpu runtime are research goals.
 

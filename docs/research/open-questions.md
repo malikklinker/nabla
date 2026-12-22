@@ -1,5 +1,7 @@
 # Research agenda
 
+The [design principles](../principles.md) connect the mathematical and systems programming goals.
+
 Start with the [first error handling experiment](errors.md) and the [dependent record and recursion experiment](foundations.md).
 
 Preserve the [original design brief](../vision.md). Record findings separately with primary sources, versions, a distinguishing example, evidence limits and a recommendation that can be challenged.
