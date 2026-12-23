@@ -2,9 +2,9 @@
 # Run in an exported kit. Keep the original seed separate from each rebuild.
 set -eu
 unset NABLA_LIBRARY NABLA_DIAGNOSTICS
-case "${1-}" in
-    --verify) verify=yes ;;
-    '') verify=no ;;
+case "$#:${1-}" in
+    1:--verify) verify=yes ;;
+    0:) verify=no ;;
     *) echo 'usage: sh rebuild.sh [--verify]' >&2; exit 2 ;;
 esac
 # mv would silently place a binary inside an existing directory.

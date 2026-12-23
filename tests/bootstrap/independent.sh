@@ -30,6 +30,11 @@ grep -qx 'Modern compiler snapshot missing or changed' error
     mkdir blocked
     for tool in python python3; do ln -s /bin/false "blocked/$tool"; done
     export PATH="$PWD/blocked:$PATH"
+    # An empty argument must not hide a request for verification.
+    status=0
+    sh rebuild.sh '' --verify 2> error || status=$?
+    test "$status" = 2
+    grep -q '^usage:' error
     for output in nablac nabla-ir; do
         mkdir "$output"
         if sh rebuild.sh --verify 2> error; then exit 1; fi
