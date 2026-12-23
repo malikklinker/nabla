@@ -1,0 +1,31 @@
+use std.arena;
+
+fn probe(flag: i64) -> ArenaError!i64 {
+    let pool = try arena_new(2);
+    let other = try arena_new(2);
+    var selected = try arena_alloc(other, 1, 1);
+    if (flag) {
+        selected = try arena_alloc(pool, 2, 1);
+    } else {
+        selected = try arena_alloc(other, 1, 1);
+    }
+    try slice_write(selected, 0, 65);
+    try arena_reset(pool);
+    return try slice_read(selected, 0);
+}
+
+fn main() -> i64 {
+    let was_stale = match probe(1) {
+        Ok(n) => 0,
+        Err(error) => match error {
+            ArenaError.Stale => 1,
+            ArenaError.InvalidLayout => 0,
+            ArenaError.Exhausted => 0,
+            ArenaError.Bounds => 0,
+            ArenaError.InvalidByte => 0,
+            ArenaError.Retired => 0
+        }
+    };
+    if (!was_stale) { return 1; }
+    return match probe(0) { Ok(n) => put(n), Err(error) => 2 };
+}
