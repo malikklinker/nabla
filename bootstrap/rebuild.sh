@@ -7,6 +7,13 @@ case "${1-}" in
     '') verify=no ;;
     *) echo 'usage: sh rebuild.sh [--verify]' >&2; exit 2 ;;
 esac
+# mv would silently place a binary inside an existing directory.
+for output in nablac nabla-ir; do
+    if [ -d "$output" ]; then
+        echo "Cannot install $output: destination is a directory" >&2
+        exit 1
+    fi
+done
 work=$(mktemp -d ./build.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 compile() {
@@ -15,7 +22,10 @@ compile() {
 }
 compile compiler.c "$work/seed"
 "$work/seed" < compiler.nbl > "$work/first.c"
-if [ "$verify" = yes ]; then cmp compiler.c "$work/first.c"; fi
+if [ "$verify" = yes ] && ! cmp compiler.c "$work/first.c"; then
+    echo 'Released compiler.c does not match the regenerated C' >&2
+    exit 1
+fi
 compile "$work/first.c" "$work/first"
 "$work/first" < compiler.nbl > "$work/second.c"
 compile "$work/second.c" "$work/second"
