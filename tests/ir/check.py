@@ -75,15 +75,18 @@ for bad, reason in [
     assert result.returncode == 1 and reason.encode() in result.stderr, result.stderr
 
 
-bad = b"fn skipped() -> i64 := 0 && put(65);"
-failure = subprocess.run([sys.argv[1]], input=bad, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, env=dict(os.environ, NABLA_DIAGNOSTICS="1"))
-diagnostic = json.loads(failure.stderr)
-assert failure.returncode == 1 and diagnostic["code"] == "E120", diagnostic
-assert bad[diagnostic["start"]:diagnostic["end"]] == b"put(65)", diagnostic
+# Check both skipped and taken calls. Even a fully lowered left operand
+# must stay unpublished when a nested right operand fails.
+for expression in ("0 && put(65)", "1 || put(65)", "1 && put(65)", "0 || put(65)",
+                   "(1 + 2) && (0 || put(65))"):
+    bad = f"fn skipped() -> i64 := {expression};".encode()
+    failure = subprocess.run([sys.argv[1]], input=bad, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, env=dict(os.environ, NABLA_DIAGNOSTICS="1"))
+    diagnostic = json.loads(failure.stderr)
+    assert failure.returncode == 1 and diagnostic["code"] == "E120", diagnostic
+    assert bad[diagnostic["start"]:diagnostic["end"]] == b"put(65)", diagnostic
+    assert failure.stdout == b"", failure.stdout
 
-# A rejected function must not leak a partial header or instructions.
-assert failure.stdout == b"", failure.stdout
 
 # Reuse the instruction buffer across large bodies, a bare parameter and
 # another definition. Balanced trees stay below the parser's depth limit.

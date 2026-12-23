@@ -1,0 +1,6 @@
+  %0 = const.i64 65
+  ret %0
+  %0 = const.i64 66
+  ret %0
+  %0 = const.i64 65
+  ret %0
