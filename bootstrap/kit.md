@@ -11,6 +11,8 @@ On Linux with GCC, a POSIX shell and standard utilities, run these commands in t
 The trusted seed is compiler.c plus runtime.h. Verification checks that the seed
 regenerates itself from compiler.nbl, two successive generations agree on C,
 and both generate identical C for the experimental scalar IR tool.
+Rebuilding replaces the local executables `nablac` and `nabla-ir`. If either
+name refers to a directory, the rebuild stops before installing either tool.
 
 After editing compiler.nbl, run `sh rebuild.sh` to allow a new fixed point.
 The original compiler.c stays unchanged. Both Nabla inputs are expanded
