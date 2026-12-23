@@ -1,0 +1,16 @@
+use ir_print;
+
+// Each body is consumed before reset. Reusing the builder, instruction
+// count and return ID cannot tell us which constant reaches the return.
+fn show_body(builder: IrBuilder, literal: i64) -> i64 {
+    ir_reset(builder);
+    let body_ir = IrBlock(builder,ir_constant(builder,literal));
+    return print_ir_block(body_ir);
+}
+
+fn main() -> i64 {
+    let builder = new_ir_builder();
+    show_body(builder,65);
+    show_body(builder,66);
+    return show_body(builder,65);
+}

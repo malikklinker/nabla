@@ -1,0 +1,5 @@
+module unhandled;
+use execute;
+fn bypass(input: CheckedSource, target: CheckedBranch) -> i64 {
+    return run_branch(validate(input,target),1);
+}

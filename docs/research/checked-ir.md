@@ -171,6 +171,55 @@ establish that a checker is correct or prevent arbitrary code from writing
 output itself. The prototype does not change `emit-ir`, generate LLVM, check
 arbitrary CFGs or supply a formal proof.
 
+### Counterexamples for the checked pair
+
+[These tests](../../tests/ir/design/counterexamples.nbl) supply checked
+candidates directly, without importing the lowerer. Each row must fail
+validation with `Invalid.WrongBranch`. An arm written as a number returns
+that number silently. A letter writes that byte and returns zero.
+
+| Source | Nonzero arm | Zero arm | Distinguishing input and observation |
+| --- | --- | --- | --- |
+| AND with A | 0 | 0 | At 1 the write disappears |
+| AND with A | A | A | At 0 an eager write appears |
+| OR with B | 1 | 0 | At 0 the write disappears |
+| OR with B | 1 | A | At 0 the byte changes |
+| OR with B | 42 | B | At 42 the trace agrees but the result must be 1 |
+
+For `(x && put(65)) || put(66)`, expect `B` at zero and `AB` at −7,
+both returning zero. A repeated write or `BA` also fails the byte comparison.
+The [native program](../../tests/ir/design/ordered.nbl) and two composed
+validated branches must both match. Scalar IR still rejects these calls
+even when skipped. Separate compile failures cover an i64 in an Arm slot,
+an Arm in an i64 result and an unhandled validation result.
+
+### Replaying evidence
+
+The same test validates two versions of AND, writing A and B. Crossing
+either source with the other target must fail. After rebinding the target,
+the saved pair still writes A and the new pair writes B. This checks the
+by-value API. The prototype has no revision numbers or dependency cache.
+
+The [scalar witness](../../tests/ir/reuse.nbl) uses one builder for three
+successive bodies. All have one instruction and return `%0`. Their
+[printed constants](../../tests/ir/reuse.expected) are 65, 66 and 65.
+Consume each block before reset. A cached claim that `%0` equals 65 is
+wrong for the middle body, even though the builder, count and ID match.
+
+For a future revision checker, take evidence for function `f`, source
+`s1`, target `t1` and dependency `d1`. Let `t1`, `t2` and `t3` correspond
+to those three bodies. These are proposed replay fixtures. A miss requires
+fresh checking and says nothing about whether the new translation is valid.
+
+| Owner | Source | Target | Dependency | Reuse that evidence? |
+| --- | --- | --- | --- | --- |
+| f | s1 | t1 | d1 | Yes, unchanged control |
+| g | s1 | t1 | d1 | No, different owner with the same local IDs |
+| f | s2 | t1 | d1 | No, revised source even with identical text |
+| f | s1 | t2 | d1 | No, changed constant |
+| f | s1 | t3 | d1 | No, restored bytes in a later generation |
+| f | s1 | t1 | d2 | No, changed dependency |
+
 ## Alternatives and next experiment
 
 A single unrestricted operation set would let semantic operations reach
