@@ -1,0 +1,18 @@
+use std.arena;
+
+fn probe(flag: i64) -> ArenaError!i64 {
+    let pool = try arena_new(2);
+    var selected = try arena_alloc(pool, 1, 1);
+    if (flag) {
+        try arena_reset(pool);
+        selected = try arena_alloc(pool, 1, 1);
+    } else {
+        selected = try arena_alloc(pool, 1, 1);
+        try arena_reset(pool);
+    }
+    // Both arms reset pool, but the then arm replaces the invalidated view.
+    try slice_write(selected, 0, 65);
+    return put(try slice_read(selected, 0));
+}
+
+fn main() -> i64 := match probe(1) { Ok(n) => n, Err(e) => 1 };

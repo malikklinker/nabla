@@ -69,12 +69,22 @@ with the same pre-existing view or handle. An arm without an assignment
 keeps the incoming value. An arm that returns or fails contributes no
 value. For example, if both arms assign `saved` to `current`, a subsequent
 `try slice_read(current, 0)` reports E110 after a reset of their owner.
-If both arms continue and one assigns a fresh view, the checker leaves the
-read to the runtime. When exactly one arm continues, the checker keeps
-that arm's allocations and resets in order, including new owners. It
-unlinks block-local names before their slots can be reused. Carrying the
-same history across a second continuing path would incorrectly reject
-a read on a path that kept a valid view.
+
+If both arms continue and the final value on each arm is a view allocated
+within that arm, the checker can retain their common owner. Both views must
+trace to the same arena known before the branch. Copies and subslices
+preserve this fact. Only a definite reset of that owner **after the join**
+can establish E110 for the joined view. For example, if both arms reset
+the pool, one might allocate its replacement after the reset. Rejecting
+an immediate read would reject that live path.
+
+The event log records this fact as a view after the resets common to both
+arms. This ordering says nothing about the view's freshness on entry to
+the join. Distinct or unknown owners, owners created in the arms and a
+mix of incoming and newly allocated views still rely on runtime checks.
+When exactly one arm continues, the checker keeps that arm's allocations
+and resets in order, including new owners. It unlinks block-local names
+before their slots can be reused.
 
 The checker forgets all mutable identities
 before checking a loop condition, since a subsequent iteration can observe
@@ -108,6 +118,11 @@ values. The [join case](../tests/arena/borrow-join.nbl) distinguishes fresh
 and stale assignments. The [then](../tests/arena/borrow-fail/allocated-then.nbl)
 and [else](../tests/arena/borrow-fail/allocated-else.nbl) cases diagnose
 stale allocations on the only continuing arm.
+The [same-owner case](../tests/arena/borrow-fail/allocated-both.nbl)
+and [nested case](../tests/arena/borrow-fail/allocated-nested.nbl) require
+E110 after a later reset. The [distinct-owner case](../tests/arena/borrow-distinct.nbl)
+observes both a runtime Stale and a live read. The [reset-order case](../tests/arena/borrow-reset-order.nbl)
+checks a live replacement even when both arms reset the owner.
 
 The public constructors allow forged views. Use only library-issued arenas and slices. An unissued handle inside the slot range still triggers E002 when queried. `arena_used` is a raw length query that requires a valid arena. The header stores only the generation, so the library cannot authenticate a plausible replacement capacity, distinguish allocation boundaries within the payload or stop callers from forging an epoch. Direct buffer writes can invalidate these checks.
 

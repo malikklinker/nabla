@@ -152,9 +152,9 @@ fn leave_scope(log: i64, begin: i64, scope: i64) -> i64 {
     return 0;
 }
 
-// A two-way join can keep only pre-existing identities. Park the final
-// write to each outer binding and every reset of a pre-existing owner.
-// Leave holes for join_arms to compact after it compares the two ranges.
+// Park the final write to each outer binding and every reset of a
+// pre-existing owner. Keep arm-local origins readable until merge_writes
+// has compared their owners. No arm-local offset may survive compaction.
 fn park_range(log: i64, mark: i64, begin: i64, end: i64, scope: i64) -> i64 {
     var event = begin;
     while (event < end) {
@@ -166,13 +166,23 @@ fn park_range(log: i64, mark: i64, begin: i64, end: i64, scope: i64) -> i64 {
         } else {
             if (slot > 0 && slot < scope && !last_write(log,event + size_of(BorrowEvent),end,slot)) {
                 store64(log,event + offset_of(BorrowEvent,slot),0 - slot);
-                if (owner >= mark) { store64(log,event + offset_of(BorrowEvent,origin),0); }
             } else {
                 store64(log,event + offset_of(BorrowEvent,slot),0);
                 store64(log,event + offset_of(BorrowEvent,reset),0);
             }
         }
         event = event + size_of(BorrowEvent);
+    }
+    return 0;
+}
+
+// Only two arm-local views of the same incoming arena qualify. A new
+// arena points to itself, so it cannot satisfy the owner bound.
+fn common_view_owner(log: i64, mark: i64, left: i64, right: i64) -> i64 {
+    if (left < mark || right < mark) { return 0; }
+    let owner = load64(log,left + offset_of(BorrowEvent,origin));
+    if (owner > 0 && owner < mark && owner == load64(log,right + offset_of(BorrowEvent,origin))) {
+        return owner;
     }
     return 0;
 }
@@ -194,7 +204,14 @@ fn merge_writes(symbols: i64, mark: i64, split: i64) -> i64 {
                 origin = load64(log,other + offset_of(BorrowEvent,origin));
                 store64(log,other + offset_of(BorrowEvent,slot),0);
             } else { origin = local_origin(symbols,0 - slot); }
-            if (load64(log,event + offset_of(BorrowEvent,origin)) != origin) { store64(log,event + offset_of(BorrowEvent,origin),0); }
+            let current = load64(log,event + offset_of(BorrowEvent,origin));
+            if (current != origin) {
+                let owner = common_view_owner(log,mark,origin,current);
+                store64(log,event + offset_of(BorrowEvent,origin),owner);
+                // A positive parked slot needs a view after compaction.
+                // Its only other write has already been consumed.
+                if (owner) { store64(log,event + offset_of(BorrowEvent,slot),0 - slot); }
+            }
         }
     }
     return 0;
@@ -236,7 +253,22 @@ fn join_arms(log: i64, mark: i64, split: i64, yes: i64, no: i64) -> i64 {
         }
         event = event + size_of(BorrowEvent);
     }
-    return bytes_resize(log,out);
+    bytes_resize(log,out);
+    // Compaction negated the parked slots. A remaining negative slot
+    // holds a common owner. Place its view after *all* retained resets:
+    // an arm could have reset before allocating its replacement.
+    event = mark;
+    while (event < out) {
+        let slot = load64(log,event + offset_of(BorrowEvent,slot));
+        if (slot < 0) {
+            let owner = load64(log,event + offset_of(BorrowEvent,origin));
+            let view = borrow_event(log,0,owner,0);
+            store64(log,event + offset_of(BorrowEvent,slot),0 - slot);
+            store64(log,event + offset_of(BorrowEvent,origin),view);
+        }
+        event = event + size_of(BorrowEvent);
+    }
+    return 0;
 }
 
 // Called after argument evaluation. On the continuing edge of try,

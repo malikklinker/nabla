@@ -1,0 +1,22 @@
+use std.arena;
+
+fn probe(outer: i64, inner: i64) -> ArenaError!i64 {
+    let pool = try arena_new(3);
+    let alias = pool;
+    var current = try arena_alloc(pool, 1, 1);
+    if (outer) {
+        if (inner) {
+            try arena_reset(pool);
+            current = try arena_alloc(alias, 1, 1);
+        } else {
+            let local = try arena_alloc(pool, 2, 1);
+            current = try subslice(local, 1, 1);
+        }
+    } else {
+        current = try arena_alloc(pool, 1, 1);
+    }
+    let stale = current;
+    try arena_reset(alias);
+    return try slice_read(stale, 0);
+}
+fn main() -> i64 := match probe(1, 0) { Ok(n) => n, Err(e) => 1 };
