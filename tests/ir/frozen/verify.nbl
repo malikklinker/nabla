@@ -1,0 +1,49 @@
+module verify;
+use operators;
+
+// One fixed signature, probe(x: i64, y: i64) -> i64. Parameters 0 and 1
+// are distinct from instruction results, even when the ordinals coincide.
+enum Ref { Parameter(i64), Temporary(i64) }
+type PairOp { op: BinaryOp, left: Ref, right: Ref }
+enum Step { Constant(i64), Not(Ref), Binary(PairOp) }
+
+// Only the first count slots are live. No builder, source or arena handles.
+const Capacity = 3;
+type Snapshot { count: i64, a: Step, b: Step, c: Step, result: Ref }
+opaque type CheckedSnapshot { body: Snapshot }
+enum Invalid { CapacityExceeded, UnknownParameter, UndefinedTemporary }
+
+fn check_ref(value: Ref, limit: i64) -> Invalid!i64 {
+    let parameter = match value { Ref.Parameter(id) => 1, Ref.Temporary(id) => 0 };
+    let index = match value { Ref.Parameter(id) => id, Ref.Temporary(id) => id };
+    if (parameter) {
+        if (index < 0 || index >= 2) { fail Invalid.UnknownParameter; }
+    } else {
+        if (index < 0 || index >= limit) { fail Invalid.UndefinedTemporary; }
+    }
+    return 0;
+}
+
+fn check_pair(pair: PairOp, limit: i64) -> Invalid!i64 {
+    try check_ref(pair.left,limit);
+    return try check_ref(pair.right,limit);
+}
+
+fn check_step(instruction: Step, limit: i64) -> Invalid!i64 {
+    return match instruction {
+        Step.Constant(n) => 0,
+        Step.Not(value) => try check_ref(value,limit),
+        Step.Binary(pair) => try check_pair(pair,limit)
+    };
+}
+
+fn verify(body: Snapshot) -> Invalid!CheckedSnapshot {
+    if (body.count < 0 || body.count > Capacity) { fail Invalid.CapacityExceeded; }
+    if (body.count > 0) { try check_step(body.a,0); }
+    if (body.count > 1) { try check_step(body.b,1); }
+    if (body.count > 2) { try check_step(body.c,2); }
+    try check_ref(body.result,body.count);
+    return CheckedSnapshot(body);
+}
+
+fn inspect_snapshot(checked: CheckedSnapshot) -> Snapshot := checked.body;

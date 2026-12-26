@@ -59,6 +59,25 @@ for index, function in enumerate(functions):
     for x, y in pairs:
         expected.append(str(interpret(lines[1:], x, y)))
         native.append("decimal(op%d(%s, %s)); put(10);" % (index, literal(x), literal(y)))
+
+# Check the same snapshot before and after overwriting every builder slot.
+if len(sys.argv) > 3:
+    header = "fn probe(x: i64, y: i64) -> i64 := "
+    probes = ("x", "y", "65", "!y", "x - y", "x * y - 1", "x < y || !x", "(y - x) * x + y")
+    for i, expr in enumerate(probes):
+        fixture = (header + expr + ";").encode()
+        original = subprocess.check_output([sys.argv[1]], input=fixture)
+        printed = subprocess.check_output([sys.argv[3]], input=fixture)
+        assert printed == original * 2, (expr, original, printed)
+        frozen = printed[len(original):].decode().splitlines()[1:-1]
+        native.insert(0, fixture.decode().replace("probe", f"probe{i}"))
+        for x, y in pairs:
+            expected.append(str(interpret(frozen, x, y)))
+            native.append(f"decimal(probe{i}({literal(x)}, {literal(y)})); put(10);")
+    overflow = subprocess.run([sys.argv[3]], input=(header + "x + y * (x - 2);").encode(),
+                              stdout=subprocess.PIPE)
+    assert overflow.returncode == 2 and not overflow.stdout, overflow
+
 native.append("return 0; }")
 work = Path(sys.argv[2])
 (work / "ir-native.nbl").write_text("\n".join(native))

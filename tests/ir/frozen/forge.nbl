@@ -1,0 +1,3 @@
+module forge;
+use verify;
+fn forge(body: Snapshot) -> CheckedSnapshot := CheckedSnapshot(body);

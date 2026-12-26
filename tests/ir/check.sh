@@ -1,3 +1,4 @@
+source tests/ir/frozen/check.sh
 (
     mkdir "$tmp/ir-reuse"
     cp compiler/*.nbl tests/ir/reuse.nbl "$tmp/ir-reuse/"
@@ -10,7 +11,7 @@
         build_ir "$compiler" "$compiler.ir"
         python3 tools/modules.py --check "$compiler.ir" examples/scalar.nbl > "$tmp/example.ir"
         diff -u tests/ir/scalar.expected "$tmp/example.ir"
-        python3 tests/ir/check.py "$compiler.ir" "$tmp"
+        python3 tests/ir/check.py "$compiler.ir" "$tmp" "$compiler.probe"
         translate "$compiler" "$tmp/ir-native.nbl"
         "$tmp/program" </dev/null > "$tmp/ir.actual"
         diff -u "$tmp/ir.expected" "$tmp/ir.actual"
@@ -18,3 +19,4 @@
     cmp "$tmp/first.ir.c" "$tmp/second.ir.c"
 )
 echo 'Both compiler generations passed scalar IR differential checks'
+echo 'Both compiler generations passed frozen scalar snapshot checks'
