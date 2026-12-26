@@ -25,8 +25,8 @@ sum fails on just two pairs of −2147483648.
 
 ## Reproduce
 
-Use Python 3.10+ and the matching tools on PATH. From the repository root
-with Debian's package installed, run in Bash:
+Use Python 3.10+ and the matching tools on PATH. These Bash commands
+assume the repository root and Debian's package layout.
 
 ```sh
 export PATH="/usr/lib/llvm-19/bin:$PATH"
@@ -51,15 +51,19 @@ python3 docs/research/mlir/check.py
    73786976294838206464. A deliberate comparison of the latter with zero
    returned false despite identical low 64 bits.
 
+**Manual controls.** In a separate caller, passing a `memref<3xi32>` as
+the second operand to the length 2 function failed verification with an
+operand type mismatch. Changing only `arith.extsi %y` to `arith.extui %y`
+verified but failed the two-minimum comparison on the JIT.
+
 These examples exercise one CPU JIT and trust the toolchain and harness.
 Other targets, floating point and Nabla compiler integration remain untested.
 On a target lacking wide integers, multiword emulation could preserve the
 domain. Restricting inputs to fit i64 would change the contract.
 
-**Proposed next test.** Pass a length 3 buffer to this length 2 function
-and check that verification rejects the call before lowering. Contrast it
-with an equal-shape kernel that zero-extends a negative input, which should
-verify but fail the numerical comparison.
+**Proposed next test.** Try two dynamic memrefs with a guard before the
+loop. For lengths 2 and 3, check for shape mismatch and zero visits to the
+loop body. For two equal lengths, reuse the same exact comparisons.
 
 ### LLVM 19.1.7 sources
 
