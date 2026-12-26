@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+from bisect import bisect_right
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -259,17 +260,40 @@ def definition(document, uri, point):
             "range": span_range(sources[file], span)}
 
 
-def selection(document, point):
+def selection_positions(source):
+    """Index byte offsets once for all span endpoints in a selection request."""
+    starts = []
+
+    def position_at(offset):
+        # Skip indexing when all cursors are outside expressions.
+        if not starts:
+            starts.append(0)
+            starts.extend(match.end() for match in re.finditer(b"\n", source))
+        line = bisect_right(starts, offset) - 1
+        prefix = source[starts[line]:offset].decode("utf-8", errors="ignore").rstrip("\r")
+        return {"line": line, "character": len(prefix.encode("utf-16-le")) // 2}
+
+    return position_at
+
+
+def selections(document, points):
+    position_at = selection_positions(document[0])
+    return [selection(document, point, position_at) for point in points]
+
+
+def selection(document, point, position_at=None):
     # The compiler emits parent before child. Wrap each smaller range around
     # the previous selection, keeping the outermost range at the end.
     source, spans = document[:2]
     offset = byte_offset(source, point)
     if offset is None:
         return {"range": {"start": point, "end": point}}
+    if position_at is None:
+        position_at = selection_positions(source)
     result = None
     for start, end in spans:
         if start <= offset < end:
-            current = {"range": {"start": position(source, start), "end": position(source, end)}}
+            current = {"range": {"start": position_at(start), "end": position_at(end)}}
             if result:
                 current["parent"] = result
             result = current
@@ -334,8 +358,7 @@ def serve(compiler):
             elif method == "textDocument/selectionRange" and state == "ready":
                 params = msg.get("params") or {}
                 document = documents.get(params.get("textDocument", {}).get("uri"))
-                reply["result"] = ([selection(document, p) for p in params["positions"]]
-                                   if document else None)
+                reply["result"] = selections(document, params["positions"]) if document else None
             elif method == "shutdown" and state == "ready":
                 state = "shutdown"
                 reply["result"] = None
