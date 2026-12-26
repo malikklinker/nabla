@@ -1,0 +1,33 @@
+type BoxA { v: i64 }
+type BoxB { v: i64 }
+
+fn early<T>(a: T, b: i64, c: i64, d: i64) -> T {
+    let sum = b + c + d;
+    if (sum < 0) { put(sum); }
+    return a;
+}
+
+const OFFSET = 2;
+fn bump(x: i64) -> i64 := x + OFFSET;
+fn add(x: i64, y: i64) -> i64 := x + y;
+fn mul(x: i64, y: i64) -> i64 := x * y;
+impl Binary<i64> using add;
+impl Binary<i64> using mul;
+fn join<T: Binary>(x: T, y: T) -> T := combine(x, y);
+
+fn late<T>(x: T, tag: i64) -> T {
+    let base = bump(tag);
+    put(base);
+    return x;
+}
+
+fn main() -> i64 {
+    late<BoxA>(BoxA(1), 65);
+    put(48 + join<i64 using add>(2, 3));
+    put(early<BoxA>(BoxA(66), 1, 2, 3).v);
+    late<BoxB>(BoxB(2), 66);
+    put(48 + join<i64 using mul>(2, 3));
+    put(early<BoxB>(BoxB(67), 4, 5, 6).v);
+    late<i64>(0, 67);
+    return 0;
+}

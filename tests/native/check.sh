@@ -36,6 +36,7 @@ PYTHON
         check_native tests/generics/evidence.nbl ''
         check_native tests/native/forward.nbl '9H9'
         check_native tests/native/order.nbl '56'
+        check_native tests/native/replay.nbl 'C5BD6CE'
         check_native tests/generics/map.nbl 'AB'
         check_native tests/native/callbacks.nbl 'ABC'
         python3 tests/native/reject.py "$compiler"

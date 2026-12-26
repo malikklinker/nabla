@@ -77,3 +77,27 @@ reject("""fn id<T>(x: T) -> T := x;
 fn early<T>(x: T) -> T := id<Later>(x);
 type Later { n: i64 }
 fn main() -> i64 := early<Later>(Later(1)).n;""", "E023")
+
+# Constrained specialization must not leak combine_alias into a later unconstrained one.
+reject(add + register + reduce_fn + """fn bad<T>(x: T, y: T) -> i64 := combine(x, y);
+fn main() -> i64 := reduce<i64>(1, 2) + bad<i64>(3, 4);""", "E010", "combine")
+
+# Constrained specialization must not leak implementation forwarding into an unconstrained caller.
+reject(add + mul + register + register_mul + reduce_fn + """fn open<T>(x: T, y: T) -> T := reduce<T>(x, y);
+fn main() -> i64 := reduce<i64 using add>(1, 2) + open<i64>(3, 4);""", "E081")
+
+# Shrinking frame after a later template must still hide declarations after the earlier one.
+reject("""fn early<T>(x: T) -> i64 := mid(x);
+fn mid(x: i64) -> i64 := x;
+fn late<T>(x: T) -> i64 := mid(x);
+fn main() -> i64 := late<i64>(1) + early<i64>(2);""", "E010", "mid", first=True)
+
+# Unused local diagnostic must keep the first specialization's span across later replays.
+reject("""fn first<T>(x: T) -> T { let unused_first = 1; return x; }
+fn second<T>(x: T) -> T { let unused_second = 2; return x; }
+fn main() -> i64 := first<i64>(1) + second<i64>(2);""", "E062", "unused_first")
+
+# Unused local in a concrete function must not be overwritten by a later specialization.
+reject("""fn concrete() -> i64 { let unused_concrete = 1; return 0; }
+fn spec<T>(x: T) -> T { let unused_spec = 2; return x; }
+fn main() -> i64 := concrete() + spec<i64>(1);""", "E062", "unused_concrete")
