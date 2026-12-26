@@ -70,7 +70,7 @@ fn main() -> i64 {
     if (name_intern(extra, e + 8, e + 11) != e + 5) { return 24; }
     if (name_intern(extra, e, e + 1) != e + 1) { return 25; }
 
-    // 10-byte collisions differing in packed bytes 1..8 and at bytes 8..9.
+    // 10-byte collisions differing in packed bytes 1..3 and in tail bytes 8..9.
     if (name_intern(extra, e + 12, e + 22) != e + 13) { return 26; }
     if (name_intern(extra, e + 23, e + 33) != e + 24) { return 27; }
     if (name_intern(extra, e + 34, e + 44) != e + 13) { return 28; }
@@ -80,7 +80,7 @@ fn main() -> i64 {
     if (name_intern(extra, e + 78, e + 88) != e + 57) { return 32; }
     if (name_intern(extra, e + 89, e + 99) != e + 68) { return 33; }
 
-    // 14-byte collisions sharing byte 0 and all 8 packed bytes, differing in tail.
+    // 14-byte collisions sharing byte 0 and packed bytes 1..3, differing in tail bytes 9..13.
     if (name_intern(extra, e + 100, e + 114) != e + 101) { return 34; }
     if (name_intern(extra, e + 115, e + 129) != e + 116) { return 35; }
     if (name_intern(extra, e + 130, e + 144) != e + 101) { return 36; }
@@ -90,7 +90,7 @@ fn main() -> i64 {
     if (name_intern(extra, e + 190, e + 204) != e + 161) { return 40; }
     if (name_intern(extra, e + 205, e + 219) != e + 176) { return 41; }
 
-    // 10-byte UTF-8 collision with high-bit bytes at offset 1 (signed wraparound in packed).
+    // 10-byte UTF-8 collision with high-bit bytes at offsets 1..2 in the 3-byte packed prefix.
     if (name_intern(extra, e + 220, e + 230) != e + 221) { return 42; }
     if (name_intern(extra, e + 231, e + 241) != e + 232) { return 43; }
     if (name_intern(extra, e + 242, e + 252) != e + 221) { return 44; }
