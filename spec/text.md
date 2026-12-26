@@ -25,6 +25,8 @@ All operations return a result with `ArenaError`. Positions and lengths count by
 | `text_find_byte(value, byte)` | First matching index or −1. Values outside 0 through 255 fail with InvalidByte |
 | `text_find(value, needle)` | First matching start or −1. An empty needle matches at zero |
 
-Views require no allocation or copying. Byte search takes linear time. Substring search checks each possible start, including overlaps, and can take time proportional to the product of the lengths.
+Views require no allocation or copying. Byte search takes linear time.
 
-The interface exposes no writes. The underlying slice remains accessible through the public `bytes` field, and writes through aliases are visible. Keep the source unchanged while tokens refer to it. Resetting the arena invalidates every derived view, including empty views. Comparisons and searches validate both text operands from left to right before using their lengths. See the [executable cases](../tests/text/trace.nbl).
+Substring search uses the Crochemore–Perrin Two-Way algorithm. For a view of length n and needle of length m it takes O(n + m) worst-case time and O(1) auxiliary space. It checks the first start with a matching initial byte before computing the critical split. On a mismatch, it resumes at the next byte so overlapping matches are still possible. For example, searching `AAAB` for `AAB` must return 1. Skipping the whole matched prefix on a mismatch would miss it.
+
+The interface exposes no writes. The underlying slice remains accessible through the public `bytes` field, and writes through aliases are visible. Keep the source unchanged while tokens refer to it. Resetting the arena invalidates every derived view, including empty views. Comparisons and searches validate both text operands from left to right before using their lengths. See the [executable cases](../tests/text/trace.nbl) and [generated substring comparisons](../tests/text/find.py).

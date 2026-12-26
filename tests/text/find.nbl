@@ -1,0 +1,33 @@
+use std.text;
+
+// Each oracle record contains two one-byte lengths, then the two byte
+// strings. Use nonzero offsets in the same arena, with room on both sides.
+fn read_view(data: ByteSlice, start: i64, count: i64) -> ArenaError!Text {
+    let view = try subslice(data, start, count);
+    var i = 0;
+    while (i < count) {
+        try slice_write(view, i, at(0));
+        step();
+        i = i + 1;
+    }
+    return try text_view(view);
+}
+
+fn check_find() -> ArenaError!i64 {
+    let pool = try arena_new(513);
+    let data = try arena_alloc(pool, 513, 1);
+    while (at(0) >= 0) {
+        let n = at(0);
+        let m = at(1);
+        step();
+        step();
+        let value = try read_view(data, 1, n);
+        let needle = try read_view(data, 257, m);
+        let found = try text_find(value, needle);
+        if (found < 0 - 1 || found > 254) { return 1; }
+        put(found + 1);
+    }
+    return 0;
+}
+
+fn main() -> i64 := match check_find() { Ok(status) => status, Err(e) => 2 };

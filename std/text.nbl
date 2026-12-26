@@ -47,18 +47,108 @@ fn text_find_byte(value: Text, byte: i64) -> ArenaError!i64 {
     return 0 - 1;
 }
 
-// Find the first match, including overlapping candidates.
+// Crochemore-Perrin Two-Way search. Validate both views before any shortcut.
 fn text_find(value: Text, needle: Text) -> ArenaError!i64 {
     let n = try text_len(value);
     let m = try text_len(needle);
-    var i = 0;
-    while (i <= n - m) {
-        var j = 0;
-        while (j < m && try text_at(value, i + j) == try text_at(needle, j)) {
+    if (m == 0) { return 0; }
+    if (m > n) { return 0 - 1; }
+
+    // Try the first plausible start before paying to factor the needle.
+    // Check just one candidate this way, even if many prefixes repeat.
+    let first = try text_at(needle, 0);
+    var start = 0;
+    while (start <= n - m && try text_at(value, start) != first) {
+        start = start + 1;
+    }
+    if (start > n - m) { return 0 - 1; }
+    var matched = 1;
+    while (matched < m && try text_at(value, start + matched) == try text_at(needle, matched)) {
+        matched = matched + 1;
+    }
+    if (matched == m) { return start; }
+    if (start == n - m) { return 0 - 1; }
+    start = start + 1;
+
+    // Compute the maximal suffix under each byte order. The later start
+    // gives a critical split. Keep the period of that same suffix.
+    var split = 0;
+    var period = 1;
+    var reverse = 0;
+    while (reverse < 2) {
+        var best = 0;
+        var candidate = 1;
+        var offset = 0;
+        var p = 1;
+        // offset < p <= candidate - best. Each comparison increases
+        // best + candidate + offset, which is bounded by 2 * m.
+        while (candidate + offset < m) {
+            let a = try text_at(needle, best + offset);
+            let b = try text_at(needle, candidate + offset);
+            if (a == b) {
+                offset = offset + 1;
+                if (offset == p) {
+                    candidate = candidate + p;
+                    offset = 0;
+                }
+            } else {
+                if ((a > b) != reverse) {
+                    candidate = candidate + offset + 1;
+                    p = candidate - best;
+                } else {
+                    best = candidate;
+                    candidate = best + 1;
+                    p = 1;
+                }
+                offset = 0;
+            }
+        }
+        if (reverse == 0 || best > split) {
+            split = best;
+            period = p;
+        }
+        reverse = reverse + 1;
+    }
+
+    // Does the suffix period extend across the split? Only then can we
+    // reuse the overlapping prefix after shifting by that period.
+    // split + period <= m, so both reads stay inside the needle.
+    var prefix = 0;
+    while (prefix < split && try text_at(needle, prefix) == try text_at(needle, prefix + period)) {
+        prefix = prefix + 1;
+    }
+    var overlap = 0;
+    var shift = period;
+    if (prefix == split) {
+        overlap = m - period;
+    } else {
+        // Long-period case: a lower bound on the next possible shift
+        // after matching the right half is max(split, m - split + 1).
+        shift = m - split + 1;
+        if (split > shift) { shift = split; }
+    }
+
+    var known = 0;
+    while (start <= n - m) {
+        // Compare rightward from the split, skipping any known prefix.
+        var j = split;
+        if (known > j) { j = known; }
+        while (j < m && try text_at(value, start + j) == try text_at(needle, j)) {
             j = j + 1;
         }
-        if (j == m) { return i; }
-        i = i + 1;
+        if (j < m) {
+            // A mismatch rules out starts through start + j - split.
+            start = start + j - split + 1;
+            known = 0;
+        } else {
+            j = split;
+            while (j > known && try text_at(value, start + j - 1) == try text_at(needle, j - 1)) {
+                j = j - 1;
+            }
+            if (j <= known) { return start; }
+            start = start + shift;
+            known = overlap;
+        }
     }
     return 0 - 1;
 }

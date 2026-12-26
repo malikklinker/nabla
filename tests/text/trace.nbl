@@ -11,6 +11,10 @@ fn text_error(reason: ArenaError) -> i64 {
     };
 }
 
+fn find_error(value: Text, needle: Text) -> i64 {
+    return match text_find(value, needle) { Ok(v) => 0, Err(e) => text_error(e) };
+}
+
 fn exercise_text() -> ArenaError!i64 {
     let pool = try arena_new(8);
     let data = try arena_alloc(pool, 6, 1);
@@ -49,6 +53,14 @@ fn exercise_text() -> ArenaError!i64 {
     let find = match text_find(empty, fresh) { Ok(v) => 0, Err(e) => text_error(e) };
     let wrap = match text_view(data) { Ok(v) => 0, Err(e) => text_error(e) };
     if (compare != 3 || find != 3 || wrap != 3) { return 11; }
+    // Both operands are checked, left to right, even for empty or short views.
+    let zero = try text_slice(fresh, 6, 0);
+    let bad = Text(ByteSlice(Arena(0, 0), 0, 0, 0));
+    let past_end = Text(ByteSlice(pool, fresh.bytes.epoch, 7, 0));
+    if (find_error(zero, empty) != 3 || find_error(zero, all) != 3) { return 12; }
+    if (find_error(past_end, bad) != 4 || find_error(bad, past_end) != 1) { return 13; }
+    if (find_error(empty, bad) != 3 || find_error(zero, past_end) != 4) { return 14; }
+    if (find_error(fresh, bad) != 1 || find_error(past_end, zero) != 4) { return 15; }
     return 0;
 }
 
