@@ -1,0 +1,23 @@
+module target;
+use contract;
+
+// Both arms terminate. Write returns the result of put, which is zero.
+enum Arm { Return(i64), Write(i64) }
+type Branch { nonzero: Arm, zero: Arm }
+opaque type CheckedBranch { value: Branch }
+
+fn valid_arm(arm: Arm) -> i64 {
+    return match arm {
+        Arm.Return(n) => 1,
+        Arm.Write(b) => b >= 0 && b <= 255
+    };
+}
+
+fn check_branch(candidate: Branch) -> Invalid!CheckedBranch {
+    if (!valid_arm(candidate.nonzero) || !valid_arm(candidate.zero)) {
+        fail Invalid.TargetByte;
+    }
+    return CheckedBranch(candidate);
+}
+
+fn inspect_branch(candidate: CheckedBranch) -> Branch := candidate.value;

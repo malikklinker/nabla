@@ -1,0 +1,12 @@
+module lower;
+use target;
+
+// This file has no authority to mint checked values.
+fn lower(input: CheckedSource) -> Branch {
+    let expr = inspect(input);
+    let write = Arm.Write(expr.byte);
+    return match expr.op {
+        Logic.And => Branch(write,Arm.Return(0)),
+        Logic.Or => Branch(Arm.Return(1),write)
+    };
+}

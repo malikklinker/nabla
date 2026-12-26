@@ -1,0 +1,3 @@
+module unvalidated;
+use execute;
+fn bypass(target: CheckedBranch) -> i64 := run_branch(target,1);

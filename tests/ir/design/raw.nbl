@@ -1,0 +1,5 @@
+module raw;
+use validate;
+fn bypass(input: CheckedSource, target: Branch) -> Invalid!Validated {
+    return try validate(input,target);
+}
