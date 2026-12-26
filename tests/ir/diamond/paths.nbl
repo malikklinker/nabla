@@ -1,0 +1,30 @@
+use execute;
+use native;
+
+fn agrees(body: Diamond, x: i64, y: i64, expected: i64) -> i64 {
+    return match verify(body) {
+        Ok(checked) => execute(checked,x,y) == expected,
+        Err(reason) => match reason { Invalid.NotDominated => 0 }
+    };
+}
+
+fn paths(x: i64, y: i64) -> i64 {
+    // Entry computes !x. The arms compute !!x and !x respectively.
+    let left = Arm(Value.Entry,Value.Left);
+    let right = Arm(Value.X,Value.Right);
+    let joined = Diamond(Value.X,Value.Y,left,right,Value.Argument,Value.Join);
+    // Keep the computations but pass parameters instead of local results.
+    let forwarded = Diamond(Value.X,Value.Y,Arm(Value.Entry,Value.Y),
+                            Arm(Value.X,Value.X),Value.Argument,Value.Argument);
+    return agrees(joined,x,y,native_join(x,y))
+        && agrees(forwarded,x,y,native_argument(x,y));
+}
+
+fn main() -> i64 {
+    if (!paths(0,0)) { return 1; }
+    if (!paths(0,0-7)) { return 2; }
+    if (!paths(256,0)) { return 3; }
+    if (!paths(256,0-7)) { return 4; }
+    if (!paths(0-3,9)) { return 5; }
+    return 0;
+}
