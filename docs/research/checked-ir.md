@@ -229,14 +229,30 @@ operations at each boundary. Reuse existing MLIR dialects when their semantics
 fit. Decide whether to materialize a separate executable graph after testing
 the first lowering against MLIR's control flow representation.
 
-The next independently testable step is a verifier over a frozen snapshot
-of one real scalar function. Give parameters numeric IDs. Check the return
-operand as well as every instruction, including a function with no instructions.
-Reject an unknown parameter, a forward use and an out-of-range return ID.
-Reset the original builder and verify the frozen function still prints the
-same text. Then add a diamond CFG and reject a use of a value defined on
-only one predecessor. Keep the existing scalar interpreter as an oracle for
-the common subset.
+### Frozen scalar experiment
+
+The [probe](../../tests/ir/frozen/probe.nbl) accepts one fixed signature,
+`probe(x: i64, y: i64) -> i64`. It uses the existing expression parser,
+type checker and scalar lowerer. Before resetting the builder it copies up
+to three instructions and the return by value. Larger bodies fail explicitly.
+Parameter IDs 0 and 1 denote x and y, separate from numbered temporaries.
+For example, `(y - x) * x + y` uses both kinds with matching ordinals.
+
+The [verifier](../../tests/ir/frozen/verify.nbl) checks every live operand
+against the definition count at its use. With zero instructions, returning
+y is valid and returning temporary 0 fails. Only the verifier can construct
+the checked snapshot. [Malformed candidates](../../tests/ir/frozen/reject.nbl)
+exercise this boundary directly because the builder reader already aborts
+on a forward reference.
+
+Run `./nabla test` to compare both prints, before reset and after overwriting
+all slots, with ordinary scalar IR. The [interpreter](../../tests/ir/check.py)
+runs the second print against native results over 64 input pairs per body.
+The fixed signature and capacity are test fixtures. This assumes a trusted
+frontend and scalar decoder and makes no change to compiler storage.
+
+The next independently testable step is a diamond CFG that rejects a use
+of a value defined on only one predecessor.
 
 ### References
 

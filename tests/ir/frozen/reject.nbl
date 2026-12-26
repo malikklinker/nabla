@@ -1,0 +1,37 @@
+use verify;
+
+// Invalid uses must reach the snapshot verifier directly. ir_instruction
+// would already abort on a forward temporary in the original builder.
+fn rejected(body: Snapshot) -> i64 {
+    return match verify(body) {
+        Ok(checked) => 0,
+        Err(reason) => match reason {
+            Invalid.UnknownParameter => 1,
+            Invalid.UndefinedTemporary => 2,
+            Invalid.CapacityExceeded => 3
+        }
+    };
+}
+
+fn main() -> i64 {
+    let literal = Step.Constant(65);
+    let x = Ref.Parameter(0);
+    let unknown = Ref.Parameter(2);
+    let first = Ref.Temporary(0);
+    let next = Ref.Temporary(1);
+    let negative = Ref.Temporary(0 - 1);
+    if (rejected(Snapshot(0,literal,literal,literal,unknown)) != 1) { return 1; }
+    if (rejected(Snapshot(0,literal,literal,literal,first)) != 2) { return 2; }
+    if (rejected(Snapshot(1,literal,literal,literal,next)) != 2) { return 3; }
+    if (rejected(Snapshot(1,literal,literal,literal,negative)) != 2) { return 4; }
+    if (rejected(Snapshot(1,Step.Not(Ref.Parameter(0 - 1)),literal,literal,x)) != 1) { return 5; }
+    if (rejected(Snapshot(2,Step.Not(next),literal,literal,x)) != 2) { return 6; }
+    let self = Step.Binary(PairOp(BinaryOp.Add,next,first));
+    if (rejected(Snapshot(2,literal,self,literal,x)) != 2) { return 7; }
+    let bad_right = Step.Binary(PairOp(BinaryOp.Add,first,unknown));
+    if (rejected(Snapshot(3,literal,literal,bad_right,x)) != 1) { return 8; }
+    if (rejected(Snapshot(3,literal,literal,Step.Not(negative),x)) != 2) { return 9; }
+    if (rejected(Snapshot(0 - 1,literal,literal,literal,x)) != 3) { return 10; }
+    if (rejected(Snapshot(4,literal,literal,literal,x)) != 3) { return 11; }
+    return 0;
+}
