@@ -1,14 +1,18 @@
 # Sourced by ./nabla test.
 (
 mkdir "$tmp/source"
-cp compiler/scanner.nbl tests/storage/source.nbl "$tmp/source/"
+cp compiler/scanner.nbl tests/storage/{source,lookahead}.nbl "$tmp/source/"
 python3 tools/modules.py "$tmp/source/source.nbl" > "$tmp/source.nbl"
+python3 tools/modules.py "$tmp/source/lookahead.nbl" > "$tmp/lookahead.nbl"
 printf 'a_9 Z99\t\r\n//abcdef\f\n\377Q' > "$tmp/source.in"
 for compiler in "$tmp/first" "$tmp/second"; do
     translate "$compiler" "$tmp/source.nbl"
     "$tmp/program" < "$tmp/source.in" > "$tmp/source.out"
     printf n_a_9 | cmp - "$tmp/source.out"
     cp "$tmp/program.c" "$compiler.source.c"
+
+    translate "$compiler" "$tmp/lookahead.nbl"
+    printf '//\n \t//a\rb\n/ //' | "$tmp/program"
 
     translate "$compiler" tests/storage/buffers.nbl
     "$tmp/program" < /dev/null > "$tmp/storage.out" 2> "$tmp/storage.err"
