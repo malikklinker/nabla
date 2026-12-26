@@ -4,7 +4,7 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 
 | ID | Needs | Scope | Acceptance test |
 | --- | --- | --- | --- |
-| B0 | Done | Rust seed, Nabla compiler, C runtime | Two generations emit identical C and pass the same programs |
+| B0 | Done | Pinned snapshot reader, Nabla compiler, C runtime | Two generations emit identical C and pass the same programs |
 | B1 | Done | tests/diagnostics, source diagnostics catalog | Snapshot E001 offsets for invalid input, malformed types and overflow. Distinguish C errors from source errors |
 | B2 | Done | tests/numeric, independent oracle | Generate deterministic i64 arithmetic cases including wraparound and compare both generations with exact arithmetic reduced to 64 bits |
 | B3 | Done | bootstrap/runtime.h and runtime fixtures | Implement bounded byte storage and checked indexing. Reject past-end access and oversized growth |

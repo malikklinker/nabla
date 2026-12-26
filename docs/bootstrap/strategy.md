@@ -1,16 +1,34 @@
 # Bootstrap chain
 
-1. Verify the [legacy snapshot](../../bootstrap/previous.nbl) against its source digest. Rust translates this file to C. GCC builds it with the current runtime.
-2. Verify the [modern snapshot](../../bootstrap/modern.nbl) and build it through the legacy executable. It uses typed binary operators, exhaustive matches and typed failures. It understands module constants, aliases and opaque types.
+1. The [snapshot reader](../../bootstrap/seed.py) checks the SHA-256 of [modern.nbl](../../bootstrap/modern.nbl) before translating it into a disposable GNU C compiler. GCC builds that compiler with the current runtime.
+2. That executable translates the same frozen Nabla file. Require the exact generated C digest from the historical build before compiling that C as the modern seed.
 3. Expand imports from [compiler/main.nbl](../../compiler/main.nbl) and use the modern executable to translate the current compiler to first.c. GCC builds the first current compiler.
 4. The first compiler translates itself to second.c. GCC builds the second compiler used by the CLI.
 5. The second compiler translates itself to third.c. Verification compares second.c and third.c byte for byte. Both current executables run the conformance corpus.
 
-The runtime supplies byte input, bounded storage, output, diagnostics and program entry. The chain still depends on Rust, GCC and that runtime. Binary reproducibility, logical correctness and independence from the host C implementation are separate milestones.
+The runtime supplies byte input, bounded storage, output, diagnostics and program entry. The source build trusts the snapshot, Python reader and loader, GCC, runtime and host utilities. The reader assumes the exact declarations of this snapshot, including one fallible function and integer matches. It cannot check programs or translate arbitrary compiler revisions. Binary reproducibility, logical correctness and independence from the host C implementation are separate milestones.
 
 ## Reproduction
 
-On Linux x86-64 with Rust 1.85.1 and GCC 14.2.0, run `./nabla test` then `./nabla emit-c compiler/main.nbl | sha256sum`. The generated C digest for the native specialization revision is `73525197198a271672a6030e1dbba69bba1dae312cabb3da633434d29f3feae6`. Record the Git revision and versions when comparing results. A source change can legitimately change this digest. The fixed point compares generations of the same source.
+Run `./nabla test` and `bash tests/bootstrap/independent.sh`. The latter uses a
+source tree without legacy files, rejects a changed snapshot, rebuilds a
+standalone release, runs a native program and checks scalar IR. To inspect
+a particular revision, record its Git ID and tool versions alongside
+`./nabla emit-c compiler/main.nbl | sha256sum`.
+
+## Standalone release
+
+`./nabla bootstrap --export DIR` writes a new directory after verification.
+Inside it, `sh rebuild.sh --verify` compiles the released C, reproduces it
+from expanded Nabla and compares two further generations. Both generations
+also build the IR tool. See the [kit instructions](../../bootstrap/kit.md).
+This path trusts the distributed C and runtime. It needs neither Python nor
+a previous checkout. Treat the archive as executable code. Keep generated
+files outside version control.
+
+Pass `--seed DIR/nablac` before a driver command to use a trusted executable
+instead of the snapshot reader. This still builds both live generations and
+uses the Python module loader. The seed must understand the live source.
 
 See the [task graph](../../spec/tasks.md) for extension rules and remaining milestones.
 
@@ -40,7 +58,7 @@ A dense set of registrations and signatures now competes for one buffer.
 ## Rebuild through a pinned compiler
 
 The default build works from a source archive without Git. Run
-`./nabla --previous test` in a checkout containing the pinned history to
+`./nabla --previous test` with Rust in a checkout containing the pinned history to
 rebuild from the earlier revision's own driver, compiler, standard library,
 loader and runtime. This path also verifies the C digest of that compiler
 on its own expanded input. No network access is required.
@@ -82,7 +100,7 @@ The record layouts preserve the existing field order and zero sentinels.
 
 ## Previous-stage rebuild
 
-Run `./nabla bootstrap --previous` with Git, tar and local history containing
+Run `./nabla bootstrap --previous` with Rust, Git, tar and local history containing
 the modern revision above. The driver archives that revision's
 compiler, loader, seed, runtime and build script into a temporary directory.
 The archived driver builds its own compiler. That executable translates the
