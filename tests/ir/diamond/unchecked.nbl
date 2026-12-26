@@ -1,0 +1,3 @@
+module unchecked;
+use execute;
+fn unchecked(body: Diamond) -> i64 := execute(body,0,0);

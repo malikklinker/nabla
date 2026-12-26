@@ -1,0 +1,28 @@
+module execute;
+use verify;
+
+// Verification rules out reads of the zero placeholders. Only the chosen
+// arm is live, so its two possible definitions can share one slot.
+fn read_value(value: Value, x: i64, y: i64, entry: i64, arm: i64,
+              argument: i64, join: i64) -> i64 {
+    return match value {
+        Value.X => x,
+        Value.Y => y,
+        Value.Entry => entry,
+        Value.Left => arm,
+        Value.Right => arm,
+        Value.Argument => argument,
+        Value.Join => join
+    };
+}
+
+fn execute(checked: CheckedDiamond, x: i64, y: i64) -> i64 {
+    let body = inspect_diamond(checked);
+    let entry = !read_value(body.entry,x,y,0,0,0,0);
+    var arm = body.right;
+    if (read_value(body.condition,x,y,entry,0,0,0)) { arm = body.left; }
+    let local = !read_value(arm.operand,x,y,entry,0,0,0);
+    let argument = read_value(arm.outgoing,x,y,entry,local,0,0);
+    let join = !read_value(body.join,x,y,entry,0,argument,0);
+    return read_value(body.result,x,y,entry,0,argument,join);
+}

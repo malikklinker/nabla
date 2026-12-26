@@ -52,3 +52,5 @@ fn verify(body: Diamond) -> Invalid!CheckedDiamond {
     try check_path(body,Path.ViaRight);
     return CheckedDiamond(body);
 }
+
+fn inspect_diamond(checked: CheckedDiamond) -> Diamond := checked.body;

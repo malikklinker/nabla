@@ -281,10 +281,29 @@ Run `./nabla run tests/ir/diamond/dominance.nbl` for the
 [matrix](../../tests/ir/diamond/dominance.nbl) of seven definitions at
 eight use sites. It changes one use at a time and expects 28 acceptances
 and 28 rejections. `./nabla test` also checks that constructing a checked
-diamond outside the verifier fails with E113. This tests structural
-dominance only. It assumes the fixed topology and checks no translation
-or execution semantics. A separate next test could compare the value
-forwarded by each edge with a native conditional on both paths.
+diamond outside the verifier fails with E113.
+
+### Diamond execution experiment
+
+Run `./nabla run tests/ir/diamond/paths.nbl` to compare two verified
+diamonds with [native conditionals](../../tests/ir/diamond/native.nbl).
+Both branch on y, taking the left arm for nonzero y. With `%e = !x`,
+the left arm computes `!%e` and the right computes `!x`. Their results
+always differ, so reversing the branch changes the first comparison.
+
+| Diamond | Left edge passes | Right edge passes | Return |
+| --- | --- | --- | --- |
+| Local results | `!!x` | `!x` | `!%a` |
+| Parameters | y | x | `%a` |
+
+The [executor](../../tests/ir/diamond/execute.nbl) binds the selected
+edge's operand to `%a`. Always forwarding the local result would lose
+256 at `(256, 0)` and −7 at `(256, -7)` in the second diamond. The
+[test](../../tests/ir/diamond/paths.nbl) compares full i64 results before
+returning a process status. Both generations also reject executing an
+unchecked diamond with E020. These examples assume the fixed shape,
+verifier and native compiler. They exercise pure values only and check
+neither a lowering pass nor effects.
 
 ### References
 
