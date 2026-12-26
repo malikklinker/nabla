@@ -192,6 +192,10 @@ static const struct {
     {"unterminated generic body", "E076", "Close the generic function body before the end of the source file."},
     {"type parameter shadows declaration", "E077", "Rename the type parameter to avoid hiding an existing declaration."},
     {"expected delimiter", "E001", "Insert the expected delimiter before this point."},
+    {"scalar IR requires a pure i64 expression", "E120", "Remove calls and runtime effects or use the C backend."},
+    {"scalar IR requires an expression body", "E120", "Use := with a single i64 expression."},
+    {"scalar IR requires a concrete function", "E120", "Use concrete i64 parameters and result."},
+    {"scalar IR supports only constants and functions", "E120", "Limit declarations to integer constants and scalar functions."},
     {NULL, "E001", ""}
 };
 

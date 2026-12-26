@@ -5,7 +5,7 @@ use operators;
 // borrow the current tree and must not survive reset_tree. Group nodes
 // are retained so diagnostics and nesting limits use the original depth.
 enum ScalarOp {
-    Immediate(i64), Group(ExprId), Not(ExprId), Binary(BinaryExpr), Dynamic
+    Immediate(i64), Input(ExprNode), Group(ExprId), Not(ExprId), Binary(BinaryExpr), Dynamic
 }
 
 fn scalar_op(tree: i64, id: ExprId) -> ScalarOp {
@@ -13,6 +13,7 @@ fn scalar_op(tree: i64, id: ExprId) -> ScalarOp {
     if (entry.tag == ExprFolded || entry.tag == ExprInteger) {
         return ScalarOp.Immediate(entry.payload);
     }
+    if (entry.tag == ExprVariable) { return ScalarOp.Input(entry); }
     if (entry.tag == ExprGroup) { return ScalarOp.Group(entry.child); }
     if (entry.tag == ExprNot) { return ScalarOp.Not(entry.child); }
     if (entry.tag == ExprBinary) { return ScalarOp.Binary(read_binary(tree,entry)); }

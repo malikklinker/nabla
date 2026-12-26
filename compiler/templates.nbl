@@ -47,12 +47,21 @@ fn skip_template() -> i64 {
     return fail("unterminated generic body");
 }
 
+// Borrow events occupy only the tail after the current signature.
+// Every backend must initialize this boundary before resolving a local.
+fn begin_body(symbols: i64, result: i64) -> i64 {
+    store64(symbols,offset_of(SymbolHeader,result),result);
+    return store64(symbols,offset_of(SymbolHeader,borrow_base),bytes_len(signature_table(symbols)));
+}
+
+fn end_body(symbols: i64) -> i64 {
+    return bytes_resize(signature_table(symbols),load64(symbols,offset_of(SymbolHeader,borrow_base)));
+}
+
 fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64) -> i64 {
-    let signatures = signature_table(symbols);
-    store64(symbols,offset_of(SymbolHeader,borrow_base),bytes_len(signatures));
+    begin_body(symbols,result);
     let types = type_table(symbols);
     let count = symbol_kind(symbols,slot);
-    store64(symbols,offset_of(SymbolHeader, result),result);
     let buffering = bytes_len(instance_queue(symbols));
     if (buffering) { stage(1); }
     emit_type(types,result);
@@ -80,8 +89,7 @@ fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64)
         put(10);
     } else { block(symbols,tree,result,0); }
     if (buffering) { stage(2); }
-    bytes_resize(signatures,load64(symbols,offset_of(SymbolHeader,borrow_base)));
-    return 0;
+    return end_body(symbols);
 }
 
 // Restore only declarations visible before this template, plus itself.
