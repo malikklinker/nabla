@@ -1,5 +1,24 @@
 use std.names;
 
+fn ref_bucket(start: i64, end: i64) -> i64 {
+    var hash = 0;
+    var pos = start;
+    while (pos < end) {
+        hash = hash * 17 + source_byte(pos);
+        if (hash >= 131072) { hash = hash - 131072; }
+        if (hash >= 65536) { hash = hash - 65536; }
+        if (hash >= 32768) { hash = hash - 32768; }
+        if (hash >= 16384) { hash = hash - 16384; }
+        if (hash >= 8192) { hash = hash - 8192; }
+        pos = pos + 1;
+    }
+    return hash * 8;
+}
+
+fn check_bucket(start: i64, end: i64) -> i64 {
+    return name_bucket(start, end) == ref_bucket(start, end);
+}
+
 fn main() -> i64 {
     let pool = names_new();
     if (name_intern(pool, 0, 1) != 1) { return 1; }
@@ -28,5 +47,104 @@ fn main() -> i64 {
     if (name_intern(full, start, start + 6) != 0) { return 10; }
     if (name_intern(full, start + 7, start + 13) != first + 1) { return 11; }
     if (cursor() != mark) { return 12; }
+
+    while (at(0) >= 0 && !(starts("//EX ") && at(5) == 97)) { step(); }
+    if (at(0) < 0) { return 13; }
+    let ex_mark = cursor();
+    let e = ex_mark + 5;
+
+    // Reference hash equivalence across empty, inverted, pack boundary, wraparound, and high-bit spans.
+    if (!check_bucket(e, e) || !check_bucket(e + 5, e + 2)) { return 14; }
+    if (!check_bucket(e, e + 1) || !check_bucket(e + 4, e + 7)) { return 15; }
+    if (!check_bucket(e + 264, e + 273) || !check_bucket(e + 12, e + 22)) { return 16; }
+    if (!check_bucket(e + 284, e + 295) || !check_bucket(e + 100, e + 114)) { return 17; }
+    if (!check_bucket(e + 308, e + 328) || !check_bucket(e + 350, e + 414)) { return 18; }
+    if (!check_bucket(e + 220, e + 230) || !check_bucket(e + 231, e + 241)) { return 19; }
+
+    let extra = names_new();
+    // 1-byte name colliding with multi-byte name in the same bucket.
+    if (name_intern(extra, e, e + 1) != e + 1) { return 20; }
+    if (name_intern(extra, e, e + 1) != e + 1) { return 21; }
+    if (name_intern(extra, e + 2, e + 3) != e + 1) { return 22; }
+    if (name_intern(extra, e + 4, e + 7) != e + 5) { return 23; }
+    if (name_intern(extra, e + 8, e + 11) != e + 5) { return 24; }
+    if (name_intern(extra, e, e + 1) != e + 1) { return 25; }
+
+    // 10-byte collisions differing in packed bytes 1..8 and at bytes 8..9.
+    if (name_intern(extra, e + 12, e + 22) != e + 13) { return 26; }
+    if (name_intern(extra, e + 23, e + 33) != e + 24) { return 27; }
+    if (name_intern(extra, e + 34, e + 44) != e + 13) { return 28; }
+    if (name_intern(extra, e + 45, e + 55) != e + 24) { return 29; }
+    if (name_intern(extra, e + 56, e + 66) != e + 57) { return 30; }
+    if (name_intern(extra, e + 67, e + 77) != e + 68) { return 31; }
+    if (name_intern(extra, e + 78, e + 88) != e + 57) { return 32; }
+    if (name_intern(extra, e + 89, e + 99) != e + 68) { return 33; }
+
+    // 14-byte collisions sharing byte 0 and all 8 packed bytes, differing in tail.
+    if (name_intern(extra, e + 100, e + 114) != e + 101) { return 34; }
+    if (name_intern(extra, e + 115, e + 129) != e + 116) { return 35; }
+    if (name_intern(extra, e + 130, e + 144) != e + 101) { return 36; }
+    if (name_intern(extra, e + 145, e + 159) != e + 116) { return 37; }
+    if (name_intern(extra, e + 160, e + 174) != e + 161) { return 38; }
+    if (name_intern(extra, e + 175, e + 189) != e + 176) { return 39; }
+    if (name_intern(extra, e + 190, e + 204) != e + 161) { return 40; }
+    if (name_intern(extra, e + 205, e + 219) != e + 176) { return 41; }
+
+    // 10-byte UTF-8 collision with high-bit bytes at offset 1 (signed wraparound in packed).
+    if (name_intern(extra, e + 220, e + 230) != e + 221) { return 42; }
+    if (name_intern(extra, e + 231, e + 241) != e + 232) { return 43; }
+    if (name_intern(extra, e + 242, e + 252) != e + 221) { return 44; }
+    if (name_intern(extra, e + 253, e + 263) != e + 232) { return 45; }
+
+    // Ordinary names across boundary lengths 9, 11, 20, 64 (same-offset and duplicate).
+    if (name_intern(extra, e + 264, e + 273) != e + 265) { return 46; }
+    if (name_intern(extra, e + 264, e + 273) != e + 265) { return 47; }
+    if (name_intern(extra, e + 274, e + 283) != e + 265) { return 48; }
+    if (name_intern(extra, e + 284, e + 295) != e + 285) { return 49; }
+    if (name_intern(extra, e + 296, e + 307) != e + 285) { return 50; }
+    if (name_intern(extra, e + 308, e + 328) != e + 309) { return 51; }
+    if (name_intern(extra, e + 329, e + 349) != e + 309) { return 52; }
+    if (name_intern(extra, e + 350, e + 414) != e + 351) { return 53; }
+    if (name_intern(extra, e + 415, e + 479) != e + 351) { return 54; }
+
+    // Inverted and out-of-bounds ranges.
+    if (name_intern(extra, e + 5, e + 2) || name_intern(extra, e + 900000, e + 900005)) {
+        return 55;
+    }
+    if (cursor() != ex_mark) { return 56; }
+
+    while (at(0) >= 0 && !(starts("//B5 ") && at(5) == 97)) { step(); }
+    if (at(0) < 0) { return 57; }
+    let b5_mark = cursor();
+    let b = b5_mark + 5;
+    if (!check_bucket(b, b + 5) || !check_bucket(b + 6, b + 11)) { return 58; }
+    if (!check_bucket(b + 24, b + 30) || !check_bucket(b + 31, b + 37)) { return 59; }
+    if (name_intern(extra, b, b + 5) != b + 1) { return 60; }
+    if (name_intern(extra, b, b + 5) != b + 1) { return 61; }
+    if (name_intern(extra, b + 6, b + 11) != b + 7) { return 62; }
+    if (name_intern(extra, b + 12, b + 17) != b + 1) { return 63; }
+    if (name_intern(extra, b + 18, b + 23) != b + 7) { return 64; }
+    if (name_intern(extra, b + 24, b + 30) != b + 25) { return 65; }
+    if (name_intern(extra, b + 31, b + 37) != b + 32) { return 66; }
+    if (name_intern(extra, b + 38, b + 44) != b + 25) { return 67; }
+    if (name_intern(extra, b + 45, b + 51) != b + 32) { return 68; }
+    if (cursor() != b5_mark) { return 69; }
+
+    // Direct name_bucket parity on negative and out-of-range spans.
+    if (name_bucket(0 - 1, 0) != 0 - 8 || !check_bucket(0 - 1, 0) ||
+        !check_bucket(0 - 5, 0)) { return 70; }
+    if (!check_bucket(0 - 5, 2) || !check_bucket(0 - 1, 5)) { return 71; }
+    let min_i64 = 0 - 9223372036854775807 - 1;
+    if (name_bucket(min_i64, min_i64 + 1) != 0 - 8 ||
+        !check_bucket(min_i64, min_i64 + 1)) { return 72; }
+
+    while (at(0) >= 0) { step(); }
+    let eof = cursor();
+    if (name_bucket(eof, eof + 1) != 0 - 8 || !check_bucket(eof, eof + 1) ||
+        !check_bucket(eof, eof + 4)) { return 73; }
+    if (!check_bucket(eof - 2, eof + 2) || !check_bucket(eof - 2, eof)) { return 74; }
+    if (name_intern(extra, eof - 2, eof + 1) || name_intern(extra, eof, eof + 1)) {
+        return 75;
+    }
     return 0;
 }

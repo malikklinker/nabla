@@ -4,12 +4,40 @@ module names;
 // All links are byte offsets. Zero ends a chain.
 fn names_new() -> i64 := bytes_new(65536);
 
+// Extract (hash mod 8192) * 8 from a wrapping 64-bit hash. Because 8192
+// divides 2^64, two's-complement wraparound preserves the low 13 bits.
+fn name_hash_bucket(hash: i64) -> i64 {
+    var bits = hash * 2251799813685248;
+    var rem = 0;
+    var bit = 0;
+    while (bit < 13) {
+        rem = rem + rem + (bits < 0);
+        bits = bits + bits;
+        bit = bit + 1;
+    }
+    return rem * 8;
+}
+
 fn name_bucket(start: i64, end: i64) -> i64 {
+    if (start >= end) { return 0; }
+    if (start >= 0) {
+        let tail = end - 1;
+        let last = source_byte(tail);
+        if (last >= 0) {
+            var hash = 0;
+            var pos = start;
+            while (pos < tail) {
+                hash = hash * 17 + source_byte(pos);
+                pos = pos + 1;
+            }
+            return name_hash_bucket(hash * 17 + last);
+        }
+    }
     var hash = 0;
     var pos = start;
     while (pos < end) {
         hash = hash * 17 + source_byte(pos);
-        // Reduce modulo 8192 without division. The sum is below 18 * 8192.
+        // Preserve original unreduced behavior for negative/out-of-range offsets.
         if (hash >= 131072) { hash = hash - 131072; }
         if (hash >= 65536) { hash = hash - 65536; }
         if (hash >= 32768) { hash = hash - 32768; }
@@ -23,19 +51,54 @@ fn name_bucket(start: i64, end: i64) -> i64 {
 // Intern complete identifiers only. Each start must have a unique end.
 // Zero asks the caller to fall back to comparing the original spellings.
 fn name_intern(handle: i64, start: i64, end: i64) -> i64 {
-    if (start < 0 || start >= end || source_byte(end - 1) < 0) { return 0; }
-    let bucket = name_bucket(start, end);
+    if (start < 0 || start >= end) { return 0; }
+    let tail = end - 1;
+    let last = source_byte(tail);
+    if (last < 0) { return 0; }
     let size = end - start;
+    var bucket = last * 8;
+    var b0 = last;
+    var packed = 0;
+    var pack_end = tail;
+    if (size > 1) {
+        b0 = source_byte(start);
+        var hash = b0;
+        if (size > 5) { pack_end = start + 4; }
+        var pos = start + 1;
+        while (pos < pack_end) {
+            let b = source_byte(pos);
+            hash = hash * 17 + b;
+            packed = packed * 256 + b;
+            pos = pos + 1;
+        }
+        while (pos < tail) {
+            hash = hash * 17 + source_byte(pos);
+            pos = pos + 1;
+        }
+        bucket = name_hash_bucket(hash * 17 + last);
+    }
     let head = load64(handle, bucket);
+    let pack_len = pack_end - start;
+    let limit = size - 1;
     var entry = head;
     while (entry) {
         if (load64(handle, entry + 8) == size) {
             let first = load64(handle, entry);
-            var i = 0;
-            while (i < size && source_byte(first + i) == source_byte(start + i)) {
-                i = i + 1;
+            if (size == 1 || first == start) { return first + 1; }
+            if (source_byte(first) == b0) {
+                var cand = 0;
+                var i = 1;
+                while (i < pack_len) {
+                    cand = cand * 256 + source_byte(first + i);
+                    i = i + 1;
+                }
+                if (cand == packed) {
+                    while (i < limit && source_byte(first + i) == source_byte(start + i)) {
+                        i = i + 1;
+                    }
+                    if (i == limit) { return first + 1; }
+                }
             }
-            if (i == size) { return first + 1; }
         }
         entry = load64(handle, entry + 16);
     }
