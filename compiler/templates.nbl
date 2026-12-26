@@ -94,10 +94,14 @@ fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64)
 
 // Restore only declarations visible before this template, plus itself.
 // Saved bindings keep the original source spans even for imported bodies.
+// Top-level entries below scope are immutable during replay, so copied tracks
+// the valid prefix of symbols still intact in frame across iterations.
 fn instantiate(symbols: i64, tree: i64) -> i64 {
     let work = instance_queue(symbols);
     if (bytes_len(work) <= 1) { return 0; }
-    let frame = bytes_new(0);
+    let frame = bytes_new(size_of(SymbolHeader));
+    copy_words(frame,0,symbols,0,size_of(SymbolHeader));
+    var copied = size_of(SymbolHeader);
     let signatures = signature_table(symbols);
     var id = 1;
     while (id < bytes_len(work)) {
@@ -107,7 +111,10 @@ fn instantiate(symbols: i64, tree: i64) -> i64 {
         let scope = slot + size_of(SymbolEntry);
         let params = symbol_kind(symbols,slot) * size_of(SymbolEntry);
         bytes_resize(frame,scope + params);
-        copy_words(frame,0,symbols,0,scope);
+        if (scope > copied) {
+            copy_words(frame,copied,symbols,copied,scope - copied);
+        }
+        copied = scope;
         copy_words(frame,scope,signatures,load64(signatures,signature + offset_of(Signature,saved)),params);
         var arg = scope;
         while (arg < scope + params) {
@@ -123,15 +130,18 @@ fn instantiate(symbols: i64, tree: i64) -> i64 {
             copy_words(frame,alias,symbols,method,size_of(SymbolEntry));
             store64(frame,offset_of(SymbolHeader, implementation),method);
             store64(frame,offset_of(SymbolHeader, combine_alias),alias);
+        } else {
+            store64(frame,offset_of(SymbolHeader, implementation),0);
+            store64(frame,offset_of(SymbolHeader, combine_alias),0);
         }
         store64(frame,offset_of(SymbolHeader, concrete),concrete);
         diag_instance(load64(work,id + offset_of(Specialization,start)),load64(work,id + offset_of(Specialization,end)));
         seek(signature_body(signatures,signature));
         function_body(frame,tree,slot,instance_result(work,id),id);
-        let unused = offset_of(SymbolHeader, unused_start);
-        let limit = offset_of(SymbolHeader, unused_type) + size_of(i64);
-        copy_words(symbols,unused,frame,unused,limit - unused);
         id = id + size_of(Specialization);
     }
+    let unused = offset_of(SymbolHeader, unused_start);
+    let limit = offset_of(SymbolHeader, unused_type) + size_of(i64);
+    copy_words(symbols,unused,frame,unused,limit - unused);
     return diag_instance(0 - 1,0 - 1);
 }
