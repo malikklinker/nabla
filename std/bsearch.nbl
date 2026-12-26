@@ -1,0 +1,42 @@
+module bsearch;
+use words;
+
+// Compute floor(span / (2 * step)) * step for 0 < 2 * step <= span <= INT64_MAX
+// without division or signed overflow. Stopping when span - double < double
+// prevents double from exceeding 2^62.
+fn bsearch_half_step(span: i64, step: i64) -> i64 {
+    let double = step + step;
+    var quotient = 0;
+    if (span - double >= double) {
+        quotient = bsearch_half_step(span, double);
+    }
+    if (span - quotient - quotient >= double) {
+        return quotient + step;
+    }
+    return quotient;
+}
+
+// Precondition: 0 <= low <= high.
+// Returns low + floor((high - low) / 2) without ever forming low + high.
+fn bsearch_midpoint(low: i64, high: i64) -> i64 {
+    let span = high - low;
+    if (span < 2) { return low; }
+    return low + bsearch_half_step(span, 1);
+}
+
+// Precondition: view is sorted in ascending (non-decreasing) signed i64 order.
+// Returns the smallest index i in [0, length] with view[i] >= target,
+// or length if every element is strictly less than target. Read-only.
+fn bsearch_lower_bound(view: I64Slice, target: i64) -> ArenaError!i64 {
+    var high = try words_len(view);
+    var low = 0;
+    while (low < high) {
+        let mid = bsearch_midpoint(low, high);
+        if (try words_get(view, mid) < target) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    return low;
+}

@@ -1,0 +1,43 @@
+use std.words;
+use std.bsearch;
+
+fn print_bound(table: I64Slice, target: i64) -> ArenaError!i64 {
+    let idx = try bsearch_lower_bound(table, target);
+    decimal(idx);
+    put(10);
+    return 0;
+}
+
+fn run_example() -> ArenaError!i64 {
+    let pool = try arena_new(size_of(i64, 5));
+    let thresholds = try words_alloc(pool, 5);
+    try words_set(thresholds, 0, 0 - 20);
+    try words_set(thresholds, 1, 0);
+    try words_set(thresholds, 2, 0);
+    try words_set(thresholds, 3, 15);
+    try words_set(thresholds, 4, 40);
+
+    try print_bound(thresholds, 0 - 25);
+    try print_bound(thresholds, 0 - 20);
+    try print_bound(thresholds, 0);
+    try print_bound(thresholds, 10);
+    try print_bound(thresholds, 15);
+    try print_bound(thresholds, 41);
+    return 0;
+}
+
+fn bsearch_example_err(reason: ArenaError) -> i64 {
+    return match reason {
+        ArenaError.InvalidLayout => 1,
+        ArenaError.Exhausted => 2,
+        ArenaError.Stale => 3,
+        ArenaError.Bounds => 4,
+        ArenaError.InvalidByte => 5,
+        ArenaError.Retired => 6
+    };
+}
+
+fn main() -> i64 := match run_example() {
+    Ok(status) => status,
+    Err(reason) => 100 + bsearch_example_err(reason)
+};
