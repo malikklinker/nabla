@@ -27,7 +27,17 @@ print("""    try arena_reset(pool);
     }""")
 data = bytearray(range(32, 64))
 expected = bytearray()
-for src, dst, length in [(0, 3, 23), (5, 0, 20), (8, 8, 7), (0, 25, 7), (32, 0, 0)]:
+cases = [(0, 3, 23), (5, 0, 20), (8, 8, 7), (0, 25, 7), (32, 0, 0)]
+# Shift by one in each direction at the payload boundary. Use distinct
+# high bytes for each shift and check the entire buffer, including guards.
+shifts = []
+for length in (7, 8, 9, 16, 23):
+    end = 32 - length
+    shifts.extend([(end - 1, end, length), (end, end - 1, length)])
+for index, (src, dst, length) in enumerate(cases + shifts):
+    if index >= len(cases):
+        data = bytearray(range(224, 256))
+        print("    i = 0; while (i < 32) { try slice_write(data, i, 224 + i); i = i + 1; }")
     data[dst:dst + length] = data[src:src + length]
     print(f"    if (try slice_copy(try subslice(data, {dst}, {length}), "
           f"try subslice(data, {src}, {length})) != {length}) {{ return 2; }}")
