@@ -43,13 +43,17 @@ fn map_get(table: I64Map, key: i64) -> MapError!i64 {
 
 // Return one for insertion and zero for replacement, even at capacity.
 fn map_put(table: I64Map, key: i64, value: i64) -> MapError!i64 {
-    let existing = map_find(table, key);
-    if (existing) {
-        return store64(table.storage, existing + offset_of(MapEntry, value), value);
+    // Walk the same chain as map_find, keeping the bucket for insertion.
+    let bucket = map_bucket(key);
+    var existing = load64(table.storage, bucket);
+    while (existing) {
+        if (load64(table.storage, existing + offset_of(MapEntry, key)) == key) {
+            return store64(table.storage, existing + offset_of(MapEntry, value), value);
+        }
+        existing = load64(table.storage, existing + offset_of(MapEntry, next));
     }
     let count = map_len(table);
     if (count >= table.limit) { fail MapError.Full; }
-    let bucket = map_bucket(key);
     let slot = bytes_len(table.storage);
     bytes_resize(table.storage, slot + size_of(MapEntry));
     store64(table.storage, slot + offset_of(MapEntry, key), key);
