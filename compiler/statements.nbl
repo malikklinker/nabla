@@ -26,6 +26,16 @@ fn raises_error() -> i64 {
     return at(next) != 40 || at(next_token(next + 1)) != 34;
 }
 
+fn expression_statement(symbols: i64, tree: i64) -> i64 {
+    let start = cursor();
+    let ignored = expression(symbols,tree,0 - 1);
+    if (is_result(type_table(symbols),ignored)) {
+        diag_range(start,cursor());
+        fail("unhandled result");
+    }
+    return 0;
+}
+
 // Return one when the statement exits the function on every path.
 fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
     if (starts("defer") && !word(at(5))) {
@@ -49,20 +59,16 @@ fn simple_statement(symbols: i64, tree: i64, result: i64) -> i64 {
         return 0;
     }
     if (!letter(at(0))) { fail("expected statement"); }
-    let start = cursor();
-    if ((starts("try") && !word(at(3))) || resolve(symbols) <= 251) {
-        let ignored = expression(symbols,tree,0 - 1);
-        if (is_result(type_table(symbols),ignored)) {
-            diag_range(start,cursor());
-            fail("unhandled result");
-        }
-        return 0;
+    if (starts("try") && !word(at(3))) {
+        return expression_statement(symbols,tree);
     }
-    let slot = named_entry(symbols);
-    if (symbol_kind(symbols,slot) != 254) {
-        diag_range(start,after_name());
+    let resolved = resolve(symbols);
+    if (resolved.kind <= 251) { return expression_statement(symbols,tree); }
+    let slot = resolved.slot;
+    if (resolved.kind != 254) {
+        diag_range(cursor(),after_name());
         diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
-        if (symbol_kind(symbols,slot) == 256) { fail("cannot assign to constant"); }
+        if (resolved.kind == 256) { fail("cannot assign to constant"); }
         fail("cannot assign to let");
     }
     name();

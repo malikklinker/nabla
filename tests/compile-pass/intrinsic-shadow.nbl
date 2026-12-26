@@ -1,0 +1,8 @@
+fn main() -> i64 {
+    if (1) {
+        var cursor = 40;
+        cursor = cursor + 2;
+        if (cursor != 42) { return 1; }
+    }
+    return cursor();
+}

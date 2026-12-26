@@ -44,7 +44,6 @@ fn intrinsic() -> i64 {
     if (starts("stage") && !word(at(5))) { return 1; }
     if (starts("seek") && !word(at(4))) { return 1; }
     if (starts("diag_instance") && !word(at(13))) { return 2; }
-    if (!letter(at(0))) { fail("expected name"); }
     if (starts("diag_range") && !word(at(10))) { return 2; }
     if (starts("diag_related") && !word(at(12))) { return 2; }
     if (starts("diag_types") && !word(at(10))) { return 2; }
@@ -211,11 +210,16 @@ fn suggest_name(symbols: i64, size: i64) -> i64 {
     return 0;
 }
 
-fn resolve(symbols: i64) -> i64 {
-    let builtin = intrinsic();
+// A local may hide an intrinsic. Only a missing binding needs the
+// intrinsic check, and only an intrinsic resolves to slot zero.
+type ResolvedName { slot: i64, kind: i64 }
+
+fn resolve(symbols: i64) -> ResolvedName {
+    if (!letter(at(0))) { fail("expected name"); }
     let slot = named_entry(symbols);
-    if (!slot && builtin != 255) { return builtin; }
     if (!slot) {
+        let builtin = intrinsic();
+        if (builtin != 255) { return ResolvedName(0,builtin); }
         diag_range(cursor(),after_name());
         suggest_name(symbols,after_name() - cursor());
         fail("unknown name");
@@ -226,5 +230,5 @@ fn resolve(symbols: i64) -> i64 {
         diag_related(symbol_start(symbols,slot),symbol_end(symbols,slot));
         fail("read during initialization");
     }
-    return kind;
+    return ResolvedName(slot,kind);
 }

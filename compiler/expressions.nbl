@@ -192,8 +192,9 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> ExprId {
         skip();
     }
     if (!left) {
-        let kind = resolve(symbols);
-        let slot = named_entry(symbols);
+        let resolved = resolve(symbols);
+        let kind = resolved.kind;
+        let slot = resolved.slot;
         var nominal = 0;
         if (kind == 250) {
             let declaration = find_type(types);
