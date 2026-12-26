@@ -1,4 +1,5 @@
 source tests/ir/frozen/check.sh
+source tests/ir/diamond/check.sh
 (
     mkdir "$tmp/ir-reuse"
     cp compiler/*.nbl tests/ir/reuse.nbl "$tmp/ir-reuse/"

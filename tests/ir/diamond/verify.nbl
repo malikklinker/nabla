@@ -1,0 +1,54 @@
+module verify;
+
+// Each block defines one not.i64 result, then branches or returns.
+// The fixed edges are entry -> {left, right} -> join. Each arm supplies
+// one i64 to the join's block argument. All definitions are implicit.
+enum Value { X, Y, Entry, Left, Right, Argument, Join }
+type Arm { operand: Value, outgoing: Value }
+type Diamond {
+    entry: Value, condition: Value, left: Arm, right: Arm,
+    join: Value, result: Value
+}
+opaque type CheckedDiamond { body: Diamond }
+enum Invalid { NotDominated }
+
+enum Path { ViaLeft, ViaRight }
+
+// Definition order along one path. The arm results share a position,
+// but only one of them is defined on that path.
+const AfterEntry = 1;
+const AfterArm = 2;
+const AtJoin = 3;
+const AfterJoin = 4;
+
+fn check_use(value: Value, path: Path, point: i64) -> Invalid!i64 {
+    let left = match path { Path.ViaLeft => 1, Path.ViaRight => 0 };
+    let available = match value {
+        Value.X => 1,
+        Value.Y => 1,
+        Value.Entry => point >= AfterEntry,
+        Value.Left => left && point >= AfterArm,
+        Value.Right => !left && point >= AfterArm,
+        Value.Argument => point >= AtJoin,
+        Value.Join => point >= AfterJoin
+    };
+    if (!available) { fail Invalid.NotDominated; }
+    return 0;
+}
+
+fn check_path(body: Diamond, path: Path) -> Invalid!i64 {
+    let arm = match path { Path.ViaLeft => body.left, Path.ViaRight => body.right };
+    try check_use(body.entry,path,0);
+    try check_use(body.condition,path,AfterEntry);
+    try check_use(arm.operand,path,AfterEntry);
+    try check_use(arm.outgoing,path,AfterArm);
+    try check_use(body.join,path,AtJoin);
+    return try check_use(body.result,path,AfterJoin);
+}
+
+fn verify(body: Diamond) -> Invalid!CheckedDiamond {
+    // A join use must succeed on both paths, regardless of the condition.
+    try check_path(body,Path.ViaLeft);
+    try check_path(body,Path.ViaRight);
+    return CheckedDiamond(body);
+}

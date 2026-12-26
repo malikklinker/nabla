@@ -1,0 +1,41 @@
+use verify;
+
+fn accepted(body: Diamond) -> i64 {
+    return match verify(body) {
+        Ok(checked) => 1,
+        Err(reason) => match reason { Invalid.NotDominated => 0 }
+    };
+}
+
+// Substitute v at just one use. Both arms compute !Entry and forward
+// their own results. Equal integers still have distinct definitions.
+fn row(v: Value, entry: i64, condition: i64, left_op: i64, left_edge: i64,
+       right_op: i64, right_edge: i64, join: i64, result: i64) -> i64 {
+    let x = Value.X;
+    let e = Value.Entry;
+    let l = Arm(e,Value.Left);
+    let r = Arm(e,Value.Right);
+    let a = Value.Argument;
+    let j = Value.Join;
+    return accepted(Diamond(v,e,l,r,a,j)) == entry
+        && accepted(Diamond(x,v,l,r,a,j)) == condition
+        && accepted(Diamond(x,e,Arm(v,Value.Left),r,a,j)) == left_op
+        && accepted(Diamond(x,e,Arm(e,v),r,a,j)) == left_edge
+        && accepted(Diamond(x,e,l,Arm(v,Value.Right),a,j)) == right_op
+        && accepted(Diamond(x,e,l,Arm(e,v),a,j)) == right_edge
+        && accepted(Diamond(x,e,l,r,v,j)) == join
+        && accepted(Diamond(x,e,l,r,a,v)) == result;
+}
+
+fn main() -> i64 {
+    //                     entry   left   right   join
+    //                     op br   op br  op br   op ret
+    if (!row(Value.X,       1, 1,   1, 1,  1, 1,   1, 1)) { return 1; }
+    if (!row(Value.Y,       1, 1,   1, 1,  1, 1,   1, 1)) { return 2; }
+    if (!row(Value.Entry,   0, 1,   1, 1,  1, 1,   1, 1)) { return 3; }
+    if (!row(Value.Left,    0, 0,   0, 1,  0, 0,   0, 0)) { return 4; }
+    if (!row(Value.Right,   0, 0,   0, 0,  0, 1,   0, 0)) { return 5; }
+    if (!row(Value.Argument,0, 0,   0, 0,  0, 0,   1, 1)) { return 6; }
+    if (!row(Value.Join,    0, 0,   0, 0,  0, 0,   0, 1)) { return 7; }
+    return 0;
+}
