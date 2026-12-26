@@ -42,7 +42,7 @@ through a [pinned previous compiler](docs/bootstrap/strategy.md#rebuild-through-
 ## Inspect scalar IR
 
 Run `./nabla emit-ir examples/scalar.nbl` to see how two pure integer
-functions lower. The first computes `x * scale + Bias`. The compiler folds
+functions lower into typed instruction blocks. The first computes `x * scale + Bias`. The compiler folds
 `Bias` to 6 and emits a multiply, a constant and an add. See the
 [format and current limits](spec/scalar-ir.md).
 

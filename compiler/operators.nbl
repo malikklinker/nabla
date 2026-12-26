@@ -42,3 +42,12 @@ fn read_binary(tree: i64, entry: ExprNode) -> BinaryExpr {
     let right = load64(tree,entry.child + offset_of(ExprNode,sibling));
     return BinaryExpr(decode_op(entry.payload),entry.child,right);
 }
+
+fn encode_op(op: BinaryOp) -> i64 {
+    return match op {
+        BinaryOp.Add => 43, BinaryOp.Subtract => 45, BinaryOp.Multiply => 42,
+        BinaryOp.Equal => 61, BinaryOp.Different => 33, BinaryOp.Less => 60,
+        BinaryOp.LessEqual => 60 + 256, BinaryOp.Greater => 62,
+        BinaryOp.GreaterEqual => 62 + 256, BinaryOp.And => 38, BinaryOp.Or => 124
+    };
+}

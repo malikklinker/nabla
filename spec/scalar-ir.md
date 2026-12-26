@@ -35,7 +35,7 @@ creating an instruction.
 | `not.i64`, `and.i64`, `or.i64` | Boolean operations on nonzero truth values producing 0 or 1 |
 | `ret` | Return a single i64 |
 
-The printer visits both operands left to right. Eager evaluation of logical
+Lowering visits both operands left to right. Eager evaluation of logical
 operands preserves the result because all supported operations are pure
 and total. For example, `0 && put(65)` would print a byte if lowered eagerly.
 The scalar backend rejects that call with E120. Native code still skips it.
@@ -48,13 +48,22 @@ this subset. The CLI publishes output only after successful translation.
 the signature reader. [ScalarOp](../compiler/scalar.nbl) is a temporary view
 of a checked expression. Operand IDs expire when the parser resets its arena.
 The constant folder reports typed failures carrying those IDs. The
-[IR printer](../compiler/ir.nbl) owns an opaque builder and emits temporary
-IDs that are independent of arena offsets. The textual IR is for inspection
-and testing. Native executables still use the C backend.
+[lowerer](../compiler/ir.nbl) builds a complete [instruction block](../compiler/ir_block.nbl)
+before the [printer](../compiler/ir_print.nbl) emits the function header.
+A rejected expression therefore leaves no partial function in raw output.
+
+An `IrBlock` holds an ordered list of instructions and a return value.
+`IrValue` names either an input by source span or a temporary by instruction
+index. Reading an instruction rejects references to itself or later results.
+The builder stores fixed-size records in a bounded buffer. Each expression
+node produces at most one record, smaller than the node itself. The buffer
+is reused for each function. Consume the block before the next `ir_reset`.
+Source spans require the original input, but the block has no expression
+tree references. Native executables still use the C backend.
 
 [The differential test](../tests/ir/check.py) interprets emitted instructions
 using Python integers reduced to signed 64 bits. It compares 17 functions
-over 64 input pairs against compiled Nabla, including signed extrema.
+over 64 input pairs against compiled Nabla, including signed extrema. It also checks buffer reuse after a 4,095-instruction body and absence of partial output on a rejected call.
 The [operator tests](../tests/numeric/operators.py) also compare native and
 folded expressions with independently specified results. Both native and IR
 paths share a frontend, so agreement cannot rule out a common parser bug.
