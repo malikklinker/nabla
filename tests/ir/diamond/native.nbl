@@ -1,0 +1,11 @@
+module native;
+
+fn native_join(x: i64, y: i64) -> i64 {
+    if (y) { return x == 0; }
+    return x != 0;
+}
+
+fn native_argument(x: i64, y: i64) -> i64 {
+    if (y) { return y; }
+    return x;
+}
