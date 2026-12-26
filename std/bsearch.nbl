@@ -1,0 +1,32 @@
+module bsearch;
+use words;
+
+// Internal helper.
+// Preconditions:
+// - view is a valid, sorted (non-decreasing signed i64) slice of length >= 1.
+// - step is a power of two with 1 <= step <= length.
+// Returns the greatest multiple of step in [0, length] whose prefix elements
+// are all strictly less than target (floor(lower_bound / step) * step).
+// Doubles step while step <= length - step, then unwinds through smaller
+// powers of two with at most one words_get probe per frame.
+fn bsearch_step(view: I64Slice, length: i64, target: i64, step: i64) -> ArenaError!i64 {
+    var count = 0;
+    if (step <= length - step) {
+        count = try bsearch_step(view, length, target, step + step);
+    }
+    if (step <= length - count) {
+        if (try words_get(view, count + step - 1) < target) {
+            return count + step;
+        }
+    }
+    return count;
+}
+
+// Precondition: view is sorted in ascending (non-decreasing) signed i64 order.
+// Returns the smallest index i in [0, length] with view[i] >= target,
+// or length if every element is strictly less than target. Read-only.
+fn bsearch_lower_bound(view: I64Slice, target: i64) -> ArenaError!i64 {
+    let length = try words_len(view);
+    if (length == 0) { return 0; }
+    return try bsearch_step(view, length, target, 1);
+}

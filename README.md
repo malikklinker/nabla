@@ -69,6 +69,7 @@ The [compile-time layout query](spec/comptime.md) sizes the array in bytes.
 | [std.text](spec/text.md) | Search and slice byte text without copying it |
 | [std.interner](spec/interner.md) | Copy distinct byte strings and assign stable IDs |
 | [std.names](spec/names.md) | Intern identifier spans in immutable source input |
+| [std.bsearch](spec/bsearch.md) | Find lower bounds in sorted i64 slices |
 
 ## Try imports and pattern matching
 

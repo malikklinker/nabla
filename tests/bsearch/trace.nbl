@@ -1,0 +1,408 @@
+use std.words;
+use std.bsearch;
+
+fn bsearch_err_code(reason: ArenaError) -> i64 {
+    return match reason {
+        ArenaError.InvalidLayout => 1,
+        ArenaError.Exhausted => 2,
+        ArenaError.Stale => 3,
+        ArenaError.Bounds => 4,
+        ArenaError.InvalidByte => 5,
+        ArenaError.Retired => 6
+    };
+}
+
+fn check_bound(view: I64Slice, target: i64, expected: i64) -> ArenaError!i64 {
+    let actual = try bsearch_lower_bound(view, target);
+    if (actual != expected) { return 1; }
+    return 0;
+}
+
+fn check_empty_all(view: I64Slice, int_min: i64, int_max: i64) -> ArenaError!i64 {
+    if (try check_bound(view, int_min, 0) != 0) { return 1; }
+    if (try check_bound(view, 0 - 1, 0) != 0) { return 1; }
+    if (try check_bound(view, 0, 0) != 0) { return 1; }
+    if (try check_bound(view, 1, 0) != 0) { return 1; }
+    if (try check_bound(view, int_max, 0) != 0) { return 1; }
+    return 0;
+}
+
+fn check_size_cases(pool: Arena, int_min: i64, int_max: i64) -> ArenaError!i64 {
+    let lengths = try words_alloc(pool, 14);
+    try words_set(lengths, 0, 1);
+    try words_set(lengths, 1, 2);
+    try words_set(lengths, 2, 3);
+    try words_set(lengths, 3, 4);
+    try words_set(lengths, 4, 5);
+    try words_set(lengths, 5, 7);
+    try words_set(lengths, 6, 8);
+    try words_set(lengths, 7, 9);
+    try words_set(lengths, 8, 15);
+    try words_set(lengths, 9, 16);
+    try words_set(lengths, 10, 17);
+    try words_set(lengths, 11, 31);
+    try words_set(lengths, 12, 32);
+    try words_set(lengths, 13, 33);
+
+    var li = 0;
+    while (li < 14) {
+        let n = try words_get(lengths, li);
+        let arr = try words_alloc(pool, n);
+        var i = 0;
+        while (i < n) {
+            try words_set(arr, i, i * 2 - 4);
+            i = i + 1;
+        }
+        // Below minimum and above maximum.
+        if (try check_bound(arr, int_min, 0) != 0) { return 1; }
+        if (try check_bound(arr, 0 - 5, 0) != 0) { return 1; }
+        if (try check_bound(arr, (n - 1) * 2 - 3, n) != 0) { return 1; }
+        if (try check_bound(arr, int_max, n) != 0) { return 1; }
+
+        // Every exact element and every gap between elements.
+        i = 0;
+        while (i < n) {
+            let v = i * 2 - 4;
+            if (try check_bound(arr, v, i) != 0) { return 1; }
+            if (try check_bound(arr, v + 1, i + 1) != 0) { return 1; }
+            i = i + 1;
+        }
+        // Verify slice contents were not mutated.
+        i = 0;
+        while (i < n) {
+            if (try words_get(arr, i) != i * 2 - 4) { return 2; }
+            i = i + 1;
+        }
+        li = li + 1;
+    }
+    return 0;
+}
+
+fn check_large_view(view: I64Slice, n: i64, int_min: i64, int_max: i64) -> ArenaError!i64 {
+    if (try check_bound(view, int_min, 0) != 0) { return 1; }
+    if (try check_bound(view, 0 - 1025, 0) != 0) { return 1; }
+    if (try check_bound(view, 0 - 1024, 0) != 0) { return 1; }
+    if (try check_bound(view, 0 - 1023, 1) != 0) { return 1; }
+    if (try check_bound(view, 0 - 1, 512) != 0) { return 1; }
+    if (try check_bound(view, 0, 512) != 0) { return 1; }
+    if (try check_bound(view, 1, 513) != 0) { return 1; }
+    if (try check_bound(view, 2, 513) != 0) { return 1; }
+
+    let last_idx = n - 1;
+    let last_val = 2 * last_idx - 1024;
+    if (try check_bound(view, last_val - 2, last_idx - 1) != 0) { return 1; }
+    if (try check_bound(view, last_val - 1, last_idx) != 0) { return 1; }
+    if (try check_bound(view, last_val, last_idx) != 0) { return 1; }
+    if (try check_bound(view, last_val + 1, n) != 0) { return 1; }
+    if (try check_bound(view, int_max, n) != 0) { return 1; }
+
+    // Probe a stride covering start, middle, and end plus gaps.
+    var p = 0;
+    while (p < n) {
+        let val = 2 * p - 1024;
+        if (try check_bound(view, val, p) != 0) { return 1; }
+        if (try check_bound(view, val - 1, p) != 0) { return 1; }
+        if (try check_bound(view, val + 1, p + 1) != 0) { return 1; }
+        p = p + 31;
+    }
+
+    // Verify endpoints were not mutated.
+    if (try words_get(view, 0) != 0 - 1024) { return 2; }
+    if (try words_get(view, last_idx) != last_val) { return 2; }
+    return 0;
+}
+
+fn check_large_sorted(int_min: i64, int_max: i64) -> ArenaError!i64 {
+    let n = 1025;
+    let pool = try arena_new(size_of(i64, 1025));
+    let arr = try words_alloc(pool, n);
+    var i = 0;
+    while (i < n) {
+        try words_set(arr, i, 2 * i - 1024);
+        i = i + 1;
+    }
+    // Check boundaries, middle, gaps, and extrema on the full 1025-word slice.
+    if (try check_bound(arr, int_min, 0) != 0) { return 1; }
+    if (try check_bound(arr, 0 - 1025, 0) != 0) { return 1; }
+    if (try check_bound(arr, 0 - 1024, 0) != 0) { return 1; }
+    if (try check_bound(arr, 0 - 1023, 1) != 0) { return 1; }
+    if (try check_bound(arr, 0 - 1, 512) != 0) { return 1; }
+    if (try check_bound(arr, 0, 512) != 0) { return 1; }
+    if (try check_bound(arr, 1, 513) != 0) { return 1; }
+    if (try check_bound(arr, 2, 513) != 0) { return 1; }
+    if (try check_bound(arr, 1022, 1023) != 0) { return 1; }
+    if (try check_bound(arr, 1023, 1024) != 0) { return 1; }
+    if (try check_bound(arr, 1024, 1024) != 0) { return 1; }
+    if (try check_bound(arr, 1025, 1025) != 0) { return 1; }
+    if (try check_bound(arr, int_max, 1025) != 0) { return 1; }
+
+    // Probe a stride covering start, middle, and end.
+    var p = 0;
+    while (p < n) {
+        let val = 2 * p - 1024;
+        if (try check_bound(arr, val, p) != 0) { return 1; }
+        if (try check_bound(arr, val - 1, p) != 0) { return 1; }
+        p = p + 31;
+    }
+
+    // Power of two (1024) and adjacent lengths (1023, 1025).
+    if (try check_large_view(try words_subslice(arr, 0, 1023), 1023, int_min, int_max) != 0) { return 3; }
+    if (try check_large_view(try words_subslice(arr, 0, 1024), 1024, int_min, int_max) != 0) { return 4; }
+    if (try check_large_view(try words_subslice(arr, 0, 1025), 1025, int_min, int_max) != 0) { return 5; }
+    return 0;
+}
+
+fn check_max_view(view: I64Slice, n: i64, int_min: i64, int_max: i64) -> ArenaError!i64 {
+    let min_val = 0 - 131070;
+    let last_idx = n - 1;
+    let last_val = last_idx * 2 - 131070;
+
+    // Extrema, below-min, start, above-max.
+    if (try check_bound(view, int_min, 0) != 0) { return 1; }
+    if (try check_bound(view, min_val - 1, 0) != 0) { return 1; }
+    if (try check_bound(view, min_val, 0) != 0) { return 1; }
+    if (try check_bound(view, min_val + 1, 1) != 0) { return 1; }
+
+    // Power-of-two boundaries around 65535/65536.
+    let v_65534 = 65534 * 2 - 131070;
+    let v_65535 = 65535 * 2 - 131070;
+    let v_65536 = 65536 * 2 - 131070;
+    if (try check_bound(view, v_65534 - 1, 65534) != 0) { return 1; }
+    if (try check_bound(view, v_65534, 65534) != 0) { return 1; }
+    if (try check_bound(view, v_65534 + 1, 65535) != 0) { return 1; }
+    if (n > 65535) {
+        if (try check_bound(view, v_65535, 65535) != 0) { return 1; }
+        if (try check_bound(view, v_65535 + 1, 65536) != 0) { return 1; }
+    }
+    if (n > 65536) {
+        if (try check_bound(view, v_65536, 65536) != 0) { return 1; }
+        if (try check_bound(view, v_65536 + 1, 65537) != 0) { return 1; }
+    }
+
+    // End, above-max, int_max.
+    if (try check_bound(view, last_val - 1, last_idx) != 0) { return 1; }
+    if (try check_bound(view, last_val, last_idx) != 0) { return 1; }
+    if (try check_bound(view, last_val + 1, n) != 0) { return 1; }
+    if (try check_bound(view, int_max, n) != 0) { return 1; }
+
+    // Strided probes and gaps across the full view.
+    var p = 0;
+    while (p < n) {
+        let val = p * 2 - 131070;
+        if (try check_bound(view, val - 1, p) != 0) { return 1; }
+        if (try check_bound(view, val, p) != 0) { return 1; }
+        if (try check_bound(view, val + 1, p + 1) != 0) { return 1; }
+        p = p + 4093;
+    }
+
+    // Endpoint and power-of-two boundary non-mutation checks.
+    if (try words_get(view, 0) != min_val) { return 2; }
+    if (try words_get(view, 65534) != v_65534) { return 2; }
+    if (n > 65535) {
+        if (try words_get(view, 65535) != v_65535) { return 2; }
+    }
+    if (n > 65536) {
+        if (try words_get(view, 65536) != v_65536) { return 2; }
+    }
+    if (try words_get(view, last_idx) != last_val) { return 2; }
+    return 0;
+}
+
+fn check_max_capacity(int_min: i64, int_max: i64) -> ArenaError!i64 {
+    let pool = try arena_new(1048568);
+    let big = try words_alloc(pool, 131071);
+    var i = 0;
+    while (i < 131071) {
+        try words_set(big, i, i * 2 - 131070);
+        i = i + 1;
+    }
+    if (try check_max_view(try words_subslice(big, 0, 65535), 65535, int_min, int_max) != 0) { return 1; }
+    if (try check_max_view(try words_subslice(big, 0, 65536), 65536, int_min, int_max) != 0) { return 2; }
+    if (try check_max_view(try words_subslice(big, 0, 65537), 65537, int_min, int_max) != 0) { return 3; }
+    if (try check_max_view(big, 131071, int_min, int_max) != 0) { return 4; }
+    return 0;
+}
+
+fn bsearch_trace() -> ArenaError!i64 {
+    let int_max = 9223372036854775807;
+    let int_min = int_max + 1;
+
+    // 1. Allocate working pool (total bytes used < 2000; aligned to 8).
+    let pool = try arena_new(8192);
+
+    // 2. Empty slices: fresh allocation and empty subslices.
+    let empty = try words_alloc(pool, 0);
+    if (try check_empty_all(empty, int_min, int_max) != 0) { return 20; }
+
+    let base = try words_alloc(pool, 4);
+    try words_set(base, 0, 1);
+    try words_set(base, 1, 2);
+    try words_set(base, 2, 3);
+    try words_set(base, 3, 4);
+    if (try check_empty_all(try words_subslice(base, 0, 0), int_min, int_max) != 0) { return 21; }
+    if (try check_empty_all(try words_subslice(base, 2, 0), int_min, int_max) != 0) { return 22; }
+    if (try check_empty_all(try words_subslice(base, 4, 0), int_min, int_max) != 0) { return 23; }
+
+    // 3. One-element slices.
+    let one_ten = try words_alloc(pool, 1);
+    try words_set(one_ten, 0, 10);
+    if (try check_bound(one_ten, int_min, 0) != 0) { return 30; }
+    if (try check_bound(one_ten, 9, 0) != 0) { return 30; }
+    if (try check_bound(one_ten, 10, 0) != 0) { return 30; }
+    if (try check_bound(one_ten, 11, 1) != 0) { return 30; }
+    if (try check_bound(one_ten, int_max, 1) != 0) { return 30; }
+
+    let one_min = try words_alloc(pool, 1);
+    try words_set(one_min, 0, int_min);
+    if (try check_bound(one_min, int_min, 0) != 0) { return 31; }
+    if (try check_bound(one_min, int_min + 1, 1) != 0) { return 31; }
+    if (try check_bound(one_min, 0, 1) != 0) { return 31; }
+    if (try check_bound(one_min, int_max, 1) != 0) { return 31; }
+
+    let one_max = try words_alloc(pool, 1);
+    try words_set(one_max, 0, int_max);
+    if (try check_bound(one_max, int_min, 0) != 0) { return 32; }
+    if (try check_bound(one_max, 0, 0) != 0) { return 32; }
+    if (try check_bound(one_max, int_max - 1, 0) != 0) { return 32; }
+    if (try check_bound(one_max, int_max, 0) != 0) { return 32; }
+
+    // 4. Duplicates.
+    let fives = try words_alloc(pool, 4);
+    try words_set(fives, 0, 5);
+    try words_set(fives, 1, 5);
+    try words_set(fives, 2, 5);
+    try words_set(fives, 3, 5);
+    if (try check_bound(fives, 4, 0) != 0) { return 40; }
+    if (try check_bound(fives, 5, 0) != 0) { return 40; }
+    if (try check_bound(fives, 6, 4) != 0) { return 40; }
+
+    let dups = try words_alloc(pool, 7);
+    try words_set(dups, 0, 0 - 10);
+    try words_set(dups, 1, 0 - 10);
+    try words_set(dups, 2, 0);
+    try words_set(dups, 3, 0);
+    try words_set(dups, 4, 0);
+    try words_set(dups, 5, 7);
+    try words_set(dups, 6, 7);
+    if (try check_bound(dups, 0 - 11, 0) != 0) { return 41; }
+    if (try check_bound(dups, 0 - 10, 0) != 0) { return 41; }
+    if (try check_bound(dups, 0 - 9, 2) != 0) { return 41; }
+    if (try check_bound(dups, 0 - 1, 2) != 0) { return 41; }
+    if (try check_bound(dups, 0, 2) != 0) { return 41; }
+    if (try check_bound(dups, 1, 5) != 0) { return 41; }
+    if (try check_bound(dups, 7, 5) != 0) { return 41; }
+    if (try check_bound(dups, 8, 7) != 0) { return 41; }
+
+    // 5. Negatives and signed extrema.
+    let extrema = try words_alloc(pool, 9);
+    try words_set(extrema, 0, int_min);
+    try words_set(extrema, 1, int_min);
+    try words_set(extrema, 2, 0 - 1000);
+    try words_set(extrema, 3, 0 - 1);
+    try words_set(extrema, 4, 0);
+    try words_set(extrema, 5, 1);
+    try words_set(extrema, 6, 1000);
+    try words_set(extrema, 7, int_max);
+    try words_set(extrema, 8, int_max);
+    if (try check_bound(extrema, int_min, 0) != 0) { return 50; }
+    if (try check_bound(extrema, int_min + 1, 2) != 0) { return 50; }
+    if (try check_bound(extrema, 0 - 1001, 2) != 0) { return 50; }
+    if (try check_bound(extrema, 0 - 1000, 2) != 0) { return 50; }
+    if (try check_bound(extrema, 0 - 999, 3) != 0) { return 50; }
+    if (try check_bound(extrema, 0 - 2, 3) != 0) { return 50; }
+    if (try check_bound(extrema, 0 - 1, 3) != 0) { return 50; }
+    if (try check_bound(extrema, 0, 4) != 0) { return 50; }
+    if (try check_bound(extrema, 1, 5) != 0) { return 50; }
+    if (try check_bound(extrema, 2, 6) != 0) { return 50; }
+    if (try check_bound(extrema, 999, 6) != 0) { return 50; }
+    if (try check_bound(extrema, 1000, 6) != 0) { return 50; }
+    if (try check_bound(extrema, 1001, 7) != 0) { return 50; }
+    if (try check_bound(extrema, int_max - 1, 7) != 0) { return 50; }
+    if (try check_bound(extrema, int_max, 7) != 0) { return 50; }
+
+    let pair_low = try words_alloc(pool, 2);
+    try words_set(pair_low, 0, int_min);
+    try words_set(pair_low, 1, int_max - 1);
+    if (try check_bound(pair_low, int_min, 0) != 0) { return 51; }
+    if (try check_bound(pair_low, int_max - 1, 1) != 0) { return 51; }
+    if (try check_bound(pair_low, int_max, 2) != 0) { return 51; }
+
+    let pair_high = try words_alloc(pool, 2);
+    try words_set(pair_high, 0, int_min + 1);
+    try words_set(pair_high, 1, int_max);
+    if (try check_bound(pair_high, int_min, 0) != 0) { return 52; }
+    if (try check_bound(pair_high, int_min + 1, 0) != 0) { return 52; }
+    if (try check_bound(pair_high, int_max, 1) != 0) { return 52; }
+
+    // 6. Power-of-two/adjacent lengths, large sorted slice, and max-capacity slice.
+    if (try check_size_cases(pool, int_min, int_max) != 0) { return 60; }
+    if (try check_large_sorted(int_min, int_max) != 0) { return 61; }
+    if (try check_max_capacity(int_min, int_max) != 0) { return 62; }
+
+    // 7. Subslices with intentionally unsorted outer sentinels.
+    let parent = try words_alloc(pool, 6);
+    try words_set(parent, 0, int_max);
+    try words_set(parent, 1, 0 - 5);
+    try words_set(parent, 2, 0);
+    try words_set(parent, 3, 0);
+    try words_set(parent, 4, 7);
+    try words_set(parent, 5, int_min);
+
+    let middle = try words_subslice(parent, 1, 4);
+    if (try check_bound(middle, int_min, 0) != 0) { return 70; }
+    if (try check_bound(middle, 0 - 6, 0) != 0) { return 70; }
+    if (try check_bound(middle, 0 - 5, 0) != 0) { return 70; }
+    if (try check_bound(middle, 0 - 4, 1) != 0) { return 70; }
+    if (try check_bound(middle, 0, 1) != 0) { return 70; }
+    if (try check_bound(middle, 1, 3) != 0) { return 70; }
+    if (try check_bound(middle, 7, 3) != 0) { return 70; }
+    if (try check_bound(middle, 8, 4) != 0) { return 70; }
+    if (try check_bound(middle, int_max, 4) != 0) { return 70; }
+
+    let zeros = try words_subslice(parent, 2, 2);
+    if (try check_bound(zeros, 0 - 1, 0) != 0) { return 71; }
+    if (try check_bound(zeros, 0, 0) != 0) { return 71; }
+    if (try check_bound(zeros, 1, 2) != 0) { return 71; }
+
+    let tail_empty = try words_subslice(parent, 6, 0);
+    if (try check_empty_all(tail_empty, int_min, int_max) != 0) { return 72; }
+
+    // 8. Verify no input mutation (including outer sentinels).
+    if (try words_get(parent, 0) != int_max) { return 80; }
+    if (try words_get(parent, 1) != 0 - 5) { return 80; }
+    if (try words_get(parent, 2) != 0) { return 80; }
+    if (try words_get(parent, 3) != 0) { return 80; }
+    if (try words_get(parent, 4) != 7) { return 80; }
+    if (try words_get(parent, 5) != int_min) { return 80; }
+
+    // 9. Malformed, unaligned, and out-of-bounds views (including empty views).
+    let forged_len = I64Slice(parent.bytes, 1);
+    let forged_neg_len = I64Slice(parent.bytes, 0 - 1);
+    let odd_nonempty = I64Slice(try subslice(parent.bytes, 1, 8), 1);
+    let odd_empty = I64Slice(try subslice(parent.bytes, 1, 0), 0);
+    let oob_nonempty = I64Slice(ByteSlice(pool, 0, arena_used(pool) + 8, 8), 1);
+    let oob_empty = I64Slice(ByteSlice(pool, 0, arena_used(pool) + 8, 0), 0);
+    let e_forged = match bsearch_lower_bound(forged_len, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    let e_forged_neg = match bsearch_lower_bound(forged_neg_len, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    let e_odd = match bsearch_lower_bound(odd_nonempty, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    let e_odd_empty = match bsearch_lower_bound(odd_empty, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    let e_oob = match bsearch_lower_bound(oob_nonempty, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    let e_oob_empty = match bsearch_lower_bound(oob_empty, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    if (e_forged != 1 || e_forged_neg != 1 || e_odd != 1 || e_odd_empty != 1) { return 90; }
+    if (e_oob != 4 || e_oob_empty != 4) { return 92; }
+
+    // 10. Stale non-empty, empty, and unaligned empty slices after arena_reset.
+    try arena_reset(pool);
+    let e_stale_nonempty = match bsearch_lower_bound(middle, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    let e_stale_empty = match bsearch_lower_bound(empty, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    let e_stale_tail = match bsearch_lower_bound(tail_empty, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    let e_stale_odd_empty = match bsearch_lower_bound(odd_empty, 0) { Ok(v) => 0, Err(e) => bsearch_err_code(e) };
+    if (e_stale_nonempty != 3 || e_stale_empty != 3 || e_stale_tail != 3 || e_stale_odd_empty != 3) { return 91; }
+
+    return 0;
+}
+
+fn main() -> i64 := match bsearch_trace() {
+    Ok(status) => status,
+    Err(e) => 100 + bsearch_err_code(e)
+};
