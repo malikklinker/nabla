@@ -251,8 +251,40 @@ runs the second print against native results over 64 input pairs per body.
 The fixed signature and capacity are test fixtures. This assumes a trusted
 frontend and scalar decoder and makes no change to compiler storage.
 
-The next independently testable step is a diamond CFG that rejects a use
-of a value defined on only one predecessor.
+### Diamond dominance experiment
+
+The [diamond verifier](../../tests/ir/diamond/verify.nbl) checks one frozen
+four-block shape by value. Each block defines one `not.i64` result. The
+matrix starts from this graph with fixed successors, definitions and arity.
+
+```text
+entry(%x, %y):
+    %e = not.i64 %x
+    cond_br %e, left(), right()
+left():
+    %l = not.i64 %e
+    br join(%l)
+right():
+    %r = not.i64 %e
+    br join(%r)
+join(%a):
+    %j = not.i64 %a
+    ret %j
+```
+
+The verifier walks both paths before constructing a checked diamond.
+Each edge can pass its own result. At the join, `%a` is available on both
+paths. Replacing it with `%l` fails on the right path even though both
+arms compute the same integer. Returning `%r` directly fails on the left.
+
+Run `./nabla run tests/ir/diamond/dominance.nbl` for the
+[matrix](../../tests/ir/diamond/dominance.nbl) of seven definitions at
+eight use sites. It changes one use at a time and expects 28 acceptances
+and 28 rejections. `./nabla test` also checks that constructing a checked
+diamond outside the verifier fails with E113. This tests structural
+dominance only. It assumes the fixed topology and checks no translation
+or execution semantics. A separate next test could compare the value
+forwarded by each edge with a native conditional on both paths.
 
 ### References
 

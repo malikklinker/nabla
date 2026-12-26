@@ -1,0 +1,3 @@
+module forge;
+use verify;
+fn forge(body: Diamond) -> CheckedDiamond := CheckedDiamond(body);
