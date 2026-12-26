@@ -1,0 +1,3 @@
+module bad_arm;
+use target;
+fn bad_branch() -> Branch := Branch(Arm.Return(0),1);

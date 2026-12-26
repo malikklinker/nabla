@@ -1,0 +1,3 @@
+module bad_result;
+use target;
+fn bad_result() -> Arm := Arm.Return(Arm.Write(65));

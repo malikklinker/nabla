@@ -1,0 +1,10 @@
+fn sequence(x: i64) -> i64 := (x && put(65)) || put(66);
+fn skip(x: i64) -> i64 := x || put(66);
+
+fn main() -> i64 {
+    decimal(sequence(0));
+    decimal(sequence(0 - 7));
+    decimal(skip(42));
+    put(10);
+    return 0;
+}

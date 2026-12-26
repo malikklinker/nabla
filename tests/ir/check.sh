@@ -1,5 +1,12 @@
 (
+    mkdir "$tmp/ir-reuse"
+    cp compiler/*.nbl tests/ir/reuse.nbl "$tmp/ir-reuse/"
+    python3 tools/modules.py "$tmp/ir-reuse/reuse.nbl" > "$tmp/reuse.nbl"
     for compiler in "$tmp/first" "$tmp/second"; do
+        translate "$compiler" "$tmp/reuse.nbl"
+        "$tmp/program" </dev/null > "$tmp/reuse.actual"
+        diff -u tests/ir/reuse.expected "$tmp/reuse.actual"
+
         build_ir "$compiler" "$compiler.ir"
         python3 tools/modules.py --check "$compiler.ir" examples/scalar.nbl > "$tmp/example.ir"
         diff -u tests/ir/scalar.expected "$tmp/example.ir"

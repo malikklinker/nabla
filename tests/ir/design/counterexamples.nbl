@@ -1,0 +1,51 @@
+module counterexamples;
+use execute;
+
+// Supply the candidates directly. A malformed byte is a different failure.
+fn wrong_branch(input: CheckedSource, target: CheckedBranch) -> i64 {
+    return match validate(input,target) {
+        Ok(pair) => 0,
+        Err(reason) => match reason {
+            Invalid.SourceByte => 0, Invalid.TargetByte => 0, Invalid.WrongBranch => 1
+        }
+    };
+}
+
+fn check_paths() -> Invalid!i64 {
+    let both = try check_source(Source(Logic.And,65));
+    let either = try check_source(Source(Logic.Or,66));
+    let zero = Arm.Return(0);
+    let one = Arm.Return(1);
+    let a = Arm.Write(65);
+    let b = Arm.Write(66);
+
+    // Same return on both paths. Dropping or speculating a write changes the trace.
+    if (!wrong_branch(both,try check_branch(Branch(zero,zero)))) { return 1; }
+    if (!wrong_branch(both,try check_branch(Branch(a,a)))) { return 2; }
+    if (!wrong_branch(either,try check_branch(Branch(one,zero)))) { return 3; }
+    if (!wrong_branch(either,try check_branch(Branch(one,a)))) { return 4; }
+    // Identical writes. A truthy return still has to be exactly one.
+    if (!wrong_branch(either,try check_branch(Branch(Arm.Return(42),b)))) { return 5; }
+
+    // Rebind the candidate. Each matching pair validates, neither crossed pair does.
+    var target = try check_branch(Branch(a,zero));
+    let saved = try validate(both,target);
+    let edited = try check_source(Source(Logic.And,66));
+    if (!wrong_branch(edited,target)) { return 6; }
+    target = try check_branch(Branch(b,zero));
+    if (!wrong_branch(both,target)) { return 7; }
+    let current = try validate(edited,target);
+    decimal(run_branch(saved,1));
+    decimal(run_branch(current,1));
+    put(10);
+
+    // Compose two validated branches for (x && put(65)) || put(66).
+    let rhs = try validate(either,try check_branch(Branch(one,b)));
+    decimal(run_branch(rhs,run_branch(saved,0)));
+    decimal(run_branch(rhs,run_branch(saved,0 - 7)));
+    decimal(run_branch(rhs,42));
+    put(10);
+    return 0;
+}
+
+fn main() -> i64 := match check_paths() { Ok(status) => status, Err(reason) => 8 };
