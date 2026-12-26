@@ -68,7 +68,7 @@ export_kit() {
     cp "$root/bootstrap/kit.md" "$kit/README.md"
     python3 "$root/tools/modules.py" "$root/compiler/ir_main.nbl" > "$kit/ir.nbl"
     mkdir -- "$1"
-    cp "$kit/"* "$1/"
+    cp -- "$kit/"* "$1/"
 }
 
 translate() {

@@ -229,9 +229,13 @@ class Seed:
 
 
 if __name__ == "__main__":
-    data = Path(__file__).with_name("modern.nbl").read_bytes()
+    snapshot_error = "Modern compiler snapshot missing or changed"
+    try:
+        data = Path(__file__).with_name("modern.nbl").read_bytes()
+    except FileNotFoundError:
+        raise SystemExit(snapshot_error)
     if hashlib.sha256(data).hexdigest() != SOURCE:
-        raise SystemExit("Modern compiler snapshot missing or changed")
+        raise SystemExit(snapshot_error)
     seed = Seed(data.decode("ascii"))
     while seed.word:
         seed.declaration()

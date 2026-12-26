@@ -10,11 +10,14 @@ The runtime supplies byte input, bounded storage, output, diagnostics and progra
 
 ## Reproduction
 
-Run `./nabla test` and `bash tests/bootstrap/independent.sh`. The latter uses a
-source tree without legacy files, rejects a changed snapshot, rebuilds a
-standalone release, runs a native program and checks scalar IR. To inspect
-a particular revision, record its Git ID and tool versions alongside
-`./nabla emit-c compiler/main.nbl | sha256sum`.
+Run `./nabla test` and `bash tests/bootstrap/independent.sh`. The latter exports
+from a tree without Git history or legacy files, moves the kit and rebuilds
+with Git, Rust and Python blocked on PATH. It checks the installed compiler
+against the released C, runs a native program and checks scalar IR. It also
+tests missing and modified snapshots and a compilable edit to the C seed.
+To record a digest in Bash, use `set -o pipefail` before
+`./nabla emit-c compiler/main.nbl | sha256sum` and check the exit status.
+Record the Git revision and tool versions with the digest.
 
 ## Standalone release
 
@@ -68,8 +71,14 @@ on its own expanded input. No network access is required.
 | bootstrap/previous.nbl | `3a57e06e4de44c6a064645fbe8495dfc5d7f517e` |
 | bootstrap/modern.nbl | `b0eb1c003294d930dcc2b0927ef9086639c6bbcf` |
 
-Run `bash tests/bootstrap/compare.sh` to reconstruct both snapshots and
-compare generated C across both builds. The snapshots strip trailing
+Run `bash tests/bootstrap/compare.sh` with Rust, Git, tar and both revisions
+available locally. The script reconstructs both snapshots and compares the
+C emitted for the normalized modern snapshot by the archived compiler and
+the disposable reader. It then compares the live compiler C from the default
+build, the historical build and the exported kit. The printed SHA-256 covers
+that live C. It can change when the compiler source changes.
+
+The snapshots strip trailing
 whitespace, including module separators, from these particular complete
 modules. Check that removing boundaries is safe before advancing the pin.
 Opaque declarations depend on those boundaries, so the live compiler
