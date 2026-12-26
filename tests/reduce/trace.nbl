@@ -1,0 +1,260 @@
+use std.words;
+use std.reduce;
+
+fn reduce_error(reason: ArenaError) -> i64 {
+    return match reason {
+        ArenaError.InvalidLayout => 1,
+        ArenaError.Exhausted => 2,
+        ArenaError.Stale => 3,
+        ArenaError.Bounds => 4,
+        ArenaError.InvalidByte => 5,
+        ArenaError.Retired => 6
+    };
+}
+
+fn reduce_expect_empty(view: I64Slice) -> i64 {
+    let sum_ok = match reduce_sum(view) {
+        Ok(value) => value == 0,
+        Err(e) => 0
+    };
+    let min_ok = match reduce_min(view) {
+        Ok(item) => match item {
+            ReduceValue.Empty => 1,
+            ReduceValue.Value(v) => 0
+        },
+        Err(e) => 0
+    };
+    let max_ok = match reduce_max(view) {
+        Ok(item) => match item {
+            ReduceValue.Empty => 1,
+            ReduceValue.Value(v) => 0
+        },
+        Err(e) => 0
+    };
+    return sum_ok && min_ok && max_ok;
+}
+
+fn reduce_expect_all(view: I64Slice, exp_sum: i64, exp_min: i64, exp_max: i64) -> i64 {
+    let sum_ok = match reduce_sum(view) {
+        Ok(value) => value == exp_sum,
+        Err(e) => 0
+    };
+    let min_ok = match reduce_min(view) {
+        Ok(item) => match item {
+            ReduceValue.Empty => 0,
+            ReduceValue.Value(v) => v == exp_min
+        },
+        Err(e) => 0
+    };
+    let max_ok = match reduce_max(view) {
+        Ok(item) => match item {
+            ReduceValue.Empty => 0,
+            ReduceValue.Value(v) => v == exp_max
+        },
+        Err(e) => 0
+    };
+    return sum_ok && min_ok && max_ok;
+}
+
+fn reduce_expect_err(view: I64Slice, expected: i64) -> i64 {
+    let sum_ok = match reduce_sum(view) {
+        Ok(value) => 0,
+        Err(e) => reduce_error(e) == expected
+    };
+    let min_ok = match reduce_min(view) {
+        Ok(item) => 0,
+        Err(e) => reduce_error(e) == expected
+    };
+    let max_ok = match reduce_max(view) {
+        Ok(item) => 0,
+        Err(e) => reduce_error(e) == expected
+    };
+    return sum_ok && min_ok && max_ok;
+}
+
+fn reduce_trace() -> ArenaError!i64 {
+    let high = 9223372036854775807;
+    let low = high + 1;
+    let pool = try arena_new(1024);
+
+    // 1. Empty slices: fresh allocation and subslices at start, middle, end.
+    let empty_fresh = try words_alloc(pool, 0);
+    if (!reduce_expect_empty(empty_fresh)) { return 1; }
+
+    let parent = try words_alloc(pool, 5);
+    try words_set(parent, 0, low);
+    try words_set(parent, 1, 10);
+    try words_set(parent, 2, 0 - 20);
+    try words_set(parent, 3, 30);
+    try words_set(parent, 4, high);
+
+    let empty_start = try words_subslice(parent, 0, 0);
+    let empty_mid = try words_subslice(parent, 2, 0);
+    let empty_end = try words_subslice(parent, 5, 0);
+    if (!reduce_expect_empty(empty_start) ||
+        !reduce_expect_empty(empty_mid) ||
+        !reduce_expect_empty(empty_end)) {
+        return 2;
+    }
+
+    // 2. One-element slices.
+    let one = try words_alloc(pool, 1);
+    if (!reduce_expect_all(one, 0, 0, 0)) { return 3; }
+    try words_set(one, 0, 42);
+    if (!reduce_expect_all(one, 42, 42, 42)) { return 4; }
+    try words_set(one, 0, 0 - 17);
+    if (!reduce_expect_all(one, 0 - 17, 0 - 17, 0 - 17)) { return 5; }
+    try words_set(one, 0, low);
+    if (!reduce_expect_all(one, low, low, low)) { return 6; }
+    try words_set(one, 0, high);
+    if (!reduce_expect_all(one, high, high, high)) { return 7; }
+
+    // 3. Negatives and mixed signs (signed comparison vs unsigned).
+    let negs = try words_alloc(pool, 4);
+    try words_set(negs, 0, 0 - 100);
+    try words_set(negs, 1, 0 - 1);
+    try words_set(negs, 2, 0 - 50);
+    try words_set(negs, 3, 0 - 999);
+    if (!reduce_expect_all(negs, 0 - 1150, 0 - 999, 0 - 1)) { return 8; }
+
+    let mixed = try words_alloc(pool, 5);
+    try words_set(mixed, 0, 5);
+    try words_set(mixed, 1, 0 - 3);
+    try words_set(mixed, 2, 0);
+    try words_set(mixed, 3, 0 - 10);
+    try words_set(mixed, 4, 7);
+    if (!reduce_expect_all(mixed, 0 - 1, 0 - 10, 7)) { return 9; }
+
+    let trio = try words_alloc(pool, 3);
+    try words_set(trio, 0, 0 - 1);
+    try words_set(trio, 1, 0);
+    try words_set(trio, 2, 1);
+    if (!reduce_expect_all(trio, 0, 0 - 1, 1)) { return 10; }
+
+    // 4. Signed extrema combinations.
+    let pair = try words_alloc(pool, 2);
+    try words_set(pair, 0, high);
+    try words_set(pair, 1, low);
+    if (!reduce_expect_all(pair, 0 - 1, low, high)) { return 11; }
+    try words_set(pair, 0, low);
+    try words_set(pair, 1, high);
+    if (!reduce_expect_all(pair, 0 - 1, low, high)) { return 12; }
+
+    let quad = try words_alloc(pool, 4);
+    try words_set(quad, 0, 0);
+    try words_set(quad, 1, low);
+    try words_set(quad, 2, high);
+    try words_set(quad, 3, 0 - 1);
+    if (!reduce_expect_all(quad, 0 - 2, low, high)) { return 13; }
+
+    // 5. Duplicates and extremum positions (first, middle, last, all equal).
+    try words_set(quad, 0, 7);
+    try words_set(quad, 1, 7);
+    try words_set(quad, 2, 7);
+    try words_set(quad, 3, 7);
+    if (!reduce_expect_all(quad, 28, 7, 7)) { return 14; }
+
+    let dups = try words_alloc(pool, 6);
+    try words_set(dups, 0, 0 - 5);
+    try words_set(dups, 1, 2);
+    try words_set(dups, 2, 0 - 5);
+    try words_set(dups, 3, 9);
+    try words_set(dups, 4, 9);
+    try words_set(dups, 5, 2);
+    if (!reduce_expect_all(dups, 12, 0 - 5, 9)) { return 15; }
+
+    // Min at start, max at end.
+    try words_set(quad, 0, 0 - 20);
+    try words_set(quad, 1, 0);
+    try words_set(quad, 2, 5);
+    try words_set(quad, 3, 30);
+    if (!reduce_expect_all(quad, 15, 0 - 20, 30)) { return 16; }
+
+    // Max at start, min at end.
+    try words_set(quad, 0, 30);
+    try words_set(quad, 1, 5);
+    try words_set(quad, 2, 0);
+    try words_set(quad, 3, 0 - 20);
+    if (!reduce_expect_all(quad, 15, 0 - 20, 30)) { return 17; }
+
+    // Min and max in the middle.
+    try words_set(quad, 0, 0);
+    try words_set(quad, 1, 0 - 20);
+    try words_set(quad, 2, 30);
+    try words_set(quad, 3, 1);
+    if (!reduce_expect_all(quad, 11, 0 - 20, 30)) { return 18; }
+
+    // 6. Wrapping sum overflow mod 2^64.
+    try words_set(pair, 0, high);
+    try words_set(pair, 1, 1);
+    if (!reduce_expect_all(pair, low, 1, high)) { return 19; }
+
+    try words_set(pair, 0, low);
+    try words_set(pair, 1, 0 - 1);
+    if (!reduce_expect_all(pair, high, low, 0 - 1)) { return 20; }
+
+    try words_set(pair, 0, high);
+    try words_set(pair, 1, high);
+    if (!reduce_expect_all(pair, 0 - 2, high, high)) { return 21; }
+
+    try words_set(pair, 0, low);
+    try words_set(pair, 1, low);
+    if (!reduce_expect_all(pair, 0, low, low)) { return 22; }
+
+    try words_set(trio, 0, high);
+    try words_set(trio, 1, 10);
+    try words_set(trio, 2, 0 - 10);
+    if (!reduce_expect_all(trio, high, 0 - 10, high)) { return 23; }
+
+    try words_set(trio, 0, high);
+    try words_set(trio, 1, high);
+    try words_set(trio, 2, high);
+    if (!reduce_expect_all(trio, 9223372036854775805, high, high)) { return 24; }
+
+    // 7. Subslices and isolation from outer sentinels.
+    let middle = try words_subslice(parent, 1, 3);
+    let single = try words_subslice(parent, 2, 1);
+    if (!reduce_expect_all(middle, 20, 0 - 20, 30)) { return 25; }
+    if (!reduce_expect_all(single, 0 - 20, 0 - 20, 0 - 20)) { return 26; }
+
+    // 8. No input mutation: verify parent including outer sentinels is intact.
+    if (try words_get(parent, 0) != low ||
+        try words_get(parent, 1) != 10 ||
+        try words_get(parent, 2) != 0 - 20 ||
+        try words_get(parent, 3) != 30 ||
+        try words_get(parent, 4) != high) {
+        return 27;
+    }
+
+    // 9. Arena and view layout errors (including forged empty views).
+    let huge = 2305843009213693952;
+    let forged_len = I64Slice(one.bytes, huge + 1);
+    let unaligned = I64Slice(try subslice(parent.bytes, 1, 8), 1);
+    let forged_empty_align = I64Slice(try subslice(parent.bytes, 1, 0), 0);
+    let forged_empty_span = I64Slice(one.bytes, 0);
+    if (!reduce_expect_err(forged_len, 1) ||
+        !reduce_expect_err(unaligned, 1) ||
+        !reduce_expect_err(forged_empty_align, 1) ||
+        !reduce_expect_err(forged_empty_span, 1)) {
+        return 28;
+    }
+
+    // Stale non-empty and empty views after reset and reuse.
+    try arena_reset(pool);
+    let reused = try words_alloc(pool, 5);
+    try words_set(reused, 0, 99);
+    if (!reduce_expect_err(parent, 3) ||
+        !reduce_expect_err(middle, 3) ||
+        !reduce_expect_err(empty_fresh, 3) ||
+        !reduce_expect_err(empty_end, 3)) {
+        return 29;
+    }
+    if (!reduce_expect_all(reused, 99, 0, 99)) { return 30; }
+
+    return 0;
+}
+
+fn main() -> i64 := match reduce_trace() {
+    Ok(status) => status,
+    Err(e) => 100 + reduce_error(e)
+};
