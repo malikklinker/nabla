@@ -1,0 +1,39 @@
+use std.words;
+use std.reduce;
+
+fn print_reduce_value(value: ReduceValue) -> i64 {
+    return match value {
+        ReduceValue.Empty => emit("empty"),
+        ReduceValue.Value(v) => decimal(v)
+    };
+}
+
+fn run_example() -> ArenaError!i64 {
+    let pool = try arena_new(size_of(i64, 5));
+    let data = try words_alloc(pool, 5);
+    try words_set(data, 0, 12);
+    try words_set(data, 1, 0 - 5);
+    try words_set(data, 2, 42);
+    try words_set(data, 3, 0 - 17);
+    try words_set(data, 4, 10);
+
+    let total = try reduce_sum(data);
+    let low = try reduce_min(data);
+    let high = try reduce_max(data);
+
+    emit("sum: ");
+    decimal(total);
+    put(10);
+    emit("min: ");
+    print_reduce_value(low);
+    put(10);
+    emit("max: ");
+    print_reduce_value(high);
+    put(10);
+    return 0;
+}
+
+fn main() -> i64 := match run_example() {
+    Ok(status) => status,
+    Err(e) => 1
+};

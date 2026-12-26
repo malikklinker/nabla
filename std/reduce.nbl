@@ -1,0 +1,42 @@
+module reduce;
+use words;
+
+enum ReduceValue { Empty, Value(i64) }
+
+fn reduce_sum(view: I64Slice) -> ArenaError!i64 {
+    let length = try words_len(view);
+    var total = 0;
+    var i = 0;
+    while (i < length) {
+        let value = try words_get(view, i);
+        total = total + value;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn reduce_min(view: I64Slice) -> ArenaError!ReduceValue {
+    let length = try words_len(view);
+    if (length == 0) { return ReduceValue.Empty; }
+    var best = try words_get(view, 0);
+    var i = 1;
+    while (i < length) {
+        let value = try words_get(view, i);
+        if (value < best) { best = value; }
+        i = i + 1;
+    }
+    return ReduceValue.Value(best);
+}
+
+fn reduce_max(view: I64Slice) -> ArenaError!ReduceValue {
+    let length = try words_len(view);
+    if (length == 0) { return ReduceValue.Empty; }
+    var best = try words_get(view, 0);
+    var i = 1;
+    while (i < length) {
+        let value = try words_get(view, i);
+        if (value > best) { best = value; }
+        i = i + 1;
+    }
+    return ReduceValue.Value(best);
+}

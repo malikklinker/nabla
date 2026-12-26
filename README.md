@@ -63,6 +63,7 @@ The [compile-time layout query](spec/comptime.md) sizes the array in bytes.
 | [std.region](spec/regions.md) | Tie byte slices and read-only references to a lexical scope |
 | [std.bytes](std/bytes.nbl) | Classify bytes and scan identifiers |
 | [std.words](spec/words.md) | Keep fixed-length i64 slices in one arena |
+| [std.reduce](spec/reduce.md) | Sum and find signed extrema over i64 slices |
 | [std.vector](spec/vector.md) | Grow and truncate an i64 sequence |
 | [std.map](spec/map.md) | Insert, replace and look up i64 values by i64 key |
 | [std.text](spec/text.md) | Search and slice byte text without copying it |
