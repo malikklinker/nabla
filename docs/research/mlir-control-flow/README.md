@@ -2,8 +2,8 @@
 
 **Measured.** Yes for the three [restricted examples](../checked-ir.md#the-first-contract)
 on x86-64 Linux. All 27 comparisons matched. MLIR also verified and lowered
-an eager AND that returned the right value on every input but wrote an
-extra A at zero. This is a hand-written target for an optional experiment.
+an eager AND that returned the right value on all nine inputs but wrote
+an extra A at zero. This is a hand-written target for an optional experiment.
 The compiler, scalar IR and checked-branch validator are unchanged.
 
 ## Observable contract
@@ -73,6 +73,18 @@ python3 "$dir/check.py"
    The harness requires this disagreement. Correct types and edges leave
    the source obligation to skip the call unchecked.
 
+   A second manual control replaced the branch in `both` with these lines.
+
+   ```mlir
+   %false = arith.constant false
+   cf.cond_br %p, ^done(%false : i1), ^rhs
+   ```
+
+   This swapped the paths while keeping the direct result false. MLIR
+   accepted it. The CPU wrote A at zero and stayed silent at 1 and −7,
+   returning zero in all three cases. Simply swapping successors and
+   forwarding `%p` would also change the nonzero result to 1.
+
 These finite checks trust the harness, compilers, host ABI and shared runtime.
 They do not establish equivalence for arbitrary graphs or cover IO failure
 (status 74), other targets or automatic lowering from Nabla.
@@ -80,8 +92,8 @@ They do not establish equivalence for arbitrary graphs or cover IO failure
 **Open question.** Can the validator check the emitted MLIR edges and calls
 directly, or does it need a separate executable graph? As a next experiment,
 read back just these two branch shapes and compare each path with its source
-obligations before execution. Swap AND's successors while keeping the join
-well typed and require rejection even though both paths still return zero.
+obligations before execution. Require rejection of the swapped branch above
+even though both paths still return zero.
 
 ### LLVM 19.1.7 primary sources
 
