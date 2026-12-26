@@ -433,18 +433,37 @@ static unsigned char *word_at(I handle, I offset) {
     return buffer->data + offset;
 }
 
+// On little-endian hosts with 8-bit bytes, memcpy handles unaligned words.
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && __CHAR_BIT__ == 8
+#define NABLA_MEMCPY_LE64 1
+#else
+#define NABLA_MEMCPY_LE64 0
+#endif
+
 I n_load64(I handle, I offset) {
     unsigned char *p = word_at(handle, offset);
+#if NABLA_MEMCPY_LE64
+    uint64_t value;
+    memcpy(&value, p, sizeof value);
+#else
     uint64_t value = 0;
     for (int i = 7; i >= 0; --i) value = (value << 8) | p[i];
+#endif
     return (I)value;
 }
 
 I n_store64(I handle, I offset, I value) {
     unsigned char *p = word_at(handle, offset);
+#if NABLA_MEMCPY_LE64
+    uint64_t bits = (uint64_t)value;
+    memcpy(p, &bits, sizeof bits);
+#else
     for (int i = 0; i < 8; ++i) p[i] = (unsigned char)((uint64_t)value >> (8*i));
+#endif
     return 0;
 }
+#undef NABLA_MEMCPY_LE64
 
 I n_main(void);
 int main(void) {
