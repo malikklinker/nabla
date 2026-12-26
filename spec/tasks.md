@@ -4,7 +4,7 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 
 | ID | Needs | Scope | Acceptance test |
 | --- | --- | --- | --- |
-| B0 | Done | Rust seed, Nabla compiler, C runtime | Two generations emit identical C and pass the same programs |
+| B0 | Done | Pinned snapshot reader, Nabla compiler, C runtime | Two generations emit identical C and pass the same programs |
 | B1 | Done | tests/diagnostics, source diagnostics catalog | Snapshot E001 offsets for invalid input, malformed types and overflow. Distinguish C errors from source errors |
 | B2 | Done | tests/numeric, independent oracle | Generate deterministic i64 arithmetic cases including wraparound and compare both generations with exact arithmetic reduced to 64 bits |
 | B3 | Done | bootstrap/runtime.h and runtime fixtures | Implement bounded byte storage and checked indexing. Reject past-end access and oversized growth |
@@ -24,7 +24,8 @@ Use one task per branch. IDs below are dependencies, not a schedule. Independent
 - B11 uses a [frozen compiler](../docs/bootstrap/strategy.md#rebuild-through-a-pinned-compiler) by default. Compiler state, symbol headers, individual bindings and expression nodes have declared layouts. The compiler imports [std.names](names.md). Raw handles remain. [Vectors](vector.md), [text views](text.md) and [interned strings](interner.md) are available to clients.
 - [Binding tests](../tests/bindings/check.sh) cover scope reuse, imported specializations, full name pools and diagnostic spans. Binary registrations share storage with signatures.
 - [Signatures and parameters](../compiler/signatures.nbl), specialization records, type headers and members, tree headers and deferred calls now use named layouts. The native suite checks the last of 250 parameters with two Binary implementations.
-- Next, separate type checking from C emission. The compiler still replays template bodies and emits C while processing declarations.
+- The [scalar backend](scalar-ir.md) and constant folder operate on typed integer expressions. Scalar lowering now builds a bounded instruction block before printing. The native compiler still replays template bodies and emits C while processing declarations.
+- First, [verify a frozen scalar function](../docs/research/checked-ir.md#alternatives-and-next-experiment), including its return operand and independence from builder resets. Then represent conditional control flow before supporting effects in scalar IR. Test a skipped right operand with observable output and a taken operand that runs exactly once.
 
 The [B8 experiment](generics.md) exercises single-value map, immutable captures and Binary evidence. Keep it as a separate reference for the native subset.
 

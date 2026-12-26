@@ -1,0 +1,3 @@
+module forge;
+use execute;
+fn forge_pair(input: CheckedSource, target: CheckedBranch) -> Validated := Validated(input,target);

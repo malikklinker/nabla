@@ -1,0 +1,43 @@
+module ir;
+use declarations;
+use ir_print;
+
+// Eager logical operations are valid only for pure, total operands.
+// Reject calls, including calls in skipped branches, before publishing IR.
+fn ir_unsupported(entry: ExprNode) -> IrValue {
+    diag_range(entry.start,entry.end);
+    fail("scalar IR requires a pure i64 expression");
+    return IrValue.Temporary(0);
+}
+
+// Nabla evaluates arguments left to right. Each definition is therefore
+// emitted after both operands, even for a deeply nested expression.
+fn ir_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64) -> IrValue {
+    if (depth > MaxExprDepth) { fail("expression nesting limit"); }
+    return match scalar_op(tree,id) {
+        ScalarOp.Immediate(value) => ir_constant(builder,value),
+        ScalarOp.Input(arg) => IrValue.Parameter(IrSpan(arg.start,arg.end)),
+        ScalarOp.Group(inner) => ir_expression(builder,tree,inner,depth + 1),
+        ScalarOp.Not(operand) => ir_not(builder,ir_expression(builder,tree,operand,depth + 1)),
+        ScalarOp.Binary(binary) => ir_binary(builder,binary.op,
+            ir_expression(builder,tree,binary.left,depth + 1),
+            ir_expression(builder,tree,binary.right,depth + 1)),
+        ScalarOp.Dynamic => ir_unsupported(read_node(tree,id))
+    };
+}
+
+fn ir_function(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
+    let symbols = state.symbols;
+    let tree = state.tree;
+    if (!starts(":=")) { fail("scalar IR requires an expression body"); }
+    advance(2);
+    begin_body(symbols,0);
+    reset_tree(symbols,tree);
+    let root = parse(symbols,tree,1,0);
+    check_type(tree,root,0);
+    require(59);
+    ir_reset(builder);
+    let body_ir = IrBlock(builder,ir_expression(builder,tree,root,0));
+    print_ir_function(symbols,slot,body_ir);
+    return end_body(symbols);
+}

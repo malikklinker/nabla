@@ -1,0 +1,94 @@
+module ir_block;
+use operators;
+
+// Parameters retain only a spelling in the source. Temporaries are numbered
+// in definition order. Neither kind borrows a node from the expression tree.
+type IrSpan { start: i64, end: i64 }
+enum IrValue { Parameter(IrSpan), Temporary(i64) }
+type IrBinary { op: BinaryOp, left: IrValue, right: IrValue }
+enum IrInstruction { Constant(i64), Not(IrValue), Binary(IrBinary) }
+
+opaque type IrBuilder { storage: i64 }
+type IrBlock { instructions: IrBuilder, result: IrValue }
+
+// One bounded buffer per builder. An end offset of zero marks a temporary.
+// Constants use the first operand word as a signed literal instead.
+type IrOperand { number: i64, end: i64 }
+type IrRecord { code: i64, left: IrOperand, right: IrOperand }
+const IrConstant = 0;
+const IrNot = 1;
+
+fn new_ir_builder() -> IrBuilder := IrBuilder(bytes_new(size_of(i64)));
+fn ir_count(builder: IrBuilder) -> i64 := load64(builder.storage,0);
+
+fn ir_reset(builder: IrBuilder) -> i64 {
+    bytes_resize(builder.storage,size_of(i64));
+    return store64(builder.storage,0,0);
+}
+
+fn ir_address(index: i64) -> i64 := size_of(i64) + index * size_of(IrRecord);
+
+fn ir_reserve(builder: IrBuilder, code: i64) -> i64 {
+    let index = ir_count(builder);
+    let address = ir_address(index);
+    if (address > 1048576 - size_of(IrRecord)) { fail("IR arena exhausted"); }
+    bytes_resize(builder.storage,address + size_of(IrRecord));
+    store64(builder.storage,address + offset_of(IrRecord,code),code);
+    store64(builder.storage,0,index + 1);
+    return index;
+}
+
+fn ir_pack(value: IrValue) -> IrOperand {
+    return match value {
+        IrValue.Parameter(span) => IrOperand(span.start,span.end),
+        IrValue.Temporary(number) => IrOperand(number,0)
+    };
+}
+
+fn ir_store(builder: IrBuilder, index: i64, field: i64, value: IrValue) -> i64 {
+    let operand = ir_pack(value);
+    let address = ir_address(index) + field;
+    store64(builder.storage,address + offset_of(IrOperand,number),operand.number);
+    return store64(builder.storage,address + offset_of(IrOperand,end),operand.end);
+}
+
+fn ir_read(builder: IrBuilder, index: i64, field: i64) -> IrValue {
+    let address = ir_address(index) + field;
+    let number = load64(builder.storage,address + offset_of(IrOperand,number));
+    let end = load64(builder.storage,address + offset_of(IrOperand,end));
+    if (end) { return IrValue.Parameter(IrSpan(number,end)); }
+    if (number < 0 || number >= index) { fail("undefined IR temporary"); }
+    return IrValue.Temporary(number);
+}
+
+fn ir_constant(builder: IrBuilder, value: i64) -> IrValue {
+    let index = ir_reserve(builder,IrConstant);
+    store64(builder.storage,ir_address(index) + offset_of(IrRecord,left),value);
+    return IrValue.Temporary(index);
+}
+
+fn ir_not(builder: IrBuilder, value: IrValue) -> IrValue {
+    let index = ir_reserve(builder,IrNot);
+    ir_store(builder,index,offset_of(IrRecord,left),value);
+    return IrValue.Temporary(index);
+}
+
+fn ir_binary(builder: IrBuilder, op: BinaryOp, left: IrValue, right: IrValue) -> IrValue {
+    let index = ir_reserve(builder,encode_op(op));
+    ir_store(builder,index,offset_of(IrRecord,left),left);
+    ir_store(builder,index,offset_of(IrRecord,right),right);
+    return IrValue.Temporary(index);
+}
+
+fn ir_instruction(builder: IrBuilder, index: i64) -> IrInstruction {
+    if (index < 0 || index >= ir_count(builder)) { fail("invalid IR instruction"); }
+    let address = ir_address(index);
+    let code = load64(builder.storage,address + offset_of(IrRecord,code));
+    if (code == IrConstant) {
+        return IrInstruction.Constant(load64(builder.storage,address + offset_of(IrRecord,left)));
+    }
+    let left = ir_read(builder,index,offset_of(IrRecord,left));
+    if (code == IrNot) { return IrInstruction.Not(left); }
+    let right = ir_read(builder,index,offset_of(IrRecord,right));
+    return IrInstruction.Binary(IrBinary(decode_op(code),left,right));
+}

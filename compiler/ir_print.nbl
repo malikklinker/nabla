@@ -1,0 +1,70 @@
+module ir_print;
+use ir_block;
+
+fn ir_value(value: IrValue) -> i64 {
+    emit("%");
+    return match value {
+        IrValue.Parameter(arg) => source_slice(arg.start,arg.end),
+        IrValue.Temporary(number) => decimal(number)
+    };
+}
+
+fn ir_opcode(op: BinaryOp) -> i64 {
+    return match op {
+        BinaryOp.Add => emit("add"), BinaryOp.Subtract => emit("sub"),
+        BinaryOp.Multiply => emit("mul"), BinaryOp.Equal => emit("eq"),
+        BinaryOp.Different => emit("ne"), BinaryOp.Less => emit("lt"),
+        BinaryOp.LessEqual => emit("le"), BinaryOp.Greater => emit("gt"),
+        BinaryOp.GreaterEqual => emit("ge"), BinaryOp.And => emit("and"),
+        BinaryOp.Or => emit("or")
+    };
+}
+
+fn print_ir_binary(binary: IrBinary) -> i64 {
+    ir_opcode(binary.op);
+    emit(".i64 "); ir_value(binary.left); emit(", "); return ir_value(binary.right);
+}
+
+fn print_ir_constant(value: i64) -> i64 {
+    emit("const.i64 "); return decimal(value);
+}
+
+fn print_ir_not(value: IrValue) -> i64 {
+    emit("not.i64 "); return ir_value(value);
+}
+
+fn print_ir_instruction(instruction: IrInstruction) -> i64 {
+    return match instruction {
+        IrInstruction.Constant(value) => print_ir_constant(value),
+        IrInstruction.Not(value) => print_ir_not(value),
+        IrInstruction.Binary(binary) => print_ir_binary(binary)
+    };
+}
+
+fn print_ir_block(body_ir: IrBlock) -> i64 {
+    var i = 0;
+    while (i < ir_count(body_ir.instructions)) {
+        let instruction = ir_instruction(body_ir.instructions,i);
+        emit("  "); ir_value(IrValue.Temporary(i)); emit(" = ");
+        print_ir_instruction(instruction);
+        put(10);
+        i = i + 1;
+    }
+    emit("  ret "); ir_value(body_ir.result); return put(10);
+}
+
+fn print_ir_function(symbols: i64, slot: i64, body_ir: IrBlock) -> i64 {
+    emit("fn @"); source_slice(symbol_start(symbols,slot),symbol_end(symbols,slot));
+    emit("(");
+    var i = 0;
+    while (i < symbol_kind(symbols,slot)) {
+        let arg = slot + (i + 1) * size_of(SymbolEntry);
+        if (i) { emit(", "); }
+        emit("%"); source_slice(symbol_start(symbols,arg),symbol_end(symbols,arg)); emit(": i64");
+        i = i + 1;
+    }
+    emit(") -> i64 {"); put(10);
+    print_ir_block(body_ir);
+    emit("}"); put(10);
+    return 0;
+}

@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 compile_c() {
     local source=$1 output=$2
     shift 2
-    "${CC:-cc}" "$@" -std=gnu11 -O1 -Wall -Werror -Wshadow -Wno-overflow -fwrapv \
+    "${CC:-cc}" -std=gnu11 -O1 "$@" -Wall -Werror -Wshadow -Wno-overflow -fwrapv \
         -include "$root/bootstrap/runtime.h" "$source" -o "$output"
 }
 
@@ -33,20 +33,19 @@ build_from_git() {
 
 build_compiler() {
     python3 "$root/tools/modules.py" "$root/compiler/main.nbl" > "$tmp/compiler.nbl"
-    if (( from_git )); then
+    if [[ -n $seed ]]; then
+        cp -- "$seed" "$tmp/seed"
+    elif (( from_git )); then
         build_from_git >&2
     else
-        # Only the frozen compiler has to fit the Rust translator.
-        local digest=b929444635f12d2c151317eaca5c2f588d98e29ddc2a1b7aa22da0dab4ea90be
-        (cd "$root/bootstrap" && echo "$digest  previous.nbl" | sha256sum --check --status -) ||
-            { echo 'Frozen compiler source missing or changed' >&2; exit 1; }
-        rustc --edition=2021 "$root/bootstrap/seed.rs" -o "$tmp/translator"
-        "$tmp/translator" < "$root/bootstrap/previous.nbl" > "$tmp/seed.c"
-        compile_c "$tmp/seed.c" "$tmp/legacy"
-        local modern=2d8b311532ea6f896e6f66c8f8eb4692045bd56bca4fcf0a4dc50d5ef36d63a2
-        (cd "$root/bootstrap" && echo "$modern  modern.nbl" | sha256sum --check --status -) ||
-            { echo 'Modern compiler snapshot missing or changed' >&2; exit 1; }
-        "$tmp/legacy" < "$root/bootstrap/modern.nbl" > "$tmp/modern.c"
+        # The disposable reader only compiles the frozen snapshot. Require
+        # the resulting self-translation to match the historical build.
+        local digest=38b87f6233b2ca0f76e5d9bd9fa1506613853e23b7b0e42d62e1270dbae90c34
+        python3 "$root/bootstrap/seed.py" > "$tmp/reader.c"
+        compile_c "$tmp/reader.c" "$tmp/reader" -O0
+        "$tmp/reader" < "$root/bootstrap/modern.nbl" > "$tmp/modern.c"
+        (cd "$tmp" && echo "$digest  modern.c" | sha256sum --check --status -) ||
+            { echo 'Modern compiler translation mismatch' >&2; exit 1; }
         compile_c "$tmp/modern.c" "$tmp/seed"
     fi
     "$tmp/seed" < "$tmp/compiler.nbl" > "$tmp/first.c"
@@ -61,9 +60,26 @@ verify() {
     echo 'Bootstrap fixed point verified (generated C)'
 }
 
+export_kit() {
+    local kit="$tmp/kit"
+    mkdir "$kit"
+    cp "$tmp/second.c" "$kit/compiler.c"
+    cp "$tmp/compiler.nbl" "$root/bootstrap/"{runtime.h,rebuild.sh} "$kit/"
+    cp "$root/bootstrap/kit.md" "$kit/README.md"
+    python3 "$root/tools/modules.py" "$root/compiler/ir_main.nbl" > "$kit/ir.nbl"
+    mkdir -- "$1"
+    cp -- "$kit/"* "$1/"
+}
+
 translate() {
     "$1" < "$2" > "$tmp/program.c" || return 1
     compile_c "$tmp/program.c" "$tmp/program"
+}
+
+build_ir() {
+    python3 "$root/tools/modules.py" "$root/compiler/ir_main.nbl" |
+        "$1" > "$2.c"
+    compile_c "$2.c" "$2"
 }
 
 verify_previous() {
@@ -75,21 +91,26 @@ verify_previous() {
     "$tmp/migration/first" < "$tmp/compiler.nbl" > "$tmp/rebuilt.c"
     cmp "$tmp/second.c" "$tmp/rebuilt.c"
     # Run the same pass/fail expectations with the migrated compiler and
-    # its successor, independently of the current Rust translation.
+    # its successor, independently of the current snapshot reader.
     compile_c "$tmp/rebuilt.c" "$tmp/migration/second"
     (cd "$root" && tmp="$tmp/migration" && source tests/conformance.sh)
     echo "Previous-stage bootstrap verified from $revision"
 }
 
 usage() {
-    echo 'usage: ./nabla [--previous] lsp | test | bootstrap {--verify|--previous} | {check|run|emit-c} FILE | build FILE -o OUTPUT' >&2
+    echo 'usage: ./nabla [--previous|--seed PATH] lsp | test | bootstrap {--verify|--previous|--export DIR} | {check|run|emit-c|emit-ir} FILE | build FILE -o OUTPUT' >&2
     exit 2
 }
 
 from_git=0
+seed=
 if [[ ${1:-} == --previous ]]; then
     from_git=1
     shift
+elif [[ ${1:-} == --seed ]]; then
+    [[ -f ${2:-} && -x ${2:-} ]] || usage
+    seed=$(realpath -- "$2")
+    shift 2
 fi
 
 case "${1:-}" in
@@ -98,10 +119,12 @@ case "${1:-}" in
         build_compiler
         python3 "$root/tools/lsp/server.py" "$tmp/second" ;;
     bootstrap)
-        [[ $# == 2 && ( $2 == --verify || $2 == --previous ) ]] || usage
+        [[ ( $# == 2 && ( $2 == --verify || $2 == --previous ) ) ||
+           ( $# == 3 && $2 == --export ) ]] || usage
         build_compiler
         verify
-        if [[ $2 == --previous ]]; then verify_previous; fi ;;
+        if [[ $2 == --previous ]]; then verify_previous; fi
+        if [[ $2 == --export ]]; then export_kit "$3"; fi ;;
     test)
         [[ $# == 1 ]] || usage
         cd "$root"
@@ -111,6 +134,8 @@ case "${1:-}" in
         python3 -B tools/lsp/test_server.py "$tmp/second"
         source tests/conformance.sh
         source tests/numeric/check.sh
+        source tests/ir/check.sh
+        source tests/ir/design/check.sh
         source tests/generics/check.sh
         source tests/native/check.sh
         source tests/storage/check.sh
@@ -127,6 +152,12 @@ case "${1:-}" in
         source tests/comptime/check.sh
         source tests/errors/check.sh
         bash tests/check.sh ;;
+    emit-ir)
+        [[ $# == 2 ]] || usage
+        build_compiler
+        build_ir "$tmp/second" "$tmp/ir"
+        python3 "$root/tools/modules.py" --check "$tmp/ir" "$2" > "$tmp/program.ir"
+        cat "$tmp/program.ir" ;;
     run|check|emit-c|build)
         if [[ $1 == build ]]; then
             [[ $# == 4 && $3 == -o ]] || usage
