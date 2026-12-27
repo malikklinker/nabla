@@ -36,7 +36,7 @@ Check the printed adapter identity. Drivers and paths vary by host. Missing
 adapter, shader or pipeline validation errors, bad readback or unexpected
 control results fail the check. The script has no arithmetic fallback.
 
-## Measured
+## Initial wgpu-native measurements
 
 Base `cdbf9c83829bf1071974d849b747980a9ba2d573`, Debian 13 x86-64,
 Python 3.12.14, g++ 14.2.0, [wgpu-py 0.31.1](https://pypi.org/project/wgpu/0.31.1/)
@@ -69,6 +69,58 @@ and lengths covering 0 through 16. The control sign-extends just the low
 64 bits after each addition. Every control result must match independent
 signed reduction modulo 2^64, and at least one must disagree with the exact
 sum. A final zero can hide an overflowing prefix.
+
+## Independent execution with Dawn and Tint
+
+Dawn and wgpu-native agreed on every output word, including tags, with the
+same SwiftShader Vulkan driver. This changes the WGSL frontend while keeping
+the software adapter fixed. The two executions share the driver and fixtures.
+
+From the repository root, use the Python and C++ prerequisites above plus
+Node and npm. This path needs no Python wgpu package. The optional
+[Dawn Node binding](https://dawn.googlesource.com/dawn/+/refs/heads/main/src/dawn/node/)
+ships a native binary. Install it in a fresh directory outside the checkout.
+
+```sh
+prefix=$(mktemp -d)
+npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund webgpu@0.6.2
+check=docs/research/wgsl-exact-dot/check.py
+# Use your own Vulkan ICD path, or omit VK_DRIVER_FILES for normal discovery.
+VK_DRIVER_FILES=/usr/lib/chromium/vk_swiftshader_icd.json \
+  python3 "$check" --dawn "$prefix/node_modules/webgpu"
+```
+
+On Debian 13 x86-64 at base `67f8e87b85ac8c1b58ea6dde3b39a9e05332d8ea`,
+with Python 3.12.14, g++ 14.2.0, Node v24.22.3 and Chromium 156.0.8078.79,
+Dawn reported Google SwiftShader (`swiftshader-device-subzero-`, driver
+5.0.0, fallback adapter). The [v0.6.2 package source](https://github.com/dawn-gpu/node-webgpu/tree/v0.6.2/third_party)
+pins Dawn at `77f9a9aa5f7180958480de17680c61a84c006842`. The run trusts the
+published package. The Linux x64 `dist/linux-x64/dawn.node` SHA-256 was
+`ab18a659f8325e874ea45c80347b64336d7f748601102753d2bc669fdecfd710`.
+
+[The Node runner](dawn.mjs) requests Vulkan and enables Dawn's
+[`dump_shaders` option](https://github.com/dawn-gpu/node-webgpu/tree/v0.6.2#usage).
+The check requires the original WGSL bytes in the dump and two SPIR-V
+generator markers naming Google Tint Compiler. This diagnostic format is
+specific to the tested build. Each pipeline specializes `narrow_control`
+(0 then 1), dispatches 1,114 workgroups and copies its result to a fresh
+staging buffer. Only mapped bytes go back to Python for comparison.
+No decimal results or expected answers pass through JavaScript.
+
+The [native wgpu path](https://github.com/gfx-rs/wgpu#tracking-the-webgpu-and-wgsl-draft-specifications)
+uses Naga. For comparison, run the first section's Vulkan command with
+wgpu-py 0.31.1 and wgpu-native 27.0.4.0, omitting `--dawn`. Both that run
+and the OpenGL llvmpipe run matched Dawn byte for byte. Each path checks
+all signed 96-bit results and tags before reporting success.
+
+| Bytes hashed | SHA-256 | Differences from exact |
+| --- | --- | ---: |
+| Packed input | `3aedf0b23b5b14babb368b1b6e82b582d5ab25bd228bfcd7288bae8369e4e857` | — |
+| Exact readback | `bbba7f66cbc157a179bf0f6cf513205e5d5de43a633820897328ce536aa89f8e` | 0 / 1114 |
+| Narrow readback | `ff862515f2f94e97c1bbe73a4d7ceaee6e6d94aa6584e7cd980c172a211fa5dd` | 45 / 1114 |
+
+All narrow results matched signed reduction modulo 2^64. These hashes
+identify this sample. The per-case checks remain the acceptance criterion.
 
 ## Arithmetic argument
 
@@ -104,7 +156,6 @@ of 16 raw words with nonzero padding). Binding 1 is separate, with one
 detects unwritten zeros. No invocation shares writable data. These sizes
 and counts are preconditions, not an interface for untrusted buffers.
 
-**Open question.** A narrower domain could simplify arithmetic but would
-exclude valid inputs such as the two-term example. Before considering
-lowering or a runtime, repeat the unchanged fixtures with an independent
-WGSL implementation and compare readbacks, especially across carry chains.
+**Next experiment.** Repeat both paths with the same fixtures on a physical
+Vulkan GPU. Record the adapter and driver, then compare the tagged
+readbacks, especially across carry chains and cancellation.

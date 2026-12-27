@@ -1,15 +1,12 @@
 """Standalone differential test for dot.wgsl. Run from the repository root."""
+import argparse
+import hashlib
 import os
 from pathlib import Path
 import random
 import struct
 import subprocess
 import tempfile
-
-import wgpu
-from wgpu.backends import wgpu_native
-from wgpu.utils import get_default_device
-from wgpu.utils.compute import compute_with_buffers
 
 HERE = Path(__file__).resolve().parent
 MIN = -(1 << 31)
@@ -62,13 +59,41 @@ def pack(a, b):
                        *b, *([1] * (16 - len(b))))
 
 
-def run(cases, answers, narrow):
-    data = b"".join(pack(a, b) for a, b in cases)
+def run_wgpu(data, count):
+    import wgpu
+    from wgpu.backends import wgpu_native
+    from wgpu.utils import get_default_device
+    from wgpu.utils.compute import compute_with_buffers
+
+    print("wgpu", wgpu.__version__, "wgpu-native", wgpu_native.lib_version_info)
+    print(get_default_device().adapter.info)
     shader = (HERE / "dot.wgsl").read_text()
-    output = compute_with_buffers(
-        {0: data}, {1: 16 * len(cases)}, shader,
-        constants={"narrow_control": int(narrow)}, n=len(cases),
-    )[1]
+    for narrow in (0, 1):
+        yield compute_with_buffers(
+            {0: data}, {1: 16 * count}, shader,
+            constants={"narrow_control": narrow}, n=count,
+        )[1]
+
+
+def run_dawn(data, count, package):
+    # Keep mapped bytes separate from Dawn's diagnostic text on stdout.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "readbacks.bin"
+        result = subprocess.run(["node", HERE / "dawn.mjs", package, path],
+                                input=data, stdout=subprocess.PIPE, check=True)
+        output = path.read_bytes()
+    if (HERE / "dot.wgsl").read_bytes() not in result.stdout:
+        raise AssertionError("missing unchanged WGSL in Dawn dump")
+    if result.stdout.count(b"; Generator: Google Tint Compiler;") != 2:
+        raise AssertionError("expected two Tint SPIR-V dumps")
+    print("Dawn dumped the original WGSL and two Tint SPIR-V modules")
+    size = 16 * count
+    if len(output) != 2 * size:
+        raise AssertionError(f"expected {2 * size} bytes, got {len(output)}")
+    return output[:size], output[size:]
+
+
+def compare(cases, answers, narrow, output):
     mismatches = 0
     for k, ((raw, tag), exact) in enumerate(zip(
             struct.iter_unpack("<12sI", output), answers, strict=True)):
@@ -80,13 +105,20 @@ def run(cases, answers, narrow):
     if narrow and not mismatches:
         raise AssertionError("signed 64-bit control did not expose a mismatch")
     print(f"{'signed 64-bit control' if narrow else 'exact'}: "
-          f"{mismatches}/{len(cases)} differ from C++ and Python")
+          f"{mismatches}/{len(cases)} differ from C++ and Python, "
+          f"readback sha256 {hashlib.sha256(output).hexdigest()}")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dawn", type=Path, metavar="PACKAGE",
+                        help="use the installed webgpu package directory with Node")
+    args = parser.parse_args()
     cases = list(fixtures())
     answers = reference(cases)
-    print("wgpu", wgpu.__version__, "wgpu-native", wgpu_native.lib_version_info)
-    print(get_default_device().adapter.info)
-    run(cases, answers, narrow=False)
-    run(cases, answers, narrow=True)
+    data = b"".join(pack(a, b) for a, b in cases)
+    print("input sha256", hashlib.sha256(data).hexdigest(), flush=True)
+    outputs = (run_dawn(data, len(cases), args.dawn) if args.dawn
+               else run_wgpu(data, len(cases)))
+    for narrow, output in zip((False, True), outputs, strict=True):
+        compare(cases, answers, narrow, output)
