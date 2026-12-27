@@ -20,6 +20,12 @@ for compiler in "$tmp/first" "$tmp/second"; do
     "$tmp/program" < "$tmp/literals.in"
     cp "$tmp/program.c" "$compiler.literals.c"
 
+    translate "$compiler" tests/storage/format.nbl
+    NABLA_REPORT_SPANS=1 "$tmp/program" > "$tmp/format.out" 2> "$tmp/format.err"
+    printf '%s' '0/*@0:10*/-9223372036854775808/*@-9223372036854775808:9223372036854775807*/9223372036854775807' |
+        cmp - "$tmp/format.out"
+    printf 'span -9223372036854775808 9223372036854775807\nspan 0 10\n' | cmp - "$tmp/format.err"
+
     translate "$compiler" tests/storage/buffers.nbl
     "$tmp/program" < /dev/null > "$tmp/storage.out" 2> "$tmp/storage.err"
     diff -u /dev/null "$tmp/storage.out"

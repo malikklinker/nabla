@@ -396,12 +396,31 @@ I n_seek(I offset) {
     return 0;
 }
 
+// Prepend at most 20 bytes, including the sign. Take the magnitude in
+// unsigned arithmetic so the minimum signed value is representable.
+static char *prepend_decimal(char *end, I value) {
+    uint64_t magnitude = (uint64_t)value;
+    if (value < 0) magnitude = -magnitude;
+    do {
+        *--end = '0' + magnitude % 10;
+        magnitude /= 10;
+    } while (magnitude);
+    if (value < 0) *--end = '-';
+    return end;
+}
+
 // The LSP reads the optional side channel, never generated C or string literals.
 I n_span(I start, I end) {
     char annotation[64];
-    int count = snprintf(annotation, sizeof annotation, "/*@%lld:%lld*/", start, end);
-    if (count < 0 || (size_t)count >= sizeof annotation) exit(74);
-    output_bytes(annotation, (size_t)count);
+    char *limit = annotation + sizeof annotation;
+    char *p = limit - 2;
+    memcpy(p, "*/", 2);
+    p = prepend_decimal(p, end);
+    *--p = ':';
+    p = prepend_decimal(p, start);
+    p -= 3;
+    memcpy(p, "/*@", 3);
+    output_bytes(p, (size_t)(limit - p));
     if (getenv("NABLA_REPORT_SPANS"))
         fprintf(stderr, "span %lld %lld\n", start, end);
     return 0;
@@ -418,9 +437,9 @@ I n_source_slice(I start, I end) {
 
 I n_decimal(I value) {
     char number[32];
-    int count = snprintf(number, sizeof number, "%lld", value);
-    if (count < 0 || (size_t)count >= sizeof number) exit(74);
-    output_bytes(number, (size_t)count);
+    char *end = number + sizeof number;
+    char *p = prepend_decimal(end, value);
+    output_bytes(p, (size_t)(end - p));
     return 0;
 }
 
