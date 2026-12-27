@@ -68,6 +68,8 @@ mlir-opt "$dir/blocked.mlir" --convert-scf-to-cf --convert-to-llvm \
 python3 "$dir/check.py"
 mlir-opt "$dir/trace.mlir" -o /dev/null
 python3 "$dir/boundaries.py"
+python3 "$dir/pairs.py"
+python3 "$dir/inspect_indices.py"
 ```
 
 **Measured.** On Debian 13 x86-64, [LLVM 19.1.7](../mlir/README.md),
@@ -142,6 +144,68 @@ schedules. These samples depend on the harness and one CPU toolchain.
 They establish neither a general proof nor a performance result. No
 optimization pass runs here.
 
-**Next test.** Trace the pair indices and omit two cancelling terms
-within one block. Check that the boundary sums agree while the index
-sequence exposes the omission.
+## Can matching block sums hide missing or mismatched pairs?
+
+**Measured.** Yes. Let m = −2^31 and use these eight elements per side.
+
+```text
+a = [3,  3, 2, 1, m, m, m, m]
+b = [5, -5, 4, 8, m, m, m, m]
+```
+
+The products start with 15, −15, 8 and 8. Each remaining product is
+2^62. All five controls below verified, lowered and ran on the same
+LLVM 19.1.7 CPU toolchain. Each produced **(4, 16), (8, 2^64 + 16)**
+and returned **18446744073709551632**. All indices stayed in bounds.
+
+| Change to the blocked kernel | Observed (a index, b index) |
+| --- | --- |
+| Start at max(base, 2) | First block contains only (2, 2), (3, 3) |
+| Clamp both indices to min(i, 4) | Second block repeats (4, 4) four times |
+| Clamp only a | Second block visits (4, 4), (4, 5), (4, 6), (4, 7) |
+| Clamp only b | Second block visits (4, 4), (5, 4), (6, 4), (7, 4) |
+| Use i xor 1 on both sides | Diagonal pairs in order 1, 0, 3, 2, 5, 4, 7, 6 |
+
+[pairs.py](pairs.py) instruments the full-length module **after** each
+mutation. It copies the SSA index operand from each `memref.load` into a
+probe immediately after that load. Tags 17 and 18 identify a and b in
+the existing record format. Recording the loop counter alone would miss
+the last four controls.
+
+For this schedule, expect (i, i) in increasing order starting at zero.
+Interleave S(k) after each serial pair and after each completed block
+in the blocked run, including a short tail. Check the entire event
+sequence, including each endpoint and each function's separate return.
+At N = 0 only the two zero returns occur. Python and the unchanged C++
+pilot independently compute every prefix. The 22 original cases plus
+the witness matched at 190 pairs per kernel, 55 block ends and all
+returns. Each control had to differ from the scheduled trace and match
+its predicted indices with every value record unchanged.
+
+**Inferred.** The first four controls violate pair coverage. The last
+preserves all eight disjoint contributions exactly once. It violates
+this particular order but is valid for a private, exact reduction with
+only the final sum observable under the preconditions above. Other
+schedules need their own comparison rule.
+
+### Inspecting the indices without execution
+
+[inspect_indices.py](inspect_indices.py) verifies the uninstrumented
+N = 8 kernels with `mlir-opt` and prints the submitted MLIR and diffs
+for manual inspection. Follow the two `scf.for` bounds and both load
+operands. In the original, the outer step is four, the inner step is
+one, and `arith.minui` clips the exclusive end to N. The two unconditional
+loads use the same inner index directly. The interval argument above
+therefore establishes ordered load coverage for this shape for every
+allowed extent, independent of input values. The diffs show exactly
+which lower bound or operand breaks that reasoning.
+
+This inspection relies on the straight-line body and known bounds.
+The script displays the differences and leaves the argument to the
+reader. The dynamic probes observe MLIR load operands on specific runs.
+They give no formal guarantee about lowering, physical memory accesses
+or how the loaded values reach the product.
+
+**Next test.** Keep both loads and indices intact but feed the wrong
+value to a sign extension. Find an input that also hides this error
+from the sum checks, then inspect the data flow into the multiply.
