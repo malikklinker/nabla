@@ -2,7 +2,6 @@
 
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -157,6 +156,8 @@ def localize(span, parts):
 
 def compile_root(path, frontend, allow_library):
     """Render diagnostics against the original, unmasked source snapshots."""
+    import subprocess
+
     import diagnostics
 
     parts = []
