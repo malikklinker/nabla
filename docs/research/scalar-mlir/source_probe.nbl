@@ -1,0 +1,124 @@
+use ir;
+use diamond;
+
+// Consume the expression and resolve its spans before reusing either arena.
+fn scalar_operand(state: CompilerState, builder: IrBuilder) -> IrValue {
+    reset_tree(state.symbols,state.tree);
+    let root = parse(state.symbols,state.tree,1,0);
+    check_type(state.tree,root,0);
+    ir_reset(builder);
+    return ir_expression(builder,state.tree,root,0);
+}
+
+fn unsupported_operand() -> Value {
+    fail("expected parameter or one negation");
+    return Value.X;
+}
+
+fn parameter(span: IrSpan) -> Value {
+    if (span.end == span.start + 1) {
+        if (source_byte(span.start) == 120) { return Value.X; }
+        if (source_byte(span.start) == 121) { return Value.Y; }
+    }
+    return unsupported_operand();
+}
+
+fn direct(value: IrValue) -> Value {
+    return match value {
+        IrValue.Parameter(span) => parameter(span),
+        IrValue.Temporary(id) => unsupported_operand()
+    };
+}
+
+// Each block has one implicit not. Forward a bare parameter past that
+// unused definition, or pass the local result of the single lowered not.
+fn operand(state: CompilerState, builder: IrBuilder, local: Value) -> Arm {
+    let result = scalar_operand(state,builder);
+    if (!ir_count(builder)) {
+        let arg = direct(result);
+        return Arm(arg,arg);
+    }
+    let single = match result {
+        IrValue.Parameter(span) => 0,
+        IrValue.Temporary(id) => id == 0 && ir_count(builder) == 1
+    };
+    if (!single) { fail("expected parameter or one negation"); }
+    let arg = match ir_instruction(builder,0) {
+        IrInstruction.Not(value) => direct(value),
+        IrInstruction.Constant(n) => unsupported_operand(),
+        IrInstruction.Binary(pair) => unsupported_operand()
+    };
+    return Arm(arg,local);
+}
+
+// Match only the four existing unstaged writes. No calls in scalar operands.
+fn fixed_write(byte: i64) -> i64 {
+    if (!starts("emit(")) { fail("expected emit"); }
+    advance(5);
+    let start = cursor();
+    text_arg();
+    if (cursor() != start + 3 || source_byte(start + 1) != byte) {
+        fail("wrong fixed write");
+    }
+    skip();
+    require(41);
+    return require(59);
+}
+
+fn assignment(state: CompilerState, builder: IrBuilder, local: Value) -> Arm {
+    if (!starts("result = ")) { fail("expected result assignment"); }
+    advance(9);
+    let arm = operand(state,builder,local);
+    require(59);
+    return arm;
+}
+
+// Fixed shell of tests/ir/diamond/native_effects.nbl's choose. Only x and y
+// are in scope for the expressions. An unassigned else forwards the initializer.
+fn read_choice() -> Invalid!CheckedDiamond {
+    let state = new_compiler();
+    let builder = new_ir_builder();
+    if (!starts("fn choose(x: i64, y: i64) -> i64 {")) { fail("expected choose"); }
+    advance(10); // fn choose(
+    bind_name(state.symbols,254);
+    advance(7);  // : i64, and space
+    bind_name(state.symbols,254);
+    advance(15); // : i64) -> i64 {
+    begin_body(state.symbols,0);
+    fixed_write(69);
+    if (!starts("var result = ")) { fail("expected result initializer"); }
+    advance(13);
+    let initializer = scalar_operand(state,builder);
+    if (ir_count(builder)) { fail("expected parameter initializer"); }
+    let initial = direct(initializer);
+    require(59);
+    if (!starts("if (")) { fail("expected if"); }
+    advance(4);
+    let entry = operand(state,builder,Value.Entry);
+    require(41);
+    require(123);
+    fixed_write(76);
+    let left = assignment(state,builder,Value.Left);
+    require(125);
+    if (!starts("else {")) { fail("expected else"); }
+    advance(6);
+    fixed_write(82);
+    var right = Arm(initial,initial);
+    if (at(0) != 125) { right = assignment(state,builder,Value.Right); }
+    require(125);
+    fixed_write(74);
+    if (!starts("return result;")) { fail("expected joined return"); }
+    advance(14);
+    require(125);
+    if (at(0) >= 0) { fail("unexpected trailing input"); }
+    end_body(state.symbols);
+    return try verify(Diamond(entry.operand,entry.outgoing,left,right,Value.Argument,Value.Argument));
+}
+
+fn experiment() -> Invalid!i64 {
+    let checked = try read_choice();
+    emit("func.func private @putchar(i32) -> i32"); put(10);
+    return emit_diamond(checked,0,1);
+}
+
+fn main() -> i64 := match experiment() { Ok(status) => status, Err(reason) => 2 };

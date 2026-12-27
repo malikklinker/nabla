@@ -195,3 +195,62 @@ graphs and establish no general equivalence or backend choice. The probe
 could drift from the fixture constructors. A next check could change just
 the emitted return from the argument to the join result with both edges
 held fixed.
+
+## Can source supply the condition and both edges?
+
+**Measured.** Yes for the existing [choose function](../../../tests/ir/diamond/native_effects.nbl)
+and three source variations. Run from the root with the optional tools above.
+Tested at base `71666c891940500ebfeddf5827628926bb58a987` on x86-64 Linux
+with Debian LLVM 19.1.7, GCC 14.2.0 and Python 3.12.14.
+
+```sh
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+python3 -B docs/research/scalar-mlir/source.py
+```
+
+The [statement reader](../../../compiler/statements.nbl) emits C as it
+parses. There is no saved conditional to inspect. Running `./nabla emit-ir`
+on `choose` alone gave E120 and empty stdout because scalar IR requires an
+expression body. The optional [probe](source_probe.nbl) recognizes just
+this function's fixed statement sequence, including the exact E, L, R and
+J writes and the joined return. It checks through end of input before
+publishing MLIR.
+
+For the initializer, condition and assignments the probe calls the real
+[parser and type checker](../../../compiler/expressions.nbl) and
+[scalar lowerer](../../../compiler/ir.nbl). Only x and y are bound. The
+initializer must be a parameter. The other expressions may also negate
+one parameter. Grouping survives parsing and disappears during lowering.
+Before reusing the builder, the probe resolves parameter spans by value
+and maps temporary zero from a single `Not` to the block's local result.
+An unassigned right arm forwards the initializer. The existing diamond
+shape still defines one negation per block. Unused negations are harmless
+here because they are pure and total.
+
+| Source case | Condition tested against zero | Left passes | Right passes |
+| --- | --- | --- | --- |
+| Original | `%y` | `%y` | `%x` |
+| Invert only the condition | `%entry` (!y) | `%y` | `%x` |
+| Initialize with y, branch on x, assign !(y) on the left | `%x` | `%left` (!y) | `%y` |
+| Add only a right assignment of !x | `%y` | `%y` | `%right` (!x) |
+
+The [harness](source.py) gives the same function text to the probe and
+the native compiler, appending a caller only for native execution. Both
+generations emitted identical MLIR through the existing checked emitter.
+All 4 × 64 observations per generation matched native execution, stock
+MLIR JIT and independent Python formulas for the exact trace, signed i64
+return and LF. The inputs include both signed extrema.
+
+- At (0, 0), inverting the condition changed `ERJ0` to `ELJ0`. Only the
+  selected write distinguished the two sources.
+- At (4294967296, 0), adding the right assignment changed `ERJ4294967296`
+  to `ERJ0`. The trace and low byte stayed equal.
+
+**Limits.** Every graph above passes the same dominance checks. A wrong
+but available operand can pass them too. Source correspondence relies on
+the fixed recognizer, shared frontend and differential observations. The
+trace flag assumes successful unstaged writes. Changing R to L would make
+that flag misrepresent the source. The probe rejected that edit, a binary
+condition and a skipped call before emission. This needs no new executable
+graph or production backend. A next experiment could test a condition that
+reads the initialized local, which this probe deliberately leaves unbound.
