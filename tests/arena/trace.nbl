@@ -91,6 +91,12 @@ fn trace() -> ArenaError!i64 {
     if (try slice_read(fresh, 0) != 65) { return 64; }
     let stale = match slice_copy(other, head) { Ok(v) => 0, Err(e) => error_number(e) };
     if (stale != error_number(ArenaError.Stale)) { return 65; }
+    // The stale source takes precedence over the short destination.
+    let both = match slice_copy(small, head) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (both != error_number(ArenaError.Stale)) { return 66; }
+    let empty = try subslice(other, 8, 0);
+    let zero = match slice_copy(head, empty) { Ok(v) => 0, Err(e) => error_number(e) };
+    if (zero != error_number(ArenaError.Stale)) { return 67; }
     return 0;
 }
 

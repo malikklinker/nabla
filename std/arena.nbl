@@ -95,7 +95,15 @@ fn slice_copy(dest: ByteSlice, src: ByteSlice) -> ArenaError!i64 {
     let source = src.owner.storage;
     let target = dest.owner.storage;
     let backward = source == target && from < to && to < from + src.length;
+    // Unaligned words are valid. Count bytes from the safe end so a
+    // backward copy leaves its last few bytes at the start of the range.
     var i = 0;
+    while (src.length - i >= 8) {
+        var index = i;
+        if (backward) { index = src.length - i - 8; }
+        store64(target, 8 + to + index, load64(source, 8 + from + index));
+        i = i + 8;
+    }
     while (i < src.length) {
         var index = i;
         if (backward) { index = src.length - i - 1; }
