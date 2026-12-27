@@ -17,18 +17,25 @@ digest=38b87f6233b2ca0f76e5d9bd9fa1506613853e23b7b0e42d62e1270dbae90c34
 compile modern
 python3 tools/modules.py compiler/main.nbl | "$work/modern" > "$work/first.c"
 compile first
-if [[ ${2:-} == frozen ]]; then
+if [[ ${2:-} == frozen || ${2:-} == diamond ]]; then
+    if [[ $2 == diamond ]]; then
+        programs=(diamond_probe effects native_effects)
+        mismatch='expected `CheckedDiamond`, found `Diamond`'
+    else
+        programs=(frozen native)
+        mismatch='expected `CheckedSnapshot`, found `Snapshot`'
+    fi
     python3 tools/modules.py compiler/main.nbl | "$work/first" > "$work/second.c"
     compile second
     for generation in first second; do
         compiler="$work/$generation"
         if python3 tools/modules.py --check "$compiler" "$work/unchecked.nbl" 2>"$work/error"; then
-            echo "Accepted an unchecked snapshot" >&2
+            echo "Accepted unchecked input" >&2
             exit 1
         fi
-        grep -Fq 'error[E020]: type mismatch: expected `CheckedSnapshot`, found `Snapshot`' "$work/error" ||
+        grep -Fq "error[E020]: type mismatch: $mismatch" "$work/error" ||
             { cat "$work/error" >&2; exit 1; }
-        for name in frozen native; do
+        for name in "${programs[@]}"; do
             python3 tools/modules.py --compile "$compiler" "$work/$name.nbl" > "$compiler.$name.c"
             compile "$generation.$name"
         done

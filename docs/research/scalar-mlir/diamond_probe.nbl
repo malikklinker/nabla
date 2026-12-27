@@ -1,0 +1,42 @@
+use diamond;
+use execute;
+use native;
+
+fn observe(joined: CheckedDiamond, forwarded: CheckedDiamond, x: i64, y: i64) -> i64 {
+    decimal(execute(joined,x,y)); put(10);
+    decimal(native_join(x,y)); put(10);
+    decimal(execute(forwarded,x,y)); put(10);
+    decimal(native_argument(x,y)); return put(10);
+}
+
+fn experiment() -> Invalid!i64 {
+    // Same shapes as tests/ir/diamond/paths.nbl.
+    let a = Value.Argument;
+    let joined = try verify(Diamond(Value.X,Value.Y,Arm(Value.Entry,Value.Left),
+                                    Arm(Value.X,Value.Right),a,Value.Join));
+    let left = Arm(Value.Entry,Value.Y);
+    let right = Arm(Value.X,Value.X);
+    let forwarded = try verify(Diamond(Value.X,Value.Y,left,right,a,a));
+    if (starts("pure")) {
+        observe(joined,forwarded,0,0);
+        observe(joined,forwarded,0,0-7);
+        observe(joined,forwarded,256,0);
+        observe(joined,forwarded,256,0-7);
+        observe(joined,forwarded,0-3,9);
+        observe(joined,forwarded,0-9223372036854775807-1,0);
+        observe(joined,forwarded,0,9223372036854775807);
+        return 0;
+    }
+
+    // Same two checked graphs as tests/ir/diamond/effects.nbl.
+    let good = try verify(Diamond(Value.Y,Value.Y,left,right,a,a));
+    let inverted = try verify(Diamond(Value.Y,Value.Entry,left,right,a,a));
+    emit("func.func private @putchar(i32) -> i32"); put(10);
+    emit_diamond(joined,0,0);
+    emit_diamond(forwarded,1,0);
+    emit_diamond(good,2,1);
+    emit_diamond(inverted,3,1);
+    return 0;
+}
+
+fn main() -> i64 := match experiment() { Ok(status) => status, Err(reason) => 1 };

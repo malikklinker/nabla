@@ -337,7 +337,9 @@ arm bytes or moving J before the arm also fails.
 These fixed writes belong to the experiment. The verifier still checks only
 value availability. This assumes the same compiler and runtime for both
 executions and covers neither IO failure nor translation to a backend.
-See also the [MLIR short-circuit control](mlir-control-flow/README.md).
+The optional [checked diamond JIT](scalar-mlir/README.md#can-a-checked-diamond-supply-mlir-successor-operands)
+emits these fixture graphs directly and changes one outgoing operand after
+emission. See also the [handwritten MLIR short-circuit control](mlir-control-flow/README.md).
 
 ### References
 

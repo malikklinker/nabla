@@ -137,3 +137,61 @@ results show sensitivity to operand order. Structural acceptance alone
 cannot detect a wrong translation. No general equivalence, effect handling
 or backend choice follows. A next independent control could change only a
 valid return reference while leaving every instruction intact.
+
+## Can a checked diamond supply MLIR successor operands?
+
+**Measured.** Yes for the [fixed diamonds](../checked-ir.md#diamond-execution-experiment)
+on x86-64 Linux with MLIR 19.1.7, GCC 14.2 and Python 3.12. Run from the root
+with the same optional tools as above.
+
+```sh
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+python3 -B docs/research/scalar-mlir/diamond.py
+```
+
+The [probe](diamond_probe.nbl) constructs the shapes from
+[paths.nbl](../../../tests/ir/diamond/paths.nbl) and
+[effects.nbl](../../../tests/ir/diamond/effects.nbl) by hand and passes each
+through the existing [verifier](../../../tests/ir/diamond/verify.nbl).
+The [emitter](diamond.nbl) accepts only `CheckedDiamond`. Both compiler
+generations rejected [raw input](diamond_unchecked.nbl) with E020.
+There is no source-to-diamond lowering here.
+
+Each of the four blocks defines one logical negation using comparison with
+zero and zero extension. Entry compares the indicated condition with zero
+for `cf.cond_br`. Nonzero selects left. Each arm's `cf.br` passes its own
+outgoing reference to the join's i64 argument. The return can read that
+argument or the join result. See the [stock control-flow operations](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/include/mlir/Dialect/ControlFlow/IR/ControlFlowOps.td).
+
+The [harness](diamond.py) requires identical emitted functions across
+generations. Each run adds a caller, verifies and lowers with `mlir-opt`
+and executes with `mlir-cpu-runner`. The JIT uses libc `putchar` for the
+fixed successful unstaged writes and [report](report.c) for the signed i64
+return and LF. Comparison preserves every byte including line endings.
+
+| Function | Expected observation | Rows per generation |
+| --- | --- | ---: |
+| d0, local results | 1 iff exactly one input is zero | 7 |
+| d1, forwarded parameters | y if nonzero, otherwise x | 7 |
+| d2, traced | ELJ then y if y is nonzero, otherwise ERJ then x | 5 |
+
+All 19 matched checked execution, native conditionals and independent
+Python expectations, including both signed extrema on the pure path.
+The traced rows use the existing [native program](../../../tests/ir/diamond/native_effects.nbl)
+and checked effects program unchanged.
+
+**Controls.** Both changes passed MLIR verification and ran on both generations.
+
+- d3 uses the checked fixture's inverted condition `!y`. At (0, 0) and
+  (−7, −7), ERJ0 became ELJ0 and ELJ-7 became ERJ-7. Only the bytes
+  distinguish these paths. The checked executor gave the same two changes.
+- After emission, changing only d2's left edge from `%y` to `%x` at
+  (0, 4294967296) changed ELJ4294967296 to ELJ0. The trace and low byte
+  stayed equal. The original checked graph cannot detect that edit.
+
+**Limits.** These observations rely on the fixture verifier, shared frontend,
+host tools, libc and JIT. They cover neither IO failure nor arbitrary
+graphs and establish no general equivalence or backend choice. The probe
+could drift from the fixture constructors. A next check could change just
+the emitted return from the argument to the join result with both edges
+held fixed.
