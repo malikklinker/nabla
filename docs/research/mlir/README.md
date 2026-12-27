@@ -3,10 +3,11 @@
 **Measured.** Yes on x86-64 Linux with Debian `mlir-19-tools` 1:19.1.7-3+b1
 ([LLVM 19.1.7](https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.7),
 upstream commit `cd708029e0b2869e80abe31ddb175f7c35361f90`).
-This [experiment](../../design.md#later-mlir-experiment) starts after the
-[pilot](../../../SPEC.md) has validated both inputs and established equal
-lengths. It assumes two readable, stable buffers. Parsing, error precedence
-and decimal output stay with [dot.cpp](../../../dot.cpp).
+The [fixed-length experiment](../../design.md#later-mlir-experiment) assumes
+the [pilot](../../../SPEC.md) has already validated both inputs and established
+equal lengths. The [dynamic experiment](#dynamic-lengths) checks the lengths
+itself. Both assume readable, stable buffers. [dot.cpp](../../../dot.cpp)
+still owns parsing, diagnostics and decimal output.
 
 ## Why widen?
 
@@ -25,8 +26,9 @@ sum fails on just two pairs of −2147483648.
 
 ## Reproduce
 
-Use Python 3.10+ and the matching tools on PATH. These Bash commands
-assume the repository root and Debian's package layout.
+Use Python 3.10+, the matching MLIR tools on PATH and the pilot's C++17
+compiler with signed `__int128` (default `g++`, or set `CXX`). Run from the
+repository root. These optional checks assume Debian's package layout.
 
 ```sh
 export PATH="/usr/lib/llvm-19/bin:$PATH"
@@ -34,8 +36,13 @@ mlir-opt --version
 mlir-opt docs/research/mlir/dot.mlir -o /dev/null
 mlir-opt docs/research/mlir/dot.mlir --convert-scf-to-cf --convert-to-llvm \
   --reconcile-unrealized-casts | mlir-translate --mlir-to-llvmir
+mlir-opt docs/research/mlir/dynamic.mlir -o /dev/null
+mlir-opt docs/research/mlir/dynamic.mlir --convert-scf-to-cf --convert-to-llvm \
+  --reconcile-unrealized-casts | mlir-translate --mlir-to-llvmir
 python3 docs/research/mlir/check.py
 ```
+
+## Fixed lengths
 
 1. **Verification.** `mlir-opt` accepted the fixed length 2 function. This
    checks IR structure and types. It cannot establish the numerical bound.
@@ -61,12 +68,57 @@ Other targets, floating point and Nabla compiler integration remain untested.
 On a target lacking wide integers, multiword emulation could preserve the
 domain. Restricting inputs to fit i64 would change the contract.
 
-**Proposed next test.** Try two dynamic memrefs with a guard before the
-loop. For lengths 2 and 3, check for shape mismatch and zero visits to the
-loop body. For two equal lengths, reuse the same exact comparisons.
+## Dynamic lengths
 
-### LLVM 19.1.7 sources
+Can we reject mismatched inputs before either load or multiplication?
+[dynamic.mlir](dynamic.mlir) takes two `memref<?xi32>` arguments. Each must
+be a valid rank-one, contiguous, identity-layout buffer with a nonnegative
+representable length and stable, readable i32 elements throughout the call,
+even for lengths the pilot rejects. No malformed descriptors or input text
+enter this test. In particular, only the pilot parses `1,2` and `2147483648`
+and reports invalid input before considering shape.
 
+**Inferred.** Two `memref.dim` operations supply the lengths. If either
+exceeds 16, status 2 takes precedence over mismatch (3). The loop upper bound
+is the left length only if both lengths are in range and equal, otherwise
+zero. Both loads and the widened multiply are inside that loop. This gives
+zero iterations on error and preserves the partial-sum argument on success.
+
+**Measured** on base `67f8e87b85ac8c1b58ea6dde3b39a9e05332d8ea` with the
+tools above, Python 3.12.14 and g++ 14.2.0. The translated LLVM IR selected
+the bound before branching to the body containing the two loads, sign
+extensions and i128 multiply. For each case the caller casts two independently
+sized globals to dynamic memrefs and calls the same unspecialized function.
+The harness checks the unchanged C++ pilot's exit status and both byte streams
+against Python, then compares the JIT status and full i128 sum inside MLIR.
+The runner returns −1 on disagreement, otherwise the loop visit count.
+
+| Lengths | Status | Sum in fixture | Visits |
+| --- | --- | --- | --- |
+| Equal 0–16, all 22 cases above | 0 | Exact, including 2^63 and both 16-term extrema | N |
+| 2/3, 3/2, 0/1, 1/0 | 3 | 0 | 0 |
+| 16/17, 17/16, 17/17 | 2 | 0 | 0 |
+
+The zero error sum is a placeholder. The pilot emits no stdout on error.
+The loop carries an artificial counter incremented once alongside each
+product. This measures logical body visits, with no claim about speculative
+loads or physical instruction counts. The three results serve only this
+experiment and define no backend ABI.
+
+**Mutation control.** The check replaces `%valid` with `%bounded` only in
+the loop guard. MLIR verified the change. For `[3, -2]` and `[2, 3, 7]` the
+wrong loop stays in bounds and its two products cancel. Both versions give
+status 3 and sum zero, but the mutant reports two visits instead of zero.
+The check requires this difference. Running the mutant with a longer left
+operand could read past the right buffer, so it runs only on this pair.
+
+**Proposed next test.** Run several calls with changing shapes in one JIT
+invocation, alternating valid, mismatched and empty inputs. Check that the
+sum and counter start at zero on every call.
+
+## LLVM 19.1.7 sources
+
+- [MemRef dimensions, casts and loads](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/include/mlir/Dialect/MemRef/IR/MemRefOps.td)
 - [Toy chapter 5](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/docs/Tutorials/Toy/Ch-5.md) and [LLVM IR target](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/docs/TargetLLVMIR.md)
 - [Arith operations](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/include/mlir/Dialect/Arith/IR/ArithOps.td) and [SCF loops](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/include/mlir/Dialect/SCF/IR/SCFOps.td)
 - [JIT runner entry point results](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/lib/ExecutionEngine/JitRunner.cpp)
