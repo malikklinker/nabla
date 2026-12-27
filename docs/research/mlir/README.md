@@ -40,6 +40,7 @@ mlir-opt docs/research/mlir/dynamic.mlir -o /dev/null
 mlir-opt docs/research/mlir/dynamic.mlir --convert-scf-to-cf --convert-to-llvm \
   --reconcile-unrealized-casts | mlir-translate --mlir-to-llvmir
 python3 docs/research/mlir/check.py
+python3 docs/research/mlir/sequence.py
 ```
 
 ## Fixed lengths
@@ -112,9 +113,30 @@ status 3 and sum zero, but the mutant reports two visits instead of zero.
 The check requires this difference. Running the mutant with a longer left
 operand could read past the right buffer, so it runs only on this pair.
 
-**Proposed next test.** Run several calls with changing shapes in one JIT
-invocation, alternating valid, mismatched and empty inputs. Check that the
-sum and counter start at zero on every call.
+### Repeated calls
+
+**Measured.** [sequence.py](sequence.py) checked 14 calls to one lowered
+`@dynamic_dot` in a single CPU runner invocation. It repeats inputs after
+different predecessors and changes values at fixed lengths. All statuses,
+i128 sums and logical visit counts matched, including empty inputs, exact
+cancellation, both length-16 extrema and status 2 for unequal lengths
+when either exceeds 16. Each call uses the same Python and C++ checks
+as above. The runner returns the last failing call number (one-based),
+or zero on success.
+
+Two in-memory mutations passed their isolated calls. Each joint replay
+failed and a second replay confirmed the exact wrong triple.
+
+- A sum saved by guarded loop bound survived an intervening mismatch.
+  After the maximum self-dot and a 2/3 mismatch, the minimum dot returned
+  2^35 instead of −2^66 + 2^35. Only the high bits differ.
+- A shared counter reported 16 visits on the mismatch. The guard still
+  skipped the body and the kernel returned status 3 and sum zero.
+
+**Manual check.** The stale-sum mutation passed all 361 length pairs from
+0 through 18 with every element set to −2^31. No positive loop bound
+recurred. Appending 16/16 with the right elements changed to 2^31 − 1
+exposed it on call 362. The unmodified kernel passed all 362 calls.
 
 ## LLVM 19.1.7 sources
 
