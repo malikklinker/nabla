@@ -45,7 +45,67 @@ fn exercise(src: ByteSlice, empty: ByteSlice) -> InternError!i64 {
     return 0;
 }
 
+// Every suffix ends at the host buffer boundary, including the empty one.
+fn boundaries(data: ByteSlice, words: ByteSlice) -> InternError!i64 {
+    let pool = try interner_new(19);
+    var n = 0;
+    while (n <= 17) {
+        let src = match subslice(data, 17 - n, n) { Ok(v) => v, Err(e) => data };
+        let id = try intern(pool, src);
+        let copy = try intern(pool, src);
+        if (id.index != n || copy.index != n || try intern_len(pool, id) != n) { return 13; }
+        var i = 0;
+        while (i < n) {
+            if (try intern_byte(pool, id, i) != (17 - n + i) * 15) { return 14; }
+            i = i + 1;
+        }
+        n = n + 1;
+    }
+
+    // Fill the last slot with a spelling that differs only in its tail.
+    let edited = match slice_write(data, 16, 128) { Ok(v) => 1, Err(e) => 0 };
+    if (!edited) { return 15; }
+    let other = try intern(pool, data);
+    let again = try intern(pool, data);
+    if (other.index != 18 || again.index != 18) { return 16; }
+    let undo = match slice_write(data, 16, 240) { Ok(v) => 1, Err(e) => 0 };
+    if (!undo) { return 17; }
+
+    // At the ID limit, change each byte in either word and the one-byte tail.
+    var j = 0;
+    while (j < 17) {
+        let changed = match slice_write(data, j, 255) { Ok(v) => 1, Err(e) => 0 };
+        if (!changed) { return 18; }
+        let full = match intern(pool, data) { Ok(v) => 0, Err(e) => code(e) };
+        if (full != 3 || intern_count(pool) != 19) { return 19; }
+        let restored = match slice_write(data, j, j * 15) { Ok(v) => 1, Err(e) => 0 };
+        if (!restored) { return 20; }
+        j = j + 1;
+    }
+    let original = try intern(pool, data);
+    if (original.index != 17 || try intern_byte(pool, other, 16) != 128) { return 21; }
+
+    // The directory leaves exactly 16 payload bytes.
+    let tight = try interner_new(131069);
+    let too_long = match intern(tight, data) { Ok(v) => 0, Err(e) => code(e) };
+    if (too_long != 3 || intern_count(tight) != 0) { return 22; }
+    let first = try intern(tight, words);
+    let duplicate = try intern(tight, words);
+    if (first.index != 0 || duplicate.index != 0 || intern_count(tight) != 1) { return 23; }
+    return 0;
+}
+
 fn trace() -> ArenaError!i64 {
+    let input = try arena_new(17);
+    let bytes = try arena_alloc(input, 17, 1);
+    var i = 0;
+    while (i < 17) {
+        try slice_write(bytes, i, i * 15);
+        i = i + 1;
+    }
+    let words = try subslice(bytes, 1, 16);
+    let result = match boundaries(bytes, words) { Ok(v) => v, Err(e) => 100 + code(e) };
+    if (result != 0) { return result; }
     let arena = try arena_new(3);
     let data = try arena_alloc(arena, 3, 1);
     try slice_write(data, 2, 255);

@@ -37,18 +37,26 @@ fn intern_byte(pool: Interner, id: StringId, index: i64) -> InternError!i64 {
 fn intern(pool: Interner, src: ByteSlice) -> InternError!StringId {
     let offset = match slice_check(src, 0, src.length) { Ok(v) => v, Err(e) => 0 - 1 };
     if (offset < 0 || src.owner.storage == pool.storage) { fail InternError.InvalidSource; }
+    let source = src.owner.storage;
+    let from = 8 + offset;
     let count = intern_count(pool);
     var start = 8 + pool.limit * 8;
     var i = 0;
     while (i < count) {
         let end = load64(pool.storage, 8 + i * 8);
         if (end - start == src.length) {
+            // Packed strings can be unaligned. Only load whole words in both ranges.
             var j = 0;
-            while (j < src.length &&
-                   bytes_get(pool.storage, start + j) == bytes_get(src.owner.storage, 8 + offset + j)) {
+            var equal = 1;
+            while (equal && j + 8 <= src.length) {
+                equal = load64(pool.storage, start + j) == load64(source, from + j);
+                j = j + 8;
+            }
+            while (equal && j < src.length) {
+                equal = bytes_get(pool.storage, start + j) == bytes_get(source, from + j);
                 j = j + 1;
             }
-            if (j == src.length) { return StringId(pool.storage, i); }
+            if (equal) { return StringId(pool.storage, i); }
         }
         start = end;
         i = i + 1;
@@ -58,8 +66,12 @@ fn intern(pool: Interner, src: ByteSlice) -> InternError!StringId {
     if (count >= pool.limit || src.length > 1048576 - start) { fail InternError.Full; }
     bytes_resize(pool.storage, start + src.length);
     var k = 0;
+    while (k + 8 <= src.length) {
+        store64(pool.storage, start + k, load64(source, from + k));
+        k = k + 8;
+    }
     while (k < src.length) {
-        bytes_set(pool.storage, start + k, bytes_get(src.owner.storage, 8 + offset + k));
+        bytes_set(pool.storage, start + k, bytes_get(source, from + k));
         k = k + 1;
     }
     store64(pool.storage, 8 + count * 8, start + src.length);
