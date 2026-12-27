@@ -87,3 +87,53 @@ equivalence, target ABI or backend choice. Could a consumer of the
 [checked frozen snapshot](../checked-ir.md) reproduce the same operand
 edges without relying on printer syntax? First compare a noncommutative
 expression and a deliberately swapped operand after resetting the builder.
+
+## Can the checked snapshot supply the edges directly?
+
+**Measured.** On the same MLIR 19.1.7 toolchain, run the optional check from
+the repository root with the PATH above.
+
+```sh
+python3 -B docs/research/scalar-mlir/frozen.py
+```
+
+The two probes now share [the existing freeze step](../../../tests/ir/frozen/freeze.nbl).
+It parses the fixed two-parameter fixture, type checks its expression, lowers
+into the real builder and copies the live instructions and return by value.
+The [verifier](../../../tests/ir/frozen/verify.nbl) checks these references.
+The [Nabla adapter](adapter.nbl) takes only `CheckedSnapshot`. It walks
+`inspect_snapshot`, maps parameters to `%pN`, temporaries to `%vN`, and
+emits stock MLIR directly from each live step and the return reference.
+The scalar printer and Python text bridge are outside this path.
+
+The [control](frozen.nbl) lowers `(y - x) * x + y` once. It swaps the first
+step's left and right references in a copy and submits that copy to the same
+verifier. Both snapshots pass. Both produce valid MLIR. At x = 4294967296
+and y = 1 the difference survives multiplication, addition and return.
+
+| First MLIR operation after the zero helper | Before reset | After writing 66, 67, 68 | Low byte |
+| --- | ---: | ---: | ---: |
+| `arith.subi %p1, %p0` | 4294967297 | 4294967297 | 1 |
+| `arith.subi %p0, %p1` | -4294967295 | -4294967295 | 1 |
+
+The [harness](frozen.py) requires identical MLIR before and after reuse and
+across generations. It batches functions by renaming only their symbols.
+Each phase goes separately through the LLVM conversion and CPU runner above.
+Only the native reference compiles the swapped source. Independent Python
+integer formulas use signed residues at the result and before signed
+observations. Both generations matched all 20 × 64 results per phase,
+including every current scalar opcode, both parameter returns, a folded
+minimum, and a wrapped sum compared with zero.
+
+**Limits.** The original three-slot bound excludes two of the 17 corpus
+bodies. Both failed with status 2 and empty output. The skipped call
+`0 && put(65)` also failed with empty output. Both compilers rejected
+[passing a raw snapshot](unchecked.nbl) with E020. The fixture accepts
+only the fixed header and pure total scalar expressions. The `swap` suffix
+is a probe command. There is no new source syntax or dependency for normal
+builds. This relies on the existing verifier, compiler and host assumptions
+plus the experimental adapter and JIT for these observations. The changed
+results show sensitivity to operand order. Structural acceptance alone
+cannot detect a wrong translation. No general equivalence, effect handling
+or backend choice follows. A next independent control could change only a
+valid return reference while leaving every instruction intact.

@@ -1,0 +1,3 @@
+module unchecked;
+use adapter;
+fn unchecked(body: Snapshot) -> i64 := emit_snapshot(body);

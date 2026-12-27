@@ -55,8 +55,12 @@ def run(*command, data=""):
 
 
 def jit(ir, calls, library):
-    # Only the caller is synthetic. The bridge receives the complete emit-ir text.
-    module = [translate(ir), "func.func private @report(i64)", "func.func @main() {"]
+    return jit_module(translate(ir), calls, library)
+
+
+def jit_module(functions, calls, library):
+    # Only the caller is synthetic. Both experiments supply complete MLIR functions.
+    module = [functions, "func.func private @report(i64)", "func.func @main() {"]
     for i, (name, x, y) in enumerate(calls):
         module.extend([
             f"  %x{i} = arith.constant {x} : i64",

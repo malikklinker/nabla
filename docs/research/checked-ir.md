@@ -251,6 +251,10 @@ runs the second print against native results over 64 input pairs per body.
 The fixed signature and capacity are test fixtures. This assumes a trusted
 frontend and scalar decoder and makes no change to compiler storage.
 
+The optional [direct MLIR experiment](scalar-mlir/README.md#can-the-checked-snapshot-supply-the-edges-directly)
+consumes the same checked values before and after builder reuse. A swapped
+subtraction passes verification but changes the full signed JIT result.
+
 ### Diamond dominance experiment
 
 The [diamond verifier](../../tests/ir/diamond/verify.nbl) checks one frozen
