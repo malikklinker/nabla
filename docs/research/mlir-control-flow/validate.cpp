@@ -1,0 +1,170 @@
+// Optional readback of the hand-written short-circuit fixture, LLVM 19.
+#include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Parser/Parser.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include <cstdlib>
+#include <optional>
+
+using namespace mlir;
+
+// Independent successful-IO obligations from native.nbl and ordered.nbl.
+// Keep the source separate from the candidate symbol (e.g. both vs eager).
+struct Observation {
+  std::string bytes;
+  int64_t result;
+};
+struct Contract {
+  StringRef source;
+  Observation paths[2]; // zero, nonzero
+};
+const Contract contracts[] = {
+    {"both", {{"", 0}, {"A", 0}}},
+    {"either", {{"B", 0}, {"", 1}}},
+    {"sequence", {{"B", 0}, {"AB", 0}}},
+};
+
+[[noreturn]] static void unsupported(StringRef why) {
+  llvm::errs() << "outside experiment: " << why << "\n";
+  std::exit(2);
+}
+
+// An absent integer denotes the original, arbitrary nonzero i64. Never
+// approximate it by 1 when a call, comparison or return needs its bits.
+using Scalar = std::optional<int64_t>;
+
+struct Path {
+  ModuleOp module;
+  std::string bytes;
+  unsigned budget = 64; // operations across all calls on this path
+
+  Scalar run(StringRef name, Scalar input) {
+    auto fn = module.lookupSymbol<func::FuncOp>(name);
+    if (!fn || fn.getNumArguments() != 1 || fn.getNumResults() != 1 ||
+        !fn.getArgumentTypes()[0].isSignlessInteger(64) ||
+        !fn.getResultTypes()[0].isSignlessInteger(64) ||
+        fn.getArgAttrsAttr() || fn.getResAttrsAttr() ||
+        !fn->getDiscardableAttrDictionary().empty())
+      unsupported("expected plain (i64) -> i64 function");
+    if (name == "n_put") {
+      if (!fn.isExternal() || !fn.isPrivate() || !input)
+        unsupported("expected external n_put with known byte");
+      bytes.push_back(static_cast<unsigned char>(*input));
+      return 0;
+    }
+    if (fn.isExternal())
+      unsupported("unknown external call");
+
+    // Verification supplies dominance, edge arity/types and call signatures.
+    // Each invocation has its own bindings, even for repeated calls.
+    llvm::DenseMap<Value, Scalar> values;
+    values[fn.getArgument(0)] = input;
+    // All i1 values are concrete. Only an i64 can carry the unknown.
+    auto read = [&](Value value) {
+      auto it = values.find(value);
+      if (it == values.end())
+        unsupported("unbound SSA value");
+      return it->second;
+    };
+    Block *block = &fn.front();
+    llvm::DenseSet<Block *> seen;
+    auto jump = [&](Block *dest, ValueRange args) {
+      block = dest;
+      for (auto [arg, value] : llvm::zip_equal(dest->getArguments(), args))
+        values[arg] = read(value);
+    };
+    while (seen.insert(block).second) {
+      for (Operation &op : *block) {
+        if (budget == 0)
+          unsupported("path budget");
+        --budget;
+        if (!op.getDiscardableAttrDictionary().empty())
+          unsupported("extra attributes");
+        Scalar result;
+        if (auto c = dyn_cast<arith::ConstantOp>(op)) {
+          auto attr = dyn_cast<IntegerAttr>(c.getValue());
+          if (c.getType().isSignlessInteger(1) && attr)
+            result = attr.getValue().getZExtValue();
+          else if (c.getType().isSignlessInteger(64) && attr)
+            result = attr.getInt();
+          else
+            unsupported("expected i1 or i64 constant");
+        } else if (auto cmp = dyn_cast<arith::CmpIOp>(op)) {
+          using P = arith::CmpIPredicate;
+          if ((cmp.getPredicate() != P::eq && cmp.getPredicate() != P::ne) ||
+              read(cmp.getRhs()) != 0)
+            unsupported("expected eq/ne against zero");
+          // The only unknown is nonzero, so equality with zero is exact.
+          bool zero = read(cmp.getLhs()) == 0;
+          result = cmp.getPredicate() == P::eq ? zero : !zero;
+        } else if (auto ext = dyn_cast<arith::ExtUIOp>(op)) {
+          if (!ext.getIn().getType().isSignlessInteger(1) ||
+              !ext.getType().isSignlessInteger(64))
+            unsupported("expected i1 to i64");
+          result = read(ext.getIn());
+        } else if (auto both = dyn_cast<arith::AndIOp>(op)) {
+          if (!both.getType().isSignlessInteger(1))
+            unsupported("expected i1 AND");
+          result = *read(both.getLhs()) & *read(both.getRhs());
+        } else if (auto call = dyn_cast<func::CallOp>(op)) {
+          if (call.getNumOperands() != 1 || call.getNumResults() != 1)
+            unsupported("call arity");
+          result = run(call.getCallee(), read(call.getOperand(0)));
+        } else if (auto br = dyn_cast<cf::CondBranchOp>(op)) {
+          if (*read(br.getCondition()))
+            jump(br.getTrueDest(), br.getTrueDestOperands());
+          else
+            jump(br.getFalseDest(), br.getFalseDestOperands());
+          break;
+        } else if (auto br = dyn_cast<cf::BranchOp>(op)) {
+          jump(br.getDest(), br.getDestOperands());
+          break;
+        } else if (auto ret = dyn_cast<func::ReturnOp>(op)) {
+          return read(ret.getOperand(0));
+        } else {
+          unsupported(op.getName().getStringRef());
+        }
+        values[op.getResult(0)] = result;
+      }
+    }
+    unsupported("revisited block");
+  }
+};
+
+int main(int argc, char **argv) {
+  if (argc != 4) {
+    llvm::errs() << "usage: validate FILE SOURCE ENTRY\n";
+    return 2;
+  }
+  auto contract = llvm::find_if(contracts, [&](const Contract &c) {
+    return c.source == argv[2];
+  });
+  if (contract == std::end(contracts))
+    unsupported("unknown source");
+
+  MLIRContext context;
+  context.loadDialect<arith::ArithDialect, cf::ControlFlowDialect,
+                      func::FuncDialect>();
+  auto module = parseSourceFile<ModuleOp>(argv[1], &context); // verifies on parse
+  if (!module)
+    return 2;
+  if (!module->getOperation()->getDiscardableAttrDictionary().empty())
+    unsupported("module attributes");
+
+  bool mismatch = false;
+  for (unsigned i : {0, 1}) {
+    Path path{*module, {}};
+    Scalar result = path.run(argv[3], i ? std::nullopt : Scalar(0));
+    if (!result)
+      unsupported("input-dependent return bits");
+    llvm::outs() << (i ? "nonzero" : "zero") << " \"";
+    llvm::outs().write_escaped(path.bytes) << "\" " << *result << "\n";
+    const auto &expected = contract->paths[i];
+    mismatch |= path.bytes != expected.bytes || *result != expected.result;
+  }
+  llvm::outs() << (mismatch ? "mismatch\n" : "match\n");
+  return mismatch ? 1 : 0;
+}
