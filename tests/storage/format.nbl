@@ -1,0 +1,13 @@
+fn main() -> i64 {
+    let high = 9223372036854775807;
+    let low = 0 - high - 1;
+    decimal(0);
+    stage(1);
+    decimal(low);
+    span(low, high);
+    stage(0);
+    span(0, 10);
+    stage(1);
+    decimal(high);
+    return stage(2);
+}
