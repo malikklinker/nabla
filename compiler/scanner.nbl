@@ -22,12 +22,14 @@ fn next_token(offset: i64) -> i64 {
 }
 
 fn skip() -> i64 {
-    return source_advance(next_token(0));
+    let n = next_token(0);
+    if (n > 0) { return seek(cursor() + n); }
+    return 0;
 }
 
 fn advance(count: i64) -> i64 {
-    source_advance(count);
-    return skip();
+    if (count <= 0) { return skip(); }
+    return source_advance(next_token(count));
 }
 
 fn take(c: i64) -> i64 {
@@ -51,25 +53,41 @@ fn name() -> i64 {
 }
 
 fn integer() -> i64 {
-    if (at(0) == 48 && digit(at(1))) { fail("leading zero"); }
+    var c = at(0);
+    if (c == 48) {
+        let next = at(1);
+        if (next >= 48 && next <= 57) { fail("leading zero"); }
+        step();
+        return 0;
+    }
+    let start = cursor();
+    var p = start;
     var value = 0;
-    while (digit(at(0))) {
-        let d = at(0) - 48;
+    while (c >= 48 && c <= 57) {
+        let d = c - 48;
         if (value > 922337203685477580 || (value == 922337203685477580 && d > 7)) {
+            seek(p);
             fail("integer exceeds i64");
         }
         value = value * 10 + d;
-        step();
+        p = p + 1;
+        c = source_byte(p);
     }
+    if (p != start) { seek(p); }
     return value;
 }
 
 fn text_arg() -> i64 {
     if (at(0) != 34) { fail("expected text literal"); }
-    step();
-    while (at(0) != 34) {
-        if (at(0) < 32 || at(0) > 126 || at(0) == 92) { fail("invalid text"); }
-        step();
+    var p = cursor() + 1;
+    var c = source_byte(p);
+    while (c != 34) {
+        if (c < 32 || c > 126 || c == 92) {
+            seek(p);
+            fail("invalid text");
+        }
+        p = p + 1;
+        c = source_byte(p);
     }
-    return step();
+    return seek(p + 1);
 }
