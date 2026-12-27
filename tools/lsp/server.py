@@ -5,6 +5,8 @@ import re
 import subprocess
 import sys
 from bisect import bisect_right
+from heapq import heappop, heappush
+from operator import itemgetter
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -145,13 +147,45 @@ def code_actions(compiler, params, version, candidates):
              "edit": {"documentChanges": [change]}}]
 
 
-def byte_offset(source, point):
+def _line_starts(source):
+    starts = [0]
+    offset = 0
+    for row in source.split(b"\n")[:-1]:
+        offset += len(row) + 1
+        starts.append(offset)
+    return starts
+
+
+def _row_offset(row, character):
+    if row.isascii() and isinstance(character, int):
+        return len(row) if character >= len(row) else int(character)
+    prefix = row.decode().encode("utf-16-le")[:2 * character]
+    return len(prefix.decode("utf-16-le", "ignore").encode())
+
+
+def byte_offset(source, point, starts=None):
     line = point["line"]
-    lines = source.split(b"\n")
-    if not 0 <= line < len(lines) or point["character"] < 0:
+    character = point["character"]
+    if line < 0 or character < 0:
         return None
-    prefix = lines[line].decode().encode("utf-16-le")[:2 * point["character"]]
-    return sum(len(row) + 1 for row in lines[:line]) + len(prefix.decode("utf-16-le", "ignore").encode())
+    if starts is not None:
+        if line >= len(starts):
+            return None
+        start = starts[line]
+        end = starts[line + 1] - 1 if line + 1 < len(starts) else len(source)
+        return start + _row_offset(source[start:end], character)
+    if line > len(source):
+        return None
+    if line == 0 and isinstance(line, int):
+        end = source.find(b"\n")
+        row = source if end == -1 else source[:end]
+        return _row_offset(row, character)
+    lines = source.split(b"\n", line + 1)
+    if line >= len(lines):
+        return None
+    row = lines[line]
+    tail = len(lines[line + 1]) + 1 if len(lines) > line + 1 else 0
+    return len(source) - len(row) - tail + _row_offset(row, character)
 
 
 # Only scan already checked, header-masked input. Keep comments, strings and
@@ -260,25 +294,104 @@ def definition(document, uri, point):
             "range": span_range(sources[file], span)}
 
 
-def selection_positions(source):
+def selection_positions(source, starts=None):
     """Index byte offsets once for all span endpoints in a selection request."""
-    starts = []
+    index = [] if starts is None else starts
+    cache = {}
 
     def position_at(offset):
-        # Skip indexing when all cursors are outside expressions.
-        if not starts:
-            starts.append(0)
-            starts.extend(match.end() for match in re.finditer(b"\n", source))
-        line = bisect_right(starts, offset) - 1
-        prefix = source[starts[line]:offset].decode("utf-8", errors="ignore").rstrip("\r")
-        return {"line": line, "character": len(prefix.encode("utf-16-le")) // 2}
+        coords = cache.get(offset)
+        if coords is None:
+            # Skip indexing when all cursors are outside expressions.
+            if not index:
+                index.extend(_line_starts(source))
+            line = bisect_right(index, offset) - 1
+            raw = source[index[line]:offset]
+            if raw.isascii():
+                character = len(raw.rstrip(b"\r"))
+            else:
+                prefix = raw.decode("utf-8", errors="ignore").rstrip("\r")
+                character = len(prefix.encode("utf-16-le")) // 2
+            coords = (line, character)
+            cache[offset] = coords
+        return {"line": coords[0], "character": coords[1]}
 
     return position_at
 
 
+def _selection_chain(matched, position_at):
+    result = None
+    for start, end in matched:
+        current = {"range": {"start": position_at(start), "end": position_at(end)}}
+        if result:
+            current["parent"] = result
+        result = current
+    return result
+
+
 def selections(document, points):
-    position_at = selection_positions(document[0])
-    return [selection(document, point, position_at) for point in points]
+    if not isinstance(points, (list, tuple)):
+        points = list(points)
+    if not points:
+        return []
+    if len(points) == 1:
+        return [selection(document, points[0])]
+    source, spans = document[:2]
+    if not spans:
+        return [{"range": {"start": point, "end": point}} for point in points]
+    starts = None
+    offsets = []
+    unique_set = set()
+    for point in points:
+        if point["line"] < 0 or point["character"] < 0:
+            offsets.append(None)
+            continue
+        if starts is None:
+            starts = _line_starts(source)
+        offset = byte_offset(source, point, starts)
+        offsets.append(offset)
+        if offset is not None:
+            unique_set.add(offset)
+    if not unique_set:
+        return [{"range": {"start": point, "end": point}} for point in points]
+
+    position_at = selection_positions(source, starts)
+    if len(unique_set) == 1:
+        target = next(iter(unique_set))
+        matched = [(start, end) for start, end in spans if start <= target < end]
+        matched_by_offset = {target: matched} if matched else {}
+    else:
+        unique = sorted(unique_set)
+        lo, hi = unique[0], unique[-1]
+        relevant = [(start, end, index) for index, (start, end) in enumerate(spans)
+                    if start <= hi and end > lo and start < end]
+        relevant.sort(key=itemgetter(0))
+        active = []
+        cursor = 0
+        count = len(relevant)
+        matched_by_offset = {}
+        by_index = itemgetter(1)
+        for target in unique:
+            while cursor < count and relevant[cursor][0] <= target:
+                start, end, index = relevant[cursor]
+                if end > target:
+                    heappush(active, (end, index, start))
+                cursor += 1
+            while active and active[0][0] <= target:
+                heappop(active)
+            if active:
+                matched_by_offset[target] = [
+                    (start, end) for end, _, start in sorted(active, key=by_index)
+                ]
+
+    results = []
+    for point, offset in zip(points, offsets):
+        matched = matched_by_offset.get(offset) if offset is not None else None
+        if matched:
+            results.append(_selection_chain(matched, position_at))
+        else:
+            results.append({"range": {"start": point, "end": point}})
+    return results
 
 
 def selection(document, point, position_at=None):
@@ -290,14 +403,10 @@ def selection(document, point, position_at=None):
         return {"range": {"start": point, "end": point}}
     if position_at is None:
         position_at = selection_positions(source)
-    result = None
-    for start, end in spans:
-        if start <= offset < end:
-            current = {"range": {"start": position_at(start), "end": position_at(end)}}
-            if result:
-                current["parent"] = result
-            result = current
-    return result or {"range": {"start": point, "end": point}}
+    matched = [(start, end) for start, end in spans if start <= offset < end]
+    if not matched:
+        return {"range": {"start": point, "end": point}}
+    return _selection_chain(matched, position_at)
 
 
 def receive(stream):
