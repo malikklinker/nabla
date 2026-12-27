@@ -1,0 +1,13 @@
+use scanner;
+
+fn main() -> i64 {
+    // Skip an empty comment and one containing CR. A single slash is a token.
+    if (next_token(0) != 11 || cursor() != 0) { return 1; }
+    skip();
+    if (cursor() != 11 || at(0) != 47) { return 2; }
+    // Look past that slash and a final comment without a newline.
+    if (next_token(1) != 4 || cursor() != 11) { return 3; }
+    advance(1);
+    if (cursor() != 15 || at(0) >= 0) { return 4; }
+    return 0;
+}

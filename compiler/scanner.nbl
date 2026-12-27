@@ -3,11 +3,20 @@ use std.bytes;
 
 fn next_token(offset: i64) -> i64 {
     var i = offset;
-    while (source_space(at(i)) ||
-        (at(i) == 47 && at(i + 1) == 47)) {
-        if (at(i) == 47) {
-            while (at(i) >= 0 && at(i) != 10 && at(i) != 12) { i = i + 1; }
-        } else { i = i + 1; }
+    var c = at(i);
+    while (source_space(c) || (c == 47 && at(i + 1) == 47)) {
+        if (c == 47) {
+            // Both slashes are known. Leave the module separator for the parser.
+            i = i + 2;
+            c = at(i);
+            while (c >= 0 && c != 10 && c != 12) {
+                i = i + 1;
+                c = at(i);
+            }
+        } else {
+            i = i + 1;
+            c = at(i);
+        }
     }
     return i;
 }
