@@ -16,13 +16,23 @@ fn read_value(value: Value, x: i64, y: i64, entry: i64, arm: i64,
     };
 }
 
-fn execute(checked: CheckedDiamond, x: i64, y: i64) -> i64 {
+// In the effect experiment each visited block writes its own fixed byte.
+fn run_diamond(checked: CheckedDiamond, x: i64, y: i64, trace: i64) -> i64 {
     let body = inspect_diamond(checked);
+    if (trace) { put(69); } // E
     let entry = !read_value(body.entry,x,y,0,0,0,0);
     var arm = body.right;
-    if (read_value(body.condition,x,y,entry,0,0,0)) { arm = body.left; }
+    if (read_value(body.condition,x,y,entry,0,0,0)) {
+        arm = body.left;
+        if (trace) { put(76); } // L
+    } else {
+        if (trace) { put(82); } // R
+    }
     let local = !read_value(arm.operand,x,y,entry,0,0,0);
     let argument = read_value(arm.outgoing,x,y,entry,local,0,0);
+    if (trace) { put(74); } // J
     let join = !read_value(body.join,x,y,entry,0,argument,0);
     return read_value(body.result,x,y,entry,0,argument,join);
 }
+
+fn execute(checked: CheckedDiamond, x: i64, y: i64) -> i64 := run_diamond(checked,x,y,0);

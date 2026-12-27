@@ -1,0 +1,27 @@
+use execute;
+
+fn observe(checked: CheckedDiamond, x: i64, y: i64) -> i64 {
+    decimal(run_diamond(checked,x,y,1));
+    return put(10);
+}
+
+fn exercise() -> Invalid!i64 {
+    // Entry computes !y. The selected edge forwards y (left) or x (right).
+    let left = Arm(Value.Entry,Value.Y);
+    let right = Arm(Value.X,Value.X);
+    let a = Value.Argument;
+    let good = try verify(Diamond(Value.Y,Value.Y,left,right,a,a));
+    observe(good,256,0);
+    observe(good,256,0-7);
+    observe(good,0,4294967296);
+    observe(good,0,0);
+    observe(good,0-7,0-7);
+
+    // Branch on !y instead. At x == y only the trace exposes the mistake.
+    let inverted = try verify(Diamond(Value.Y,Value.Entry,left,right,a,a));
+    observe(inverted,0,0);
+    observe(inverted,0-7,0-7);
+    return 0;
+}
+
+fn main() -> i64 := match exercise() { Ok(status) => status, Err(reason) => 1 };
