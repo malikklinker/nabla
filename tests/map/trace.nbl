@@ -30,6 +30,13 @@ fn trace() -> MapError!i64 {
     if (try map_put(table, 0, 17) != 0 || map_len(alias) != 4) { return 9; }
     if (try map_get(alias, 0) != 17 || try map_get(alias, 6765) != maximum) { return 10; }
 
+    // A miss at the end of a nonempty chain must leave a full table intact.
+    if (map_bucket(17711) != map_bucket(0)) { return 14; }
+    let rejected = match map_put(table, 17711, 42) { Ok(v) => 0, Err(e) => map_code(e) };
+    let absent = match map_get(alias, 17711) { Ok(v) => 0, Err(e) => map_code(e) };
+    if (rejected != 3 || absent != 2 || map_len(alias) != 4) { return 15; }
+    if (try map_get(alias, 6765) != maximum || try map_get(alias, 0) != 17) { return 16; }
+
     let large = try map_new(40959);
     var i = 0;
     while (i < 40959) {
