@@ -5,9 +5,17 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from server import analyze, declaration, definition, local_path, position, receive, selection, send
+from server import (analyze, declaration, definition, local_path, position, receive,
+                    selection, selection_positions, send)
 
 assert position("∇😀".encode(), 7) == {"line": 0, "character": 3}
+
+# Compare every byte boundary, including partial UTF-8 scalars and EOF.
+for text in ("", "\n", "a\r\n\n∇😀\r\r\n", "é\r😀\r", "x\ry\n末"):
+    source = text.encode()
+    position_at = selection_positions(source)
+    for offset in range(len(source) + 1):
+        assert position_at(offset) == position(source, offset), (text, offset)
 
 uri = "file:///unsaved%20example.nbl"
 valid = "// ∇😀\r\nfn main() -> i64 := 1 + 2 * 3;"
@@ -110,6 +118,33 @@ with TemporaryDirectory(prefix="nabla editor ") as directory:
     node = selection(document, point)
     assert node["range"]["start"] == point
     assert node["parent"]["range"]["start"] == {"line": 3, "character": body.index("value")}
+
+    # Select across lines in the unsaved buffer, after an imported file.
+    text = header + "fn main() -> i64 := value() + // 😀\r\n  2 * 3;\r\n"
+    two = {"line": 4, "character": 2}
+    call = {"line": 3, "character": 20}
+    eof = {"line": 5, "character": 0}
+    request = io.BytesIO()
+    send(request, messages[0])
+    send(request, dict(method="textDocument/didOpen", params={"textDocument": {
+        "uri": root.as_uri(), "languageId": "nabla", "version": 1, "text": text}}))
+    send(request, dict(id=8, method="textDocument/selectionRange", params={
+        "textDocument": {"uri": root.as_uri()}, "positions": [two, call, eof]}))
+    send(request, dict(id=9, method="shutdown"))
+    send(request, dict(method="exit"))
+    stream = io.BytesIO(subprocess.check_output(cmd, input=request.getvalue(), timeout=15))
+    assert receive(stream)["id"] == 0
+    assert receive(stream)["params"]["diagnostics"] == []
+    end = {"line": 4, "character": 7}
+    total = {"range": {"start": call, "end": end}}
+    product = {"range": {"start": two, "end": end}, "parent": total}
+    assert receive(stream) == {"jsonrpc": "2.0", "id": 8, "result": [
+        {"range": {"start": two, "end": {"line": 4, "character": 3}}, "parent": product},
+        {"range": {"start": call, "end": {"line": 3, "character": 27}}, "parent": total},
+        {"range": {"start": eof, "end": eof}}]}
+    assert receive(stream)["id"] == 9
+    assert receive(stream) is None
+
     diagnostics, document = analyze(compiler, header + body.replace("2", "@"), root.as_uri())
     assert document is None and diagnostics[0]["range"]["start"] == point, diagnostics
     for uri in (root.as_uri().replace("file:", "untitled:"),
