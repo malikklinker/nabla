@@ -1,0 +1,47 @@
+use freeze;
+use adapter;
+
+// Change only the first binary instruction's operand edges, then check anew.
+fn reverse_pair(pair: PairOp) -> Step := Step.Binary(PairOp(pair.op,pair.right,pair.left));
+
+fn missing_pair() -> Step {
+    fail("swap requires a binary first step");
+    return Step.Constant(0);
+}
+
+fn swap_first(original: CheckedSnapshot) -> Invalid!CheckedSnapshot {
+    let body = inspect_snapshot(original);
+    let changed = match body.a {
+        Step.Binary(pair) => reverse_pair(pair),
+        Step.Constant(n) => missing_pair(),
+        Step.Not(value) => missing_pair()
+    };
+    return try verify(Snapshot(body.count,changed,body.b,body.c,body.result));
+}
+
+fn experiment() -> Invalid!i64 {
+    let builder = new_ir_builder();
+    let original = try read_probe(builder);
+    let swap = starts("swap");
+    if (swap) { advance(4); }
+    if (at(0) >= 0) { fail("unexpected probe suffix"); }
+    var control = original;
+    if (swap) { control = try swap_first(original); }
+    emit_snapshot(original);
+    if (swap) { emit_snapshot(control); }
+    overwrite(builder);
+    emit_snapshot(original);
+    if (swap) { emit_snapshot(control); }
+    return 0;
+}
+
+fn main() -> i64 {
+    return match experiment() {
+        Ok(status) => status,
+        Err(reason) => match reason {
+            Invalid.CapacityExceeded => 2,
+            Invalid.UnknownParameter => 3,
+            Invalid.UndefinedTemporary => 4
+        }
+    };
+}

@@ -1,0 +1,89 @@
+module adapter;
+use verify;
+
+// Keep parameters, result slots and i1 helpers in disjoint SSA namespaces.
+fn mlir_ref(value: Ref) -> i64 {
+    return match value {
+        Ref.Parameter(id) => emit("%p") + decimal(id),
+        Ref.Temporary(id) => emit("%v") + decimal(id)
+    };
+}
+
+fn result_slot(index: i64) -> i64 {
+    emit("  %v"); decimal(index); return emit(" = arith.");
+}
+
+fn immediate(index: i64, n: i64) -> i64 {
+    result_slot(index); emit("constant "); decimal(n);
+    return emit(" : i64");
+}
+
+fn widen_bit(index: i64) -> i64 {
+    put(10); result_slot(index); emit("extui %bit"); decimal(index);
+    return emit(" : i1 to i64");
+}
+
+fn negate(index: i64, operand: Ref) -> i64 {
+    emit("  %bit"); decimal(index); emit(" = arith.cmpi eq, ");
+    mlir_ref(operand); emit(", %zero : i64");
+    return widen_bit(index);
+}
+
+fn truth(index: i64, operand: Ref, left: i64) -> i64 {
+    if (left) { emit("  %l"); } else { emit("  %r"); }
+    decimal(index); emit(" = arith.cmpi ne, ");
+    mlir_ref(operand); emit(", %zero : i64"); return put(10);
+}
+
+fn logical(index: i64, pair: PairOp, conjunction: i64) -> i64 {
+    truth(index,pair.left,1);
+    truth(index,pair.right,0);
+    emit("  %bit"); decimal(index);
+    if (conjunction) { emit(" = arith.andi "); } else { emit(" = arith.ori "); }
+    emit("%l"); decimal(index); emit(", %r"); decimal(index); emit(" : i1");
+    return widen_bit(index);
+}
+
+fn operands(pair: PairOp) -> i64 {
+    mlir_ref(pair.left); emit(", "); mlir_ref(pair.right); return emit(" : i64");
+}
+
+fn comparison(index: i64) -> i64 {
+    emit("  %bit"); decimal(index); return emit(" = arith.cmpi ");
+}
+
+fn binary_step(index: i64, pair: PairOp) -> i64 {
+    return match pair.op {
+        BinaryOp.Add => result_slot(index) + emit("addi ") + operands(pair),
+        BinaryOp.Subtract => result_slot(index) + emit("subi ") + operands(pair),
+        BinaryOp.Multiply => result_slot(index) + emit("muli ") + operands(pair),
+        BinaryOp.Equal => comparison(index) + emit("eq, ") + operands(pair) + widen_bit(index),
+        BinaryOp.Different => comparison(index) + emit("ne, ") + operands(pair) + widen_bit(index),
+        BinaryOp.Less => comparison(index) + emit("slt, ") + operands(pair) + widen_bit(index),
+        BinaryOp.LessEqual => comparison(index) + emit("sle, ") + operands(pair) + widen_bit(index),
+        BinaryOp.Greater => comparison(index) + emit("sgt, ") + operands(pair) + widen_bit(index),
+        BinaryOp.GreaterEqual => comparison(index) + emit("sge, ") + operands(pair) + widen_bit(index),
+        BinaryOp.And => logical(index,pair,1),
+        BinaryOp.Or => logical(index,pair,0)
+    };
+}
+
+fn mlir_step(index: i64, instruction: Step) -> i64 {
+    let status = match instruction {
+        Step.Constant(n) => immediate(index,n),
+        Step.Not(value) => negate(index,value),
+        Step.Binary(pair) => binary_step(index,pair)
+    };
+    put(10); return status;
+}
+
+fn emit_snapshot(checked: CheckedSnapshot) -> i64 {
+    let body = inspect_snapshot(checked);
+    emit("func.func @probe(%p0: i64, %p1: i64) -> i64 {"); put(10);
+    emit("  %zero = arith.constant 0 : i64"); put(10);
+    if (body.count > 0) { mlir_step(0,body.a); }
+    if (body.count > 1) { mlir_step(1,body.b); }
+    if (body.count > 2) { mlir_step(2,body.c); }
+    emit("  func.return "); mlir_ref(body.result); emit(" : i64"); put(10);
+    emit("}"); return put(10);
+}

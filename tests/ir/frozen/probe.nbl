@@ -1,39 +1,4 @@
-use ir;
-use verify;
-
-// The fixture has exactly two single-byte parameter names. Resolve each
-// occurrence while the source is live, then discard its spelling and span.
-fn parameter_id(arg: IrSpan) -> Ref {
-    if (arg.end == arg.start + 1) {
-        if (source_byte(arg.start) == 120) { return Ref.Parameter(0); }
-        if (source_byte(arg.start) == 121) { return Ref.Parameter(1); }
-    }
-    return Ref.Parameter(0 - 1);
-}
-
-fn freeze_ref(value: IrValue) -> Ref {
-    return match value {
-        IrValue.Parameter(arg) => parameter_id(arg),
-        IrValue.Temporary(id) => Ref.Temporary(id)
-    };
-}
-
-fn freeze_step(builder: IrBuilder, index: i64) -> Step {
-    if (index >= ir_count(builder)) { return Step.Constant(0); }
-    return match ir_instruction(builder,index) {
-        IrInstruction.Constant(n) => Step.Constant(n),
-        IrInstruction.Not(value) => Step.Not(freeze_ref(value)),
-        IrInstruction.Binary(pair) => Step.Binary(PairOp(pair.op,freeze_ref(pair.left),freeze_ref(pair.right)))
-    };
-}
-
-fn freeze(body_ir: IrBlock) -> Invalid!Snapshot {
-    let builder = body_ir.instructions;
-    let count = ir_count(builder);
-    if (count > Capacity) { fail Invalid.CapacityExceeded; }
-    return Snapshot(count,freeze_step(builder,0),freeze_step(builder,1),
-        freeze_step(builder,2),freeze_ref(body_ir.result));
-}
+use freeze;
 
 fn print_parameter(id: i64) -> i64 {
     if (id == 0) { return emit("%x"); }
@@ -80,31 +45,11 @@ fn print_snapshot(checked: CheckedSnapshot) -> i64 {
     emit("}"); return put(10);
 }
 
-// Restrict the harness to the fixture header. Use the real expression
-// parser, type checker and scalar lowerer for its entire body.
 fn probe() -> Invalid!i64 {
-    let state = new_compiler();
-    let symbols = state.symbols;
-    if (!starts("fn probe(x: i64, y: i64) -> i64 := ")) { fail("expected probe"); }
-    advance(9);  // fn probe(
-    bind_name(symbols,254);
-    advance(7);  // : i64, and the following space
-    bind_name(symbols,254);
-    advance(17); // : i64) -> i64 := and the following space
-    begin_body(symbols,0);
-    reset_tree(symbols,state.tree);
-    let root = parse(symbols,state.tree,1,0);
-    check_type(state.tree,root,0);
-    require(59);
     let builder = new_ir_builder();
-    let body_ir = IrBlock(builder,ir_expression(builder,state.tree,root,0));
-    let saved = try freeze(body_ir);
-    let checked = try verify(saved);
+    let checked = try read_probe(builder);
     print_snapshot(checked);
-    ir_reset(builder);
-    ir_constant(builder,66);
-    ir_constant(builder,67);
-    ir_constant(builder,68);
+    overwrite(builder);
     return print_snapshot(checked);
 }
 
