@@ -107,10 +107,11 @@ specific to the tested build. Each pipeline specializes `narrow_control`
 staging buffer. Only mapped bytes go back to Python for comparison.
 No decimal results or expected answers pass through JavaScript.
 
-The [native wgpu path](https://github.com/gfx-rs/wgpu#what-shading-languages-does-wgpu-support)
-uses Naga. Repeating the Vulkan command above with wgpu-py 0.31.1 and
-wgpu-native 27.0.4.0 gave the same hashes and counts as Dawn. Both runs
-checked all signed 96-bit results and tags before reporting success.
+The [native wgpu path](https://github.com/gfx-rs/wgpu#tracking-the-webgpu-and-wgsl-draft-specifications)
+uses Naga. For comparison, run the first section's Vulkan command with
+wgpu-py 0.31.1 and wgpu-native 27.0.4.0, omitting `--dawn`. Both that run
+and the OpenGL llvmpipe run matched Dawn byte for byte. Each path checks
+all signed 96-bit results and tags before reporting success.
 
 | Bytes hashed | SHA-256 | Differences from exact |
 | --- | --- | ---: |
