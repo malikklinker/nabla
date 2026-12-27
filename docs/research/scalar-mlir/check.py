@@ -50,8 +50,9 @@ def cases():
 
 
 def run(*command, data=""):
-    return subprocess.run(command, input=data, text=True, check=True,
-                          stdout=subprocess.PIPE).stdout
+    # Preserve CR and LF separately for exact output traces.
+    return subprocess.run(command, input=data.encode(), check=True,
+                          stdout=subprocess.PIPE).stdout.decode()
 
 
 def jit(ir, calls, library):
@@ -59,7 +60,7 @@ def jit(ir, calls, library):
 
 
 def jit_module(functions, calls, library):
-    # Only the caller is synthetic. Both experiments supply complete MLIR functions.
+    # Only the caller is synthetic. The experiments supply complete MLIR functions.
     module = [functions, "func.func private @report(i64)", "func.func @main() {"]
     for i, (name, x, y) in enumerate(calls):
         module.extend([

@@ -1,0 +1,56 @@
+module diamond;
+use verify;
+
+fn ref(value: Value) -> i64 {
+    return match value {
+        Value.X => emit("%x"),
+        Value.Y => emit("%y"),
+        Value.Entry => emit("%entry"),
+        Value.Left => emit("%left"),
+        Value.Right => emit("%right"),
+        Value.Argument => emit("%argument"),
+        Value.Join => emit("%join")
+    };
+}
+
+// Each block defines one logical negation. Keep its i1 helper separate.
+fn define(result: Value, operand: Value) -> i64 {
+    emit("  "); ref(result); emit("_bit = arith.cmpi eq, ");
+    ref(operand); emit(", %zero : i64"); put(10);
+    emit("  "); ref(result); emit(" = arith.extui "); ref(result);
+    emit("_bit : i1 to i64"); return put(10);
+}
+
+// Match run_diamond's fixed writes on successful unstaged output only.
+fn mark(byte: i64) -> i64 {
+    emit("  %byte"); decimal(byte); emit(" = arith.constant "); decimal(byte);
+    emit(" : i32"); put(10);
+    emit("  func.call @putchar(%byte"); decimal(byte);
+    emit(") : (i32) -> i32"); return put(10);
+}
+
+fn edge(arm: Arm, result: Value) -> i64 {
+    define(result,arm.operand);
+    emit("  cf.br ^join("); ref(arm.outgoing); emit(" : i64)"); return put(10);
+}
+
+fn emit_diamond(checked: CheckedDiamond, id: i64, trace: i64) -> i64 {
+    let body = inspect_diamond(checked);
+    emit("func.func @d"); decimal(id); emit("(%x: i64, %y: i64) -> i64 {"); put(10);
+    emit("  %zero = arith.constant 0 : i64"); put(10);
+    if (trace) { mark(69); }
+    define(Value.Entry,body.entry);
+    emit("  %take = arith.cmpi ne, "); ref(body.condition); emit(", %zero : i64"); put(10);
+    emit("  cf.cond_br %take, ^left, ^right"); put(10);
+    emit("^left:"); put(10);
+    if (trace) { mark(76); }
+    edge(body.left,Value.Left);
+    emit("^right:"); put(10);
+    if (trace) { mark(82); }
+    edge(body.right,Value.Right);
+    emit("^join(%argument: i64):"); put(10);
+    if (trace) { mark(74); }
+    define(Value.Join,body.join);
+    emit("  func.return "); ref(body.result); emit(" : i64"); put(10);
+    emit("}"); return put(10);
+}

@@ -1,0 +1,3 @@
+module diamond_unchecked;
+use diamond;
+fn unchecked(body: Diamond) -> i64 := emit_diamond(body,0,0);
