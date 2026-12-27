@@ -36,7 +36,7 @@ def oracle(exe, a, b):
     return expected
 
 
-def compare(a, b, kernel, expected, alternative):
+def compare(a, b, kernel, expected, alternative, *, observer=None):
     ty = f"memref<{len(a)}xi32>"
     source = (SERIAL + kernel).replace("memref<2xi32>", ty) + f"""
 memref.global "private" constant @a : {ty} = dense<{a}>
@@ -58,17 +58,26 @@ func.func @main() -> i32 {{
   return %result : i32
 }}
 """
+    passes = "convert-scf-to-cf,convert-to-llvm,reconcile-unrealized-casts"
+    command = ["mlir-opt"]
+    if observer is not None:
+        command.append(f"--load-pass-plugin={observer}")
+        passes = "observe-blocked," + passes
     lowered = run(
-        ["mlir-opt", "--convert-scf-to-cf", "--convert-to-llvm",
-         "--reconcile-unrealized-casts"],
-        input=source, text=True, check=True, stdout=PIPE,
+        [*command, f"--pass-pipeline=builtin.module({passes})"],
+        input=source, text=True, stdout=PIPE,
+        stderr=PIPE if observer is not None else None,
     )
+    if lowered.returncode and lowered.stderr:
+        raise RuntimeError(lowered.stderr)
+    lowered.check_returncode()
     result = run(
         ["mlir-cpu-runner", "-e", "main", "-entry-point-result=i32"],
         input=lowered.stdout, text=True, check=True, stdout=PIPE,
     )
     if result.stdout.strip() != str(int(expected == alternative)):
         raise AssertionError((a, b, expected, alternative, result.stdout))
+    return lowered.stderr
 
 
 def main():

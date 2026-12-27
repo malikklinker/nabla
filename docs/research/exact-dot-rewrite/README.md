@@ -223,7 +223,7 @@ on equal inputs. The two loads have distinct SSA identities in either run.
 
 [readback.cpp](readback.cpp) uses the same optional
 [verifying MLIR parser](../mlir-control-flow/README.md#can-direct-readback-distinguish-the-wrong-calls)
-as the branch experiment. It consumes the uninstrumented function in
+as the branch experiment. The [reader](readback.h) consumes the function in
 operation order. It requires the two loops and clipped interval above,
 one direct load from each argument at the inner index, two signed
 extensions and plain i128 arithmetic. It compares actual SSA operands,
@@ -281,6 +281,61 @@ distinguishing executions establish numerical mismatches here.
 
 This trusts the fixtures, reader, harness and one CPU toolchain. It checks
 neither arbitrary MLIR equivalence nor the connection from a checked
-module to machine code. **Next test.** Change just one operand after
-readback and before lowering. Compare a second readback of the submitted
-kernel with the original verdict and the masked CPU observations.
+module to machine code.
+
+## Does the checked kernel reach lowering?
+
+**Measured.** A standalone match can go stale. [check_submission.py](check_submission.py)
+first checks the original N = 8 specialization once. It then embeds either
+that text or a changed copy in the complete CPU module. For each submission,
+[check.py](check.py) runs this pipeline in one `mlir-opt` invocation.
+
+```text
+builtin.module(observe-blocked,convert-scf-to-cf,convert-to-llvm,reconcile-unrealized-casts)
+```
+
+The [observer](submission.cpp) looks up the top-level `@blocked` in the
+verified `ModuleOp` and applies the same [reader](readback.h) to its SSA
+values. It reports to stderr and leaves the module intact for the next
+pass. There is no intervening print, reparse or replacement of the kernel.
+Even a different edge or unsupported shape continues through lowering
+for this experiment. The CPU runner consumes that invocation's stdout.
+
+Use the standalone build above and the same LLVM 19 tools and headers.
+The optional plugin resolves MLIR symbols from the host `mlir-opt` on
+the tested Debian build. Only the plugin needs exceptions enabled to
+stop a shape check locally and still run the numerical control.
+
+```sh
+c++ $(llvm-config --cxxflags) -fexceptions -fPIC -shared "$dir/submission.cpp" \
+  -o "$work/submission.so"
+python3 -B "$dir/check_submission.py" "$work/readback" "$work/submission.so"
+```
+
+Use the masking and distinguishing inputs from the preceding section.
+With H = 2^63, Python integers, `dot.cpp` and the serial JIT agreed on
+2H + 30 and H + 30 respectively. The harness checks the submitted verdict
+and compares all 128 bits of both JIT results against their predictions.
+
+| Edit after standalone match | At pipeline entry | Blocked, masked | Blocked, distinguishing |
+| --- | --- | ---: | ---: |
+| None | match | 2H + 30 | H + 30 |
+| Rename `%wide_y` to `%rhs` | match | 2H + 30 | H + 30 |
+| Extend `%x` instead of `%y` | different edge: extensions | 2H + 30 | 2H + 30 |
+| Add zero before the inner yield | unsupported: scf.yield | 2H + 30 | H + 30 |
+
+**Inferred.** The rename changes spelling alone. Duplicating x computes
+the sum of its squares, which the mask hides. Adding zero preserves the
+exact sum but introduces an operation where the reader expects a yield.
+Only the distinguishing execution demonstrates a numerical error here.
+
+**Limits.** This observes one function at pipeline entry. For example,
+passing `%a` twice to an unchanged `@blocked` in `@main` leaves its
+verdict unchanged but computes the same squares as the extension control.
+The harness, call wiring, downstream passes and CPU toolchain remain
+trusted. Two matches do not establish module identity, general equivalence
+or a proof about machine code.
+
+**Next test.** Check the call operands separately against the two globals
+in this harness. Compare passing `%a` twice with swapping `%a` and `%b`,
+which preserves the exact dot product.
