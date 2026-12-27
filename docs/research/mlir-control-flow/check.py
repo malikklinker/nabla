@@ -41,8 +41,7 @@ def native(tmp):
     return run("./nabla", "run", program)
 
 
-def build(tmp):
-    module = HERE / "branches.mlir"
+def build(tmp, module=HERE / "branches.mlir"):
     run("mlir-opt", module)  # Includes the deliberately eager candidate.
     lowered = run("mlir-opt", module, "--convert-to-llvm", "--reconcile-unrealized-casts")
     ir = run("mlir-translate", "--mlir-to-llvmir", data=lowered)

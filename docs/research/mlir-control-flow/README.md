@@ -89,11 +89,77 @@ These finite checks trust the harness, compilers, host ABI and shared runtime.
 They do not establish equivalence for arbitrary graphs or cover IO failure
 (status 74), other targets or automatic lowering from Nabla.
 
-**Open question.** Can the validator check the emitted MLIR edges and calls
-directly, or does it need a separate executable graph? As a next experiment,
-read back just these two branch shapes and compare each path with its source
-obligations before execution. Require rejection of the swapped branch above
-even though both paths still return zero.
+## Can direct readback distinguish the wrong calls?
+
+**Measured.** Yes for this fixture. [validate.cpp](validate.cpp) checks one
+entry against a separately selected row of the source table above. The
+obligations come from the Nabla expressions, independently of the MLIR.
+[check_direct.py](check_direct.py) edits text only to make controls.
+The validator uses the stock [verifying parser](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/include/mlir/IR/AsmState.h)
+and typed operations. It follows the selected successor, binds its operands
+to block arguments by SSA identity, and visits actual callees in order.
+Only the external `n_put` has assumed behavior (append the low byte, return
+zero). The comparison covers the entire ordered output and i64 result.
+
+Run from the root after the setup above. This optional check also needs
+C++17, `llvm-19-dev` and `libmlir-19-dev` with matching shared libraries.
+Tested on Debian x86-64 at Nabla `67f8e87b85ac8c1b58ea6dde3b39a9e05332d8ea`
+with the same tool versions as above.
+
+```sh
+dir=docs/research/mlir-control-flow
+work=$(mktemp -d)
+lib=$(llvm-config --libdir)
+c++ $(llvm-config --cxxflags) "$dir/validate.cpp" -L"$lib" -Wl,-rpath,"$lib" \
+  -lMLIR -l:libLLVM.so.19.1 -o "$work/validate"
+"$work/validate" "$dir/branches.mlir" sequence sequence
+python3 -B "$dir/check_direct.py" "$work/validate"
+```
+
+Arguments are file, source contract and entry symbol. Exit 0 means match,
+1 means mismatch (try `both eager`), and 2 means invalid or outside scope.
+All 13 candidates verified. Readback preceded lowering, then the harness
+deliberately executed even the mismatches. All 117 selected CPU observations
+agreed with the expected readbacks across the nine inputs.
+
+| Control | At zero | At nonzero | Verdict |
+| --- | --- | --- | --- |
+| Three originals and AND with inverted test and exchanged edges | As above | As above | Match |
+| Eager AND | A0 | A0 | Mismatch |
+| Swapped AND with false skip value | A0 | 0 | Mismatch |
+| AND join receives input predicate | 0 | A1 | Mismatch |
+| AND omits write | 0 | 0 | Mismatch |
+| AND returns 256 | 256 | A256 | Mismatch |
+| OR writes A | A0 | 1 | Mismatch |
+| OR receives original x in sequence | B0 | A1 | Mismatch |
+| Repeat AND in sequence | B0 | AAB0 | Mismatch |
+| Call OR on zero before AND on x | B0 | BA0 | Mismatch |
+
+**Boundary.** Each path starts with zero or an arbitrary nonzero i64.
+The latter can flow through calls and edges. Testing equality or inequality
+against a known zero on the right needs no other bits. Using unknown bits
+as output or a final result is outside scope. Other supported operations
+are i1/i64 constants, i1 AND, zero extension from i1 to i64, direct unary
+i64 calls, branches and return. A revisited block in one invocation, an
+unsupported operation on a visited path or more than 64 operations per
+path including callees stops the check.
+
+The ill-typed edge above failed verification. Two additional verified
+comparisons both got status 2. Signed `x > 0` agrees at 0 and 1 but loses
+A at −7. Commuted `0 != x` preserves behavior and still falls outside the
+rule. Extra silent helper calls can pass. Only observable writes and results
+on the selected paths are compared. This assumes trusted fixtures, the
+reader and the earlier execution assumptions. It covers neither IO failure
+nor arbitrary MLIR and supplies no proof or general translation validator.
+
+**Inference.** Direct readback catches mistakes in the emitted edges without
+copying them into another graph. It still needs interpretation rules tied
+to MLIR and a source contract. A [separate executable graph](../checked-ir.md)
+could retain source identities and checked revisions across rewrites, but
+checking it alone would miss a swap introduced when emitting MLIR. Neither
+approach here binds a checked revision to the final executable. The choice
+remains open. A next test could swap only the emitted edges after checking
+a fixed source/target pair and compare which boundary reports the error.
 
 ### LLVM 19.1.7 primary sources
 
