@@ -66,6 +66,8 @@ mlir-opt "$dir/blocked.mlir" -o /dev/null
 mlir-opt "$dir/blocked.mlir" --convert-scf-to-cf --convert-to-llvm \
   --reconcile-unrealized-casts | mlir-translate --mlir-to-llvmir
 python3 "$dir/check.py"
+mlir-opt "$dir/trace.mlir" -o /dev/null
+python3 "$dir/boundaries.py"
 ```
 
 **Measured.** On Debian 13 x86-64, [LLVM 19.1.7](../mlir/README.md),
@@ -88,7 +90,58 @@ predicted wrong value while the serial kernel still matched.
 | Narrow each block | Seven-term cancellation | 0 | −18446744073709551616 |
 | Skip incomplete block | Five ones dotted with [0, 0, 0, 0, 7] | 7 | 0 |
 
-These samples rely on the harness and one CPU toolchain. They measure
-neither speed nor a compiler pass. **Next test.** Compare every completed
-block boundary with the corresponding serial prefix to catch misplaced
-terms even when they cancel in the final sum.
+## Can the final sum hide a wrong boundary?
+
+**Inferred.** Write S(k) for the ordered sum over [0, k). For this
+particular four-term schedule, the j-th completed block must yield
+S(min(4j, N)) for j = 1 through ceil(N/4). This includes the last short
+block. Empty inputs have no boundaries and both functions return zero.
+
+[boundaries.py](boundaries.py) instruments copies of the same two kernels
+immediately before the serial and outer blocked yields. Each runs once on
+the full input. Rerunning the blocked kernel on shorter inputs could change
+its schedule and hide a misplaced pair. [trace.mlir](trace.mlir) uses the
+CPU runner's host `putchar` to emit the exclusive end (one byte) followed
+by all 16 bytes of the i128 value, least significant first. End zero marks
+a separate return record for each kernel. These probes exist only in the
+experiment. The rewrite still requires private intermediates.
+
+The harness checks each serial prefix against Python integers and the
+unchanged C++ pilot on that prefix, then compares the entire ordered list
+of blocked endpoints and signed sums with the corresponding serial records.
+It checks both returns separately. Each control must preserve the final
+value, disagree at a boundary and produce exactly the predicted trace.
+
+**Measured** with the tools above on x86-64 Linux. Stock MLIR verified,
+lowered and ran all 25 inputs and three mutated kernels. The 22 original
+cases plus the three inputs below matched at all 62 boundaries, covering
+lengths 0–16 and tails of one, two and three terms. All controls verified
+and passed the final comparison.
+
+| Control | Expected boundaries | Observed boundaries | Both returns |
+| --- | --- | --- | ---: |
+| Swap blocks, N = 8 | (4, 2^63), (8, 0) | (4, −2^63), (8, 0) | 0 |
+| Drop tail, N = 10 | (4, 10), (8, 36), (10, 36) | (4, 10), (8, 36) | 36 |
+| Skip each block's first pair, N = 13 | (4, 6), (8, 28), (12, 45), (13, 45) | (4, 6), (8, 21), (12, 45), (13, 45) | 45 |
+
+- Dot eight copies of m with `[m, m, 0, 0, h, h, 2, 0]`. Using `i xor 4`
+  for both loads exchanges the two blocks. Their sums differ by 2^64,
+  so even comparing the low 64 bits at every boundary would miss this.
+- The last two products 9 and −9 cancel. Only the missing endpoint
+  distinguishes the shortened trace.
+- The skipped products are 0, 7, −7 and 0. Only the interior sum at
+  end 8 differs. Checking just the first and last blocks would miss it.
+
+**Limits.** Subtracting consecutive matching sums (starting at zero)
+establishes each block's net contribution on that run. Equal contributions
+can hide omissions within one block, and they cannot establish visit order
+or coverage. Conversely, exchanging whole blocks can preserve the exact
+final value for every input of that length while breaking this particular
+prefix correspondence. This check imposes no new condition on other
+schedules. These samples depend on the harness and one CPU toolchain.
+They establish neither a general proof nor a performance result. No
+optimization pass runs here.
+
+**Next test.** Trace the pair indices and omit two cancelling terms
+within one block. Check that the boundary sums agree while the index
+sequence exposes the omission.
