@@ -1,0 +1,21 @@
+fn choose(x: i64, y: i64) -> i64 {
+    emit("E");
+    var result = x;
+    if (y) {
+        emit("L");
+        result = y;
+    } else {
+        emit("R");
+    }
+    emit("J");
+    return result;
+}
+
+fn main() -> i64 {
+    decimal(choose(256,0)); put(10);
+    decimal(choose(256,0-7)); put(10);
+    decimal(choose(0,4294967296)); put(10);
+    decimal(choose(0,0)); put(10);
+    decimal(choose(0-7,0-7)); put(10);
+    return 0;
+}

@@ -305,6 +305,36 @@ unchecked diamond with E020. These examples assume the fixed shape,
 verifier and native compiler. They exercise pure values only and check
 neither a lowering pass nor effects.
 
+### Selected-path writes
+
+Run `./nabla run tests/ir/diamond/native_effects.nbl` and
+`./nabla run tests/ir/diamond/effects.nbl`. The first five lines must agree.
+With successful, unstaged IO each visited block writes one fixed byte in
+the [executor](../../tests/ir/diamond/execute.nbl). Entry writes E, the
+selected arm writes L or R, then the join writes J. The harness appends
+the full decimal i64 return and LF. Process status alone loses high bits.
+
+| Inputs (x, y) | Native and checked | Inverted control |
+| --- | --- | --- |
+| (256, 0) | ERJ256 | |
+| (256, −7) | ELJ-7 | |
+| (0, 4294967296) | ELJ4294967296 | |
+| (0, 0) | ERJ0 | ELJ0 |
+| (−7, −7) | ELJ-7 | ERJ-7 |
+
+The [native conditional](../../tests/ir/diamond/native_effects.nbl) chooses
+y on nonzero y and x otherwise. The [checked graph](../../tests/ir/diamond/effects.nbl)
+branches on y and returns the join argument. Its last two **control** runs
+branch on the entry result `!y` instead. Both graphs pass dominance checks.
+Equal inputs hide the wrong edge in the return, but reveal it in the bytes.
+`./nabla test` checks the exact lines in both generations, so writing both
+arm bytes or moving J before the arm also fails.
+
+These fixed writes belong to the experiment. The verifier still checks only
+value availability. This assumes the same compiler and runtime for both
+executions and covers neither IO failure nor translation to a backend.
+See also the [MLIR short-circuit control](mlir-control-flow/README.md).
+
 ### References
 
 - [Nabla contracts and trust](../language/contracts.md) and [logical foundations](foundations.md)
