@@ -1,0 +1,33 @@
+use scanner;
+
+fn main() -> i64 {
+    if (integer() != 0 || cursor() != 1 || at(0) != 32) { return 1; }
+    skip();
+    if (cursor() != 2 || integer() != 0 || cursor() != 3 || at(0) != 59) { return 2; }
+    advance(1);
+    if (cursor() != 4 || integer() != 9 || cursor() != 5) { return 3; }
+    advance(0);
+    if (cursor() != 6 || integer() != 42 || cursor() != 8) { return 4; }
+    advance(0 - 1);
+    if (cursor() != 9) { return 5; }
+    if (integer() != 9223372036854775807 || cursor() != 28 || at(0) != 120) { return 6; }
+    // Non-digit leaves cursor unchanged and returns zero.
+    if (integer() != 0 || cursor() != 28 || at(0) != 120) { return 7; }
+    skip();
+    if (cursor() != 28) { return 8; }
+    advance(1);
+    if (cursor() != 30) { return 9; }
+    text_arg();
+    if (cursor() != 32) { return 10; }
+    skip();
+    text_arg();
+    if (cursor() != 40) { return 11; }
+    skip();
+    if (cursor() != 47 || integer() != 0 || cursor() != 48) { return 12; }
+    text_arg();
+    if (cursor() != 53 || at(0) >= 0) { return 13; }
+    if (integer() != 0 || cursor() != 53) { return 14; }
+    advance(9223372036854775807);
+    if (cursor() != 53) { return 15; }
+    return 0;
+}
