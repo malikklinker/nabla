@@ -206,6 +206,81 @@ reader. The dynamic probes observe MLIR load operands on specific runs.
 They give no formal guarantee about lowering, physical memory accesses
 or how the loaded values reach the product.
 
-**Next test.** Keep both loads and indices intact but feed the wrong
-value to a sign extension. Find an input that also hides this error
-from the sum checks, then inspect the data flow into the multiply.
+## Can both loads execute but only one reach the product?
+
+**Measured.** Yes. Keep both loads and replace just `arith.extsi %y` with
+`arith.extsi %x`. For m = −2^31 take the following inputs.
+
+```text
+a = [1, 2, 3, 4, m, m, m, m]
+b = [3, 1, 7, 1, m, m, m, m]
+```
+
+All 44 events in the [pair experiment](pairs.py) still agree. Products
+3, 2, 21, 4 become 1, 4, 9, 16. Both blocks end at the expected sums
+30 and 2^64 + 30. Even observing each product would miss the substitution
+on equal inputs. The two loads have distinct SSA identities in either run.
+
+[readback.cpp](readback.cpp) uses the same optional
+[verifying MLIR parser](../mlir-control-flow/README.md#can-direct-readback-distinguish-the-wrong-calls)
+as the branch experiment. It consumes the uninstrumented function in
+operation order. It requires the two loops and clipped interval above,
+one direct load from each argument at the inner index, two signed
+extensions and plain i128 arithmetic. It compares actual SSA operands,
+including the loop initializers, both carried arguments, yields and
+return. Commuting the product or exchanging the two extensions is fine
+if both loads and both extensions still contribute once.
+
+Run from the root with the tools above plus matching Debian
+`llvm-19-dev` and `libmlir-19-dev` (tested with 1:19.1.7-3+b1).
+
+```sh
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+dir=docs/research/exact-dot-rewrite
+work=$(mktemp -d)
+lib=$(llvm-config --libdir)
+c++ $(llvm-config --cxxflags) "$dir/readback.cpp" -L"$lib" -Wl,-rpath,"$lib" \
+  -lMLIR -l:libLLVM.so.19.1 -o "$work/readback"
+"$work/readback" "$dir/blocked.mlir"
+python3 -B "$dir/check_readback.py" "$work/readback"
+```
+
+[check_readback.py](check_readback.py) submits each specialized kernel to
+the reader, then embeds that same text in the unprobed CPU test. All 22
+original cases matched. The controls also verified and ran. Change only
+the last two elements of b above to zero. The serial JIT, Python and
+`dot.cpp` give H + 30 for H = 2^63. Each row below gives an observed
+counterexample at that same extent, including all 128 bits.
+
+| Changed edge | Blocked JIT result |
+| --- | ---: |
+| Use x twice at extension or its extension twice at multiply | 2H + 30 |
+| Use y twice at extension or its extension twice at multiply | H + 60 |
+| Start each inner loop with the outer sum | H + 60 |
+| Add each product to the outer sum | 8 |
+| Yield only the last product of each block | 4 |
+| Add the block sum to zero or yield the block sum directly | H |
+| Return the initial zero | 0 |
+
+Eight of these ten controls also passed the full pair trace and unprobed
+comparison on a masking input. Both x duplications use the original a and
+b above. The other six use seven zeros followed by m on both sides. The
+outer-yield and return controls run only without probes.
+
+**Limits.** Exit 0 matches this shape. Exit 1 identifies a different SSA
+edge. For example, initializing the inner loop with the outer sum **and**
+combining its result with zero carries the prefix through exactly once.
+This equivalent variant got exit 1 and returned H + 30. Exit 2 declines
+an unsupported shape and 3 means parsing or verification failed.
+
+Commuting the multiply matched.
+Adding zero before the inner yield preserves the result but falls outside
+the rule. Two other unsupported changes, zero-extending y and widening
+after i32 multiplication, returned 30 − H and 30 respectively. Only the
+distinguishing executions establish numerical mismatches here.
+
+This trusts the fixtures, reader, harness and one CPU toolchain. It checks
+neither arbitrary MLIR equivalence nor the connection from a checked
+module to machine code. **Next test.** Change just one operand after
+readback and before lowering. Compare a second readback of the submitted
+kernel with the original verdict and the masked CPU observations.
