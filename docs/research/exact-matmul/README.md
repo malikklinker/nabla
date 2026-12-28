@@ -240,3 +240,88 @@ It establishes no aliasing, capacity, layout or general shape guarantee
 and selects no Nabla semantics, API, ABI or production backend.
 A next check could replay accepted and rejected shapes through one
 dynamic caller with changing inputs and compare each call in order.
+
+## Did every product reach its own cell exactly once?
+
+**Measured.** The three stock schedules above each matched **1,222 product
+visits and 122 zero fills** over nine calls. All three traversed the 525
+products of the 5×15 by 15×7 witness in different orders. A control that
+reversed just one operand kept every cell and each index's individual
+visit count correct, yet mispaired 420 products.
+
+Run the optional [visit check](visits.py) from the root with the same
+Debian MLIR 19.1.7 tools, Python and C++ compiler.
+
+```sh
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+python3 -B docs/research/exact-matmul/visits.py
+```
+
+**How the observation works.** First check the stock `@named` dump against
+the [existing loop model](schedules.py) to pin argument roles and the
+straight-line signed multiply and update. Apply any control edit, then
+probe the resulting fill, A load, B load, C load and C store. Each probe
+uses the site's own memref and both index operands. In the CPU JIT,
+`memref.extract_strided_metadata` supplies the offset and strides for
+`offset + row × stride₀ + col × stride₁`. For these in-bounds subviews
+of dense arguments the result identifies a logical element of its parent.
+
+For each update join the four element numbers in role order. Independently
+enumerate the Cartesian product of rows i, columns j and reduction indices
+p in Python. Expect exactly one copy of each tuple
+
+```text
+(A load, B load, C read, C write) = (i*K+p, p*N+j, i*N+j, i*N+j)
+```
+
+Compare multisets per call, counting the initial fill of each cell
+separately before any product. No tile sizes or order enter this oracle.
+Run every case with and without probes and compare statuses and all
+signed i128 cells with Python and the pilot on success, or with the
+last snapshot on rejection.
+
+**Why reuse C?** A single 5×7 destination goes through the following
+pairs of inner lengths. The first call uses the odd witness. Extend A
+with a zero column and B with a row of maximum i32 values for the third
+call. Skipping its dispatch in the K-first wrapper preserved every status
+and cell across the sequence, but lost 35 fills and 560 visits on call 3.
+
+| Ka, Kb | Status | Tiled fills | Product visits |
+| --- | --- | --- | --- |
+| 15, 15 | 0 | 35 | 525 |
+| 15, 16 | 3 | 0 | 0 |
+| 16, 16 | 0 | 35 | 560 |
+| 16, 17 | 2 | 0 | 0 |
+| 0, 0 | 0 | 35 | 0 |
+
+Separate calls cover (M, K, N) = (3, 7, 5), (0, 7, 5), (3, 7, 0)
+and (1, 16, 2). The last reaches 2^66 and −73786976260478468096.
+
+**In-bounds K-first controls.** On a second 5×15 by 15×7 input use
+`A[i,p] = i−3` and `B[p,j] = (p mod 7) × (1 + floor(j/2))`.
+All 35 cells stayed exact in every run. The check requires the full
+predicted multiset for each edit. Extra copies count individually.
+
+| Change | Missing | Extra |
+| --- | ---: | ---: |
+| Clip the last K tile to zero, omitting p = 14 | 35 | 0 |
+| Start both input subviews at K origin zero for every tile | 280 | 280 |
+| Reverse the local K index of A only | 420 | 420 |
+| Reverse both local K indices together | 0 | 0 |
+| Swap adjacent C columns on p = 14 for the read, write or both (three runs) | 30 each | 30 each |
+
+Reversals use the clipped extent minus one minus the local index, so
+singleton tails stay fixed. Reversing both inputs gave cell (0, 0) the
+order 6…0, 13…7, 14. Swapping both C indices preserves even the agreement
+of C read and write, while assigning products to the wrong cells.
+
+**Inferred limits.** With stable inputs, private exact sums and the
+existing K bound, any permutation has the same 2^66 magnitude bound
+on every partial sum. This reasoning would fail for observable prefixes
+or racing C updates. Coverage alone cannot check arithmetic. These probes
+observe only logical visits in the instrumented `@named` on this CPU JIT.
+They trust the fixture, argument bindings, printer, metadata and lowering.
+They cannot certify the uninstrumented execution, physical traffic or work
+elsewhere in the wrapper. This selects no Nabla semantics, layout, ABI
+or lowering and gives no GPU result. An independent next check could
+compare the same tuples after stock subview folding into base indices.

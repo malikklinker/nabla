@@ -1,7 +1,7 @@
 """Observe joined logical element indices in the stock tiled CPU kernels."""
 import re
 from collections import Counter
-from itertools import product
+from itertools import islice, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -101,16 +101,16 @@ def execute(loops, fixture):
         fills, visits = [], []
         for tag, value in records:
             if tag == STATUS:
-                if [(tag, value), *(next(records) for _ in snapshot[1:])] != snapshot:
+                if [(tag, value), *islice(records, len(snapshot) - 1)] != snapshot:
                     raise AssertionError(("traced status or cells", call))
                 break
             if tag == FILL and not visits:
                 fills.append(value)
             elif tag == LEFT:
-                b, read, write = next(records), next(records), next(records)
-                if (b[0], read[0], write[0]) != (RIGHT, READ, WRITE):
-                    raise AssertionError(("broken product record", call, b, read, write))
-                visits.append((value, b[1], read[1], write[1]))
+                group = [(tag, value), *islice(records, 3)]
+                if [t for t, _ in group] != [LEFT, RIGHT, READ, WRITE]:
+                    raise AssertionError(("broken product record", call, group))
+                visits.append(tuple(v for _, v in group))
             else:
                 raise AssertionError(("unexpected record", call, tag, value))
         else:
@@ -127,9 +127,13 @@ def rectangle(m, k, n):
             for i, j, p in product(range(m), range(n), range(k))]
 
 
-def coverage(observation):
-    fills, visits = observation
-    return fills, Counter(visits)
+def check_coverage(observation, fills, products):
+    actual_fills, visits = observation
+    for label, expected, actual in [("fills", fills, actual_fills),
+                                    ("products", products, Counter(visits))]:
+        if actual != expected:
+            raise AssertionError((label, "missing", (expected - actual).most_common(3),
+                                  "extra", (actual - expected).most_common(3)))
 
 
 def replace_once(text, old, new):
@@ -160,14 +164,14 @@ def controls(exe, loops):
     exact = rectangle(5, 15, 7)
     fills = Counter(range(35))
     original, = execute(loops, fixture)
-    if coverage(original) != (fills, Counter(exact)):
-        raise AssertionError("bad control baseline")
+    check_coverage(original, fills, Counter(exact))
 
     def check(name, changed, predicted, reorder=False):
         actual, = execute(changed, fixture)
         wanted, got = Counter(exact), Counter(predicted)
-        if coverage(actual) != (fills, got) or (wanted == got) != reorder:
-            raise AssertionError(("ineffective or unexpected control", name))
+        check_coverage(actual, fills, got)
+        if (wanted == got) != reorder:
+            raise AssertionError(("ineffective control", name))
         if reorder:
             first = [x for x, _, _, dest in actual[1] if dest == 0]
             if first != flip or first == [x for x, _, _, w in original[1] if w == 0]:
@@ -180,7 +184,8 @@ def controls(exe, loops):
     repeat = replace_once(loops, "subview %arg0[%arg4, %arg3]", "subview %arg0[%arg4, %c0]")
     repeat = replace_once(repeat, "subview %arg1[%arg3, %arg5]", "subview %arg1[%c0, %arg5]")
     check("reuse K origin", repeat,
-          [(x - (x % 15 // 7) * 7, y % 49, r, w) for x, y, r, w in exact])
+          [(i * 15 + p % 7, (p % 7) * 7 + j, i * 7 + j, i * 7 + j)
+           for i, j, p in product(range(5), range(7), range(15))])
 
     reverse = replace_once(loops, "%3 = memref.load %subview[%arg6, %arg8]", """
         %last = arith.subi %0, %c1 : index
@@ -191,27 +196,45 @@ def controls(exe, loops):
     both = replace_once(reverse, "%subview_4[%arg8, %arg7]", "%subview_4[%rev, %arg7]")
     check("reverse both", both, exact, reorder=True)
 
-    # On the last (zero) product swap adjacent columns for just one C
-    # access. The clipped singleton at j=6 maps to itself.
+    # On the last (zero) product swap adjacent columns for the C read,
+    # write, or both. The clipped singleton at j=6 maps to itself.
     tail = replace_once(loops, "%3 = memref.load", """
         %last = arith.subi %2, %c1 : index
         %other = arith.subi %last, %arg7 : index
         %tail = arith.cmpi eq, %0, %c1 : index
         %col = arith.select %tail, %other, %arg7 : index
         %3 = memref.load""")
-    for name, op in [("C read", "load"), ("C write", "store %9,")]:
-        changed = replace_once(tail, f"{op} %subview_5[%arg6, %arg7]",
-                               f"{op} %subview_5[%arg6, %col]")
+    for name, read, write in [("C read", True, False), ("C write", False, True),
+                              ("C both", True, True)]:
+        changed = tail
+        for op, change in [("load", read), ("store %9,", write)]:
+            if change:
+                changed = replace_once(changed, f"{op} %subview_5[%arg6, %arg7]",
+                                       f"{op} %subview_5[%arg6, %col]")
         predicted = []
         for x, y, r, w in exact:
-            if x % 15 == 14 and w % 7 < 6:
-                other = w + 1 - 2 * (w % 7 % 2)
-                if name == "C read":
+            i, j = divmod(w, 7)
+            if x % 15 == 14 and j < 6:
+                other = i * 7 + (j ^ 1)
+                if read:
                     r = other
-                else:
+                if write:
                     w = other
             predicted.append((x, y, r, w))
         check(name, changed, predicted)
+
+
+def check_stale(loops, sequence, baseline):
+    # Skip K=16 without changing the status. The previous K=15 result
+    # survives, so only the probes distinguish this from a fresh dispatch.
+    skipped = replace_once(loops, "scf.if %8 {", """
+    %short = arith.cmpi ult, %dim_0, %c16 : index
+    %dispatch = arith.andi %8, %short : i1
+    scf.if %dispatch {""")
+    stale = execute(skipped, sequence)
+    if stale == baseline or stale != [*baseline[:2], (Counter(), []), *baseline[3:]]:
+        raise AssertionError("expected only the third call to lose its work")
+    print("skipped K=16 with unchanged cells, missing 35 fills and 560 products")
 
 
 def main():
@@ -238,27 +261,17 @@ def main():
                 results = execute(loops, fixture)
                 for shape, actual in zip(shapes, results, strict=True):
                     m, k, n = shape or (0, 0, 0)
-                    expected = Counter(range(m * n)), Counter(rectangle(m, k, n))
-                    if coverage(actual) != expected:
-                        raise AssertionError((sizes, order, shape, "coverage mismatch"))
+                    check_coverage(actual, Counter(range(m * n)), Counter(rectangle(m, k, n)))
                     total += len(actual[1])
                 if fixture is sequence:
                     orders.add(tuple(results[0][1]))
-                    baseline = results
+                    if order == "kmn":
+                        check_stale(loops, sequence, results)
             print(sizes, order, total, "products matched")
+            if order == "kmn":
+                controls(exe, loops)
         if len(orders) != 3:
             raise AssertionError("expected three distinct traversals on 5x15x7")
-
-        # K-first only. Skipping K=16 leaves the previous K=15 result intact.
-        skipped = replace_once(loops, "scf.if %8 {", """
-    %short = arith.cmpi ult, %dim_0, %c16 : index
-    %dispatch = arith.andi %8, %short : i1
-    scf.if %dispatch {""")
-        stale = execute(skipped, sequence)
-        if stale == baseline or stale != [*baseline[:2], (Counter(), []), *baseline[3:]]:
-            raise AssertionError("expected only the third call to lose its work")
-        print("skipped K=16 with unchanged cells, missing 35 fills and 560 products")
-        controls(exe, loops)
 
 
 if __name__ == "__main__":
