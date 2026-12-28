@@ -1,0 +1,115 @@
+use freeze;
+use adapter;
+
+// Two mutable i64 parameters, as in read_function. Keep the header and
+// assignment targets fixed so freeze's x/y parameter mapping applies.
+fn expression_root(state: CompilerState) -> ExprId {
+    reset_tree(state.symbols,state.tree);
+    let root = parse(state.symbols,state.tree,1,0);
+    check_type(state.tree,root,0);
+    return root;
+}
+
+fn snapshot(state: CompilerState, builder: IrBuilder, root: ExprId) -> Invalid!CheckedSnapshot {
+    ir_reset(builder);
+    let value = ir_expression(builder,state.tree,root,0);
+    let saved = try freeze(IrBlock(builder,value));
+    return try verify(saved);
+}
+
+// Restrict the counter syntactically on the typed tree. These checks do
+// not supply the constants or operations to the emitter.
+fn counter_pair(tree: i64, root: ExprId, op: BinaryOp) -> ExprNode {
+    var node_value = read_node(tree,root);
+    while (node_value.tag == ExprGroup) { node_value = read_node(tree,node_value.child); }
+    if (node_value.tag != ExprBinary) { fail("expected counter expression"); }
+    let pair = read_binary(tree,node_value);
+    let lhs = read_node(tree,pair.left);
+    if (encode_op(pair.op) != encode_op(op) || lhs.tag != ExprVariable ||
+        source_byte(lhs.start) != 121) { fail("wrong counter operation"); }
+    return read_node(tree,pair.right);
+}
+
+fn small_integer(value: ExprNode, minimum: i64, maximum: i64) -> i64 {
+    if ((value.tag != ExprInteger && value.tag != ExprFolded) ||
+        value.payload < minimum || value.payload > maximum) { fail("outside counter range"); }
+    return 0;
+}
+
+fn assign_to(c: i64) -> i64 {
+    require(c);
+    return require(61);
+}
+
+fn experiment() -> Invalid!i64 {
+    let state = new_compiler();
+    let builder = new_ir_builder();
+    skip();
+    if (!starts("fn reduce(x: i64, y: i64) -> i64 {")) { fail("expected reduce"); }
+    advance(10);
+    bind_name(state.symbols,254);
+    advance(7);
+    bind_name(state.symbols,254);
+    advance(15);
+    begin_body(state.symbols,0);
+
+    assign_to(121);
+    let initial = expression_root(state);
+    let guard = counter_pair(state.tree,initial,BinaryOp.Multiply);
+    if (guard.tag != ExprGroup) { fail("expected grouped guard"); }
+    small_integer(counter_pair(state.tree,guard.child,BinaryOp.Less),1,17);
+    let start = try snapshot(state,builder,initial);
+    require(59);
+
+    if (!starts("while") || word(at(5))) { fail("expected while"); }
+    advance(5);
+    require(40);
+    let condition = expression_root(state);
+    small_integer(counter_pair(state.tree,condition,BinaryOp.Greater),0,16);
+    let test = try snapshot(state,builder,condition);
+    require(41);
+    require(123);
+    assign_to(120);
+    let update = try snapshot(state,builder,expression_root(state));
+    require(59);
+    assign_to(121);
+    let decrement = expression_root(state);
+    small_integer(counter_pair(state.tree,decrement,BinaryOp.Subtract),1,16);
+    let next = try snapshot(state,builder,decrement);
+    require(59);
+    require(125);
+
+    if (!starts("return") || word(at(6))) { fail("expected return"); }
+    advance(6);
+    let result = try snapshot(state,builder,expression_root(state));
+    require(59);
+    require(125);
+    if (at(0) >= 0) { fail("unexpected trailing input"); }
+    end_body(state.symbols);
+
+    // The five snapshots survive builder and parser reuse. Only the edges
+    // and sequential assignment order come from this fixed statement shell.
+    emit("func.func private @initial"); snapshot_function(start);
+    emit("func.func private @test"); snapshot_function(test);
+    emit("func.func private @update"); snapshot_function(update);
+    emit("func.func private @next"); snapshot_function(next);
+    emit("func.func private @result"); snapshot_function(result);
+    emit("func.func @reduce(%a: i64, %b: i64) -> i64 {"); put(10);
+    emit("  %n = func.call @initial(%a, %b) : (i64, i64) -> i64"); put(10);
+    emit("  cf.br ^header(%a, %n : i64, i64)"); put(10);
+    emit("^header(%x: i64, %y: i64):"); put(10);
+    emit("  %t = func.call @test(%x, %y) : (i64, i64) -> i64"); put(10);
+    emit("  %zero = arith.constant 0 : i64"); put(10);
+    emit("  %p = arith.cmpi ne, %t, %zero : i64"); put(10);
+    emit("  cf.cond_br %p, ^body, ^done"); put(10);
+    emit("^body:"); put(10);
+    emit("  %acc = func.call @update(%x, %y) : (i64, i64) -> i64"); put(10);
+    emit("  %i = func.call @next(%acc, %y) : (i64, i64) -> i64"); put(10);
+    emit("  cf.br ^header(%acc, %i : i64, i64)"); put(10);
+    emit("^done:"); put(10);
+    emit("  %r = func.call @result(%x, %y) : (i64, i64) -> i64"); put(10);
+    emit("  func.return %r : i64"); put(10);
+    emit("}"); return put(10);
+}
+
+fn main() -> i64 := match experiment() { Ok(status) => status, Err(reason) => 2 };

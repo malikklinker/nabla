@@ -317,3 +317,85 @@ IO, reader and toolchain as above. It does not bind the inspected file to
 the executable or check arbitrary effects, unreachable operations or later
 rewrites. An independent next check could replay an equivalent inverted
 test with exchanged successors on a generated chain.
+
+## Can a bounded source reduction use the existing checked expressions?
+
+**Measured.** On x86-64 Linux at base
+`c4879aa70b86a7eff32780c4ddf25c604964b99e`, the [loop probe](loop.nbl)
+compiled this [native function](reduce.nbl) through five
+[checked snapshots](../../../tests/ir/frozen/verify.nbl). Run the
+[comparison](check_loop.py) from the root with the LLVM 19.1.7 PATH and
+C++ reader build above, including a rebuild of `validate.cpp`.
+
+```sh
+python3 -B "$dir/check_loop.py" "$work/validate"
+```
+
+```nabla
+fn reduce(x: i64, y: i64) -> i64 {
+    y = y * (y < 17);
+    while (y > 0) {
+        x = x + y * y;
+        y = y - 1;
+    }
+    return x;
+}
+```
+
+**Contract.** For 1 ≤ y ≤ 16, add the sum of squares from y down to 1 to
+x modulo 2^64, interpreted as signed i64. Otherwise return x. The input
+guard belongs to this function. Negative y survives the multiplication
+but fails the signed test. At each header x includes exactly the terms
+already visited, and y is the next candidate. Using the decremented
+counter for the square would already lose 1 at y = 1.
+
+The probe recognizes the exact header, assignments to the two mutable
+parameters in the order shown, one while and a final return. The compiler
+[parser](../../../compiler/expressions.nbl) and type checker supply each
+expression. The typed counter forms are restricted to `y * (y < L)`,
+`y > B` and `y - D` with literal or folded L in 1…17, B in 0…16 and D
+in 1…16. Thus positive counters start at most at 16 and decrease without
+overflow, even if the last step crosses zero. All expressions must fit
+the existing pure three-step scalar snapshot. Each passes through
+`ir_expression`, `freeze`, `verify` and the [same adapter](../scalar-mlir/adapter.nbl)
+before use as a private MLIR function. The probe emits only after checking
+the complete input. Stock `cf.br` passes x and y together to the header,
+and `cf.cond_br` uses the checked test on every visit.
+
+**Evidence.** The harness runs the unchanged function and an observed
+copy through the native frontend. The copy prepends a false-returning
+observer with short-circuit OR to the condition. It records both signed
+values before every test, including the last. These rows and the return
+are fixed before MLIR emission. An independent Python calculation also
+checks every row. A second source changes all five expressions to use a
+folded limit of 9, stop at y ≤ 1, update x to y − 3x, subtract 2 from y
+and return x + y.
+
+`validate FILE --loop reduce` reads signed pairs on stdin. On verified
+MLIR it follows the actual calls and branches, reads all incoming values
+before rebinding block arguments, and reports every two-argument transfer
+and the final result on one line per input. It uses 64-bit APInt arithmetic,
+rejects overflow flags on visited arithmetic and limits each path to 1,024
+operations including leaf calls. The unary checks still reject cycles.
+The CPU build lowers the same file through stock LLVM tools.
+
+Both compiler generations and `./nabla run` agreed with Python and readback
+for 168 pairs per source, including signed extrema. CPU results matched
+all 336 rows per generation. In the first source, INT64_MAX and 3 returned
+−9223372036854775795. After emission, stock MLIR verified three edits.
+
+| Edit to the first source's MLIR | Readback versus native | CPU replay |
+| --- | --- | --- |
+| Pass old x instead of updated x on the backedge | 128 changed traces | 128 changed results |
+| Test y ≥ 0, adding a zero term | 152 changed traces | All results unchanged |
+| Pass unchanged y on the backedge at (1, 1) | Path budget exhausted | Deliberately skipped |
+
+**Limits.** The native [statement reader](../../../compiler/statements.nbl)
+emits C as it parses. The probe recognizes a fixed statement shape separately.
+Only expressions have checked snapshots. The loop edges are tested on the
+emitted module, with no checked cyclic Nabla graph. The ordinary `emit-ir`
+still rejects a block body with E120. This assumes trusted fixtures, the
+shared frontend, successful observations, reader and host toolchain.
+It establishes neither equivalence for all inputs nor preservation by
+later passes. A next independent check could inline the private functions
+and repeat the same state comparison on the resulting MLIR.

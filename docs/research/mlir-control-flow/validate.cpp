@@ -1,4 +1,4 @@
-// Optional readback of short-circuit fixtures and generated chains, LLVM 19.
+// Optional readback of short-circuit fixtures and bounded loops, LLVM 19.
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -7,6 +7,8 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include <cstdlib>
+#include <functional>
+#include <iostream>
 #include <optional>
 
 using namespace mlir;
@@ -41,16 +43,19 @@ struct Path {
   std::string bytes;
   unsigned budget; // operations across all calls on this path
   bool chain;
+  bool loop = false; // Only this mode has two concrete inputs and backedges.
 
-  Scalar run(StringRef name, Scalar input) {
+  Scalar run(StringRef name, Scalar input, Scalar second = {}, bool helper = false) {
+    unsigned arity = loop ? 2 : 1;
     auto fn = module.lookupSymbol<func::FuncOp>(name);
-    if (!fn || fn.getNumArguments() != 1 || fn.getNumResults() != 1 ||
+    if (!fn || fn.getNumArguments() != arity || fn.getNumResults() != 1 ||
         !fn.getArgumentTypes()[0].isSignlessInteger(64) ||
+        (loop && !fn.getArgumentTypes()[1].isSignlessInteger(64)) ||
         !fn.getResultTypes()[0].isSignlessInteger(64) ||
         fn.getArgAttrsAttr() || fn.getResAttrsAttr() ||
         !fn->getDiscardableAttrDictionary().empty())
-      unsupported("expected plain (i64) -> i64 function");
-    if (name == "n_put") {
+      unsupported("expected plain i64 function");
+    if (!loop && name == "n_put") {
       if (!fn.isExternal() || !fn.isPrivate() || !input)
         unsupported("expected external n_put with known byte");
       bytes.push_back(static_cast<unsigned char>(*input));
@@ -63,6 +68,8 @@ struct Path {
     // Each invocation has its own bindings, even for repeated calls.
     llvm::DenseMap<Value, Scalar> values;
     values[fn.getArgument(0)] = input;
+    if (loop)
+      values[fn.getArgument(1)] = second;
     // All i1 values are concrete. Only an i64 can carry the unknown.
     auto read = [&](Value value) {
       auto it = values.find(value);
@@ -74,10 +81,21 @@ struct Path {
     llvm::DenseSet<Block *> seen;
     auto jump = [&](Block *dest, ValueRange args) {
       block = dest;
-      for (auto [arg, value] : llvm::zip_equal(dest->getArguments(), args))
-        values[arg] = read(value);
+      // A backedge assigns all block arguments simultaneously.
+      SmallVector<Scalar> incoming;
+      for (Value value : args)
+        incoming.push_back(read(value));
+      for (auto [arg, value] : llvm::zip_equal(dest->getArguments(), incoming))
+        values[arg] = value;
+      if (loop && !incoming.empty()) {
+        if (helper || incoming.size() != 2 ||
+            !args[0].getType().isSignlessInteger(64) ||
+            !args[1].getType().isSignlessInteger(64))
+          unsupported("expected two loop arguments");
+        llvm::outs() << *incoming[0] << ' ' << *incoming[1] << ' ';
+      }
     };
-    while (seen.insert(block).second) {
+    while ((loop && !helper) || seen.insert(block).second) {
       for (Operation &op : *block) {
         if (budget == 0)
           unsupported("path budget");
@@ -93,6 +111,27 @@ struct Path {
             result = attr.getInt();
           else
             unsupported("expected i1 or i64 constant");
+        } else if (loop && isa<arith::AddIOp, arith::SubIOp, arith::MulIOp>(op)) {
+          // APInt truncates at 64 bits. Flags could produce poison instead.
+          auto arithmetic = [&](auto binary, auto evaluate) {
+            if (!binary.getType().isSignlessInteger(64) ||
+                binary.getOverflowFlags() != arith::IntegerOverflowFlags::none)
+              unsupported("expected wrapping i64 arithmetic");
+            return evaluate(APInt(64, *read(binary.getLhs())),
+                            APInt(64, *read(binary.getRhs()))).getSExtValue();
+          };
+          if (auto add = dyn_cast<arith::AddIOp>(op))
+            result = arithmetic(add, std::plus<>());
+          else if (auto sub = dyn_cast<arith::SubIOp>(op))
+            result = arithmetic(sub, std::minus<>());
+          else
+            result = arithmetic(cast<arith::MulIOp>(op), std::multiplies<>());
+        } else if (loop && isa<arith::CmpIOp>(op)) {
+          auto cmp = cast<arith::CmpIOp>(op);
+          if (!cmp.getLhs().getType().isSignlessInteger(64))
+            unsupported("expected i64 comparison");
+          result = arith::applyCmpPredicate(cmp.getPredicate(),
+              APInt(64, *read(cmp.getLhs())), APInt(64, *read(cmp.getRhs())));
         } else if (auto cmp = dyn_cast<arith::CmpIOp>(op)) {
           using P = arith::CmpIPredicate;
           if ((cmp.getPredicate() != P::eq && cmp.getPredicate() != P::ne) ||
@@ -110,12 +149,21 @@ struct Path {
           if (!both.getType().isSignlessInteger(1))
             unsupported("expected i1 AND");
           result = *read(both.getLhs()) & *read(both.getRhs());
+        } else if (loop && isa<arith::OrIOp>(op)) {
+          auto either = cast<arith::OrIOp>(op);
+          if (!either.getType().isSignlessInteger(1))
+            unsupported("expected i1 OR");
+          result = *read(either.getLhs()) | *read(either.getRhs());
         } else if (auto call = dyn_cast<func::CallOp>(op)) {
-          if (call.getNumOperands() != 1 || call.getNumResults() != 1)
+          if (helper || call.getNumOperands() != arity || call.getNumResults() != 1)
             unsupported("call arity");
           if (chain && call.getCallee() != "n_put")
             unsupported("only n_put in generated chains");
-          result = run(call.getCallee(), read(call.getOperand(0)));
+          if (loop)
+            result = run(call.getCallee(), read(call.getOperand(0)),
+                         read(call.getOperand(1)), true);
+          else
+            result = run(call.getCallee(), read(call.getOperand(0)));
         } else if (auto br = dyn_cast<cf::CondBranchOp>(op)) {
           if (*read(br.getCondition()))
             jump(br.getTrueDest(), br.getTrueDestOperands());
@@ -139,14 +187,15 @@ struct Path {
 
 int main(int argc, char **argv) {
   if (argc != 4) {
-    llvm::errs() << "usage: validate FILE (SOURCE|--observe) ENTRY\n";
+    llvm::errs() << "usage: validate FILE (SOURCE|--observe|--loop) ENTRY\n";
     return 2;
   }
+  bool loop = StringRef(argv[2]) == "--loop";
   bool observe = StringRef(argv[2]) == "--observe";
   auto contract = llvm::find_if(contracts, [&](const Contract &c) {
     return c.source == argv[2];
   });
-  if (!observe && contract == std::end(contracts))
+  if (!loop && !observe && contract == std::end(contracts))
     unsupported("unknown source");
 
   MLIRContext context;
@@ -157,6 +206,19 @@ int main(int argc, char **argv) {
     return 2;
   if (!module->getOperation()->getDiscardableAttrDictionary().empty())
     unsupported("module attributes");
+
+  if (loop) {
+    int64_t x, y;
+    while (std::cin >> std::ws && !std::cin.eof()) {
+      if (!(std::cin >> x >> y))
+        unsupported("expected signed input pair");
+      // Bound even a corrupted cycle. Only the entry can call helpers.
+      Path path{*module, {}, 1024, false, true};
+      auto result = path.run(argv[3], x, y);
+      llvm::outs() << *result << '\n';
+    }
+    return 0;
+  }
 
   bool mismatch = false;
   for (unsigned i : {0, 1}) {
