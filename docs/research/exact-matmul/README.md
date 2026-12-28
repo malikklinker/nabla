@@ -325,3 +325,113 @@ They cannot certify the uninstrumented execution, physical traffic or work
 elsewhere in the wrapper. This selects no Nabla semantics, layout, ABI
 or lowering and gives no GPU result. An independent next check could
 compare the same tuples after stock subview folding into base indices.
+
+## Does a narrower exact product help?
+
+**Measured.** Stock MLIR 19.1.7 narrows the two products in the serial
+and tiled loops with one pass. Both kernels still produce the expected
+signed i128 cells. On this x86-64 target the wide version already uses
+one multiply per product. The narrow version adds a copy and a shift.
+
+**Inferred.** Keep the same guard, stable signed i32 inputs, private C,
+zero fill and increasing reduction order. Write m = −2^31 and h = 2^31−1.
+The product lies in [m × h, m²]. Even m² = 2^62 fits signed i64, but it
+exceeds the signed i63 maximum by one. Sign-extend both inputs before
+multiplication and the product before addition. Each update then adds
+the same integer to the same previous value. The bound of 2^66 for
+a prefix of at most 16 terms still applies. The product bound alone
+does not justify narrowing the sum.
+
+Run from the repository root with the tools above plus Debian
+`llvm-19` and a C linker driver (`cc`, override with `CC`).
+
+```sh
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+dir=docs/research/exact-matmul
+python3 -B "$dir/widths.py"
+# Optional Linux x86-64 glibc microbenchmark. Choose an available CPU.
+taskset -c 2 python3 -B "$dir/width_timing.py"
+```
+
+[widths.py](widths.py) runs the existing stock M2 N3 K4 transform and
+loop conversion on the kernels plus guard. It canonicalizes both copies,
+running `--arith-int-narrowing=int-bitwidths-supported=32,64,128` first
+on just one. The pass inserts truncations after the wide extensions.
+Canonicalization folds each pair into one signed i32-to-i64 extension.
+A printer-specific comparison checks the entire resulting module against
+the baseline with only the two arithmetic sequences changed. The CPU
+runs the stock pass output. The text edits supply the comparison model
+and three deliberately wrong controls.
+
+After verification and the same LLVM dialect conversions as the JIT,
+`mlir-translate --mlir-to-llvmir`, `opt -O3` and `llc -O2 -filetype=obj`
+produce a native object per variant. The harness separately compiles
+the [dynamic caller](guarded.py) and links it with each inspected object.
+This keeps the fixture dimensions and constants out of kernel optimization.
+All four combinations of width and dispatch matched Python integers and
+the pilot on 26 cells each. The eight accepted shapes include signed
+extrema at K = 16, a 3×7 by 7×5 case with m² in the last corner update,
+empty dots and zero rows or columns. Seven rejections preserved the
+expected statuses and all 36 sentinels per combination. Those observations
+cannot exclude reads or restored writes on rejection.
+
+**Controls.** Run both dispatches on five nonempty shapes and compare
+each entire 16-byte cell with a separate Python prediction. The following
+rows use distinct calls on prefixes of five copies of m dotted with
+`[m, m, h, h, 2]`. They do not trace the intermediate state of a call.
+
+| K | Exact, both widths | Signed i63 product | Signed i64 sum | Zero-extended i64 product |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 2^62 | −2^62 | 2^62 | 2^62 |
+| 2 | 2^63 | −2^63 | −2^63 | 2^63 |
+| 5 | 0 | −2^64 | 0 | 3 × 2^64 |
+
+The controls use unflagged modular MLIR operations. The sum control
+truncates C or the loop argument, adds in i64 and sign-extends after
+each step. Its low bits agree with the exact sum modulo 2^64, so the
+last row masks the error seen at K = 2. Replacing a signed extension
+with an unsigned one adds 2^64 for each negative product.
+
+**Generated code.** Optimized LLVM has `mul nsw i128` versus
+`mul nsw i64` then `sext i64 … to i128`. Both feed `add i128`.
+The object disassembly shows the same difference in the serial kernel,
+its inlined copy in the guard, and the tiled kernel. After two signed
+loads the baseline uses one-operand `imulq` to obtain both halves directly
+in RDX:RAX. The alternative uses two-operand `imulq`, `movq` and
+`sarq $63` to construct the high half. Both use `addq` and `adcq`.
+Both objects have 1,706 bytes of .text including alignment.
+
+**Timing.** [width_timing.py](width_timing.py) measures repeated guarded
+calls on warm dense rectangles, including initialization of C. The middle
+shape has full tiles and the other two have tails on every axis.
+Each process runs serial then tiled, warming each once. Linux `clock()`
+measures process CPU time around a batch with about 12 million products.
+The driver combines every status and checks it and all final cells against
+Python outside the timer. Compilation, process startup and byte output are
+excluded. Separate objects and no link-time optimization keep the calls
+inside the timed loop.
+
+On a shared Xeon Platinum 8573C VM, pinned to logical CPU 2, two runs
+after other tests completed gave the following **narrow / wide** ratios.
+Each run used 16 process pairs per shape, alternating which width ran
+first. Entries give the median paired ratio [first, third quartiles].
+Below one favors narrowing.
+
+| M, K, N | Calls per batch | Kernel | Run 1 | Run 2 |
+| --- | ---: | --- | --- | --- |
+| 31, 7, 35 | 1579 | Serial | 1.124 [1.017, 1.164] | 1.096 [0.956, 1.207] |
+| | | Tiled | 0.998 [0.937, 1.099] | 0.999 [0.952, 1.099] |
+| 64, 16, 96 | 122 | Serial | 1.056 [0.941, 1.119] | 1.068 [0.982, 1.097] |
+| | | Tiled | 0.951 [0.893, 1.072] | 0.999 [0.919, 1.031] |
+| 127, 15, 131 | 48 | Serial | 0.987 [0.909, 1.041] | 0.945 [0.912, 1.112] |
+| | | Tiled | 0.973 [0.881, 1.155] | 1.039 [0.909, 1.122] |
+
+**Limits.** No consistent speedup emerged. The smallest serial case
+looked slower and 11 of 12 interquartile ranges straddled one.
+An exploratory run overlapping compiler tests was also noisy. These
+samples describe one CPU toolchain and repeat use of the same buffers.
+They cannot predict cold data, application workloads or GPU performance.
+The experiment trusts the fixture, printer, stock lowering and host tools.
+It changes no compiler behavior, API, ABI or layout assumptions. A next
+test could compare the same two objects' instruction sequences on a
+second native architecture with a widening multiply.
