@@ -94,8 +94,12 @@ def controls(loops, model, a, b, n, exact):
             raise AssertionError((name, "loop model missed change"))
         predicted = [sum(x * y for x, y in zip(row, col, strict=True))
                      for row in left for col in zip(*right, strict=True)]
-        if predicted == exact or (name == "B origin" and sum(predicted) != sum(exact)):
+        if predicted == exact:
             raise AssertionError((name, "ineffective control"))
+        if name == "B origin":
+            for start in range(0, len(exact), n):
+                if sum(predicted[start:start + n]) != sum(exact[start:start + n]):
+                    raise AssertionError("index control must preserve each row sum")
         compare(jit(changed), exact, predicted, (len(a), len(b), n))
         print(name, sum(x != y for x, y in zip(predicted, exact)), "cells differ",
               "checksum delta", sum(predicted) - sum(exact))

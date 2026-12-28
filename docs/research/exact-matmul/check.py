@@ -22,7 +22,7 @@ def cases():
     yield pattern(5, 6, 2)
     yield pattern(2, 5, 4)
     yield pattern(2, 0, 3)
-    # The corner cell gets 2^64 solely from the last K tile.
+    # The corner cell gets 2^64 solely from the last four products.
     yield [[1] * 16, [HI] * 16, [0] * 12 + [LO] * 4], [[HI, LO]] * 16, 2
     yield [[LO] * 16], [[LO, HI]] * 16, 2
 

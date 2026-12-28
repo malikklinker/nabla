@@ -75,5 +75,89 @@ matched the independently predicted A×A. Verification accepted both.
 one CPU toolchain. The subview count cannot establish operand identity,
 and matching examples cannot prove the transform correct. There is no
 Nabla matrix API, general shape or layout rule, backend choice, timing
-or GPU result here. A next independent check could vary tile sizes on
-the same inputs and compare the complete streams.
+or GPU result here.
+
+## Can the K tile run outermost?
+
+**Measured.** Yes on the same toolchain. Run the optional comparison from
+the repository root after setting PATH as above.
+
+```sh
+python3 -B docs/research/exact-matmul/schedules.py
+```
+
+[schedules.py](schedules.py) varies the stock `tile_using_for` in a temporary
+copy of [tile.mlir](tile.mlir). Sizes are in logical **M, N, K** order.
+The middle run isolates the size change before interchanging tiles.
+
+| Sizes | Interchange | Observed outer loops and steps | Matching cell pairs |
+| --- | --- | --- | --- |
+| 2, 3, 4 | default | M 2 → N 3 → K 4 | 107 / 107 |
+| 4, 2, 7 | default | M 4 → N 2 → K 7 | 107 / 107 |
+| 4, 2, 7 | `[2, 0, 1]` | K 7 → M 4 → N 2 | 107 / 107 |
+
+Each run repeats the seven A×B fixtures above, including six zero cells
+at K = 0 and the high-bit cases. The eighth has **M = 5, K = 15, N = 7**.
+Every axis has multiple tiles and a tail under both size choices. In the
+last schedule the final tile starts at K = 14, M = 4, N = 6 and has
+extent one on each axis. Python integers and the pilot agree on every
+expected cell. For each run we compare all 214 ordered tag and signed
+i128 records, including both outputs of each pair.
+
+**Structural check.** For all 24 transforms we compare the printed
+`@named` body and its affine maps with a separately written loop nest
+printed by `mlir-opt` without transformation passes. This checks the
+zero fill, dimension sources, nested bounds and steps, each
+`min(step, dimension − origin)`, all three subview bases, offsets,
+extents and strides, and the inner M, N, K loads and store. Two distinct
+signed extensions feed the i128 product, which adds to the loaded C cell.
+The JIT lowers the exact dump checked. As a spot check, translating
+the K-first witness after the lowering passes in `jit` with
+`mlir-translate --mlir-to-llvmir` showed both i32 loads feeding separate
+`sext` instructions, then `mul i128`, `add i128` and `store i128` in
+`@named`.
+
+To inspect the last schedule separately, run the following from the root.
+
+```sh
+dir=docs/research/exact-matmul
+lib=$(mktemp)
+sed 's/tile_sizes .*/tile_sizes [4, 2, 7] interchange = [2, 0, 1]/' "$dir/tile.mlir" > "$lib"
+mlir-opt "$dir/kernels.mlir" \
+  --transform-preload-library=transform-library-paths="$lib" \
+  --transform-interpreter --convert-linalg-to-loops
+rm "$lib"
+```
+
+**Distinguishing controls.** Change only the K-first dump on the eighth
+fixture. All three variants still verify and retain three subviews.
+Each differs from the loop model. The serial stream stays exact and
+the entire tiled stream matches a separate Python prediction of the bug.
+
+| In-bounds change | Predicted effect | Changed cells out of 35 |
+| --- | --- | --- |
+| Start every B tile at column zero | Read column j mod 2 | 25 |
+| Zero-extend A | Use each x modulo 2^32 | 35 |
+| Clip K to min(7, remaining − 1) | Drop product 14 (zero-based) | 35 |
+
+The column coefficients in B are (0, 1, 2, 3, 4, −2, −5). Repeating the
+first two gives (0, 1, 0, 1, 0, 1, 0). Both sum to three, so every row
+sum survives the indexing error. The total is 8624 in both runs, yet
+cell (0, 2) changes from 464 to 576.
+
+**Inferred.** The outer interchange changes when different cells are
+visited. Each cell still sees increasing K after a single zero fill.
+The same partition and prefix bound apply with the new steps. This
+depends on stable inputs, independent destinations and observing only
+final cells. Running K tiles concurrently against the same C without
+synchronization could lose updates. A future schedule check should
+separate allowed traversal changes from obligations on coverage,
+input pairing, initialization and exact accumulation.
+
+**Limits.** The model deliberately targets this printer and these
+three nests. Even commuting the operands of the final add can fail
+the comparison while preserving the cells. A mismatch needs inspection. It trusts the harness and downstream
+lowering. These examples establish neither a general legality test nor
+a choice of schedule for Nabla. A next independent check could trace
+actual (i, j, k) visits on a small rectangle and compare the ordered
+K sequence per cell, including products that happen to be zero.
