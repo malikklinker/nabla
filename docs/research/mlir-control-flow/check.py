@@ -41,14 +41,14 @@ def native(tmp):
     return run("./nabla", "run", program)
 
 
-def build(tmp, module=HERE / "branches.mlir"):
-    run("mlir-opt", module)  # Includes the deliberately eager candidate.
+def build(tmp, module=HERE / "branches.mlir", driver=HERE / "driver.c"):
+    run("mlir-opt", module)
     lowered = run("mlir-opt", module, "--convert-to-llvm", "--reconcile-unrealized-casts")
     ir = run("mlir-translate", "--mlir-to-llvmir", data=lowered)
     obj = tmp / "branches.o"
     run("llc", "-filetype=obj", "-relocation-model=pic", "-o", obj, data=ir)
     exe = tmp / "branches"
-    run("cc", "-std=gnu11", "-I.", HERE / "driver.c", obj, "-o", exe)
+    run("cc", "-std=gnu11", "-I.", driver, obj, "-o", exe)
     return exe
 
 

@@ -1,0 +1,35 @@
+module emit_branch;
+use design.validate;
+
+// The two arms of a validated branch contain one Write and one Return.
+// Under the experiment's successful-IO assumption n_put returns i64 zero.
+fn emit_arm(arm: Arm, index: i64) -> i64 {
+    let writes = match arm { Arm.Write(byte) => 1, Arm.Return(n) => 0 };
+    let value = match arm { Arm.Write(byte) => byte, Arm.Return(n) => n };
+    if (writes) {
+        emit("  %byte"); decimal(index); emit(" = arith.constant "); decimal(value);
+        emit(" : i64"); put(10);
+        emit("  %written"); decimal(index); emit(" = func.call @n_put(%byte");
+        decimal(index); emit(") : (i64) -> i64"); put(10);
+    } else {
+        emit("  %skip"); decimal(index); emit(" = arith.constant "); decimal(value);
+        emit(" : i64"); put(10);
+    }
+    emit("  cf.br ^join"); decimal(index);
+    if (writes) { emit("(%written"); } else { emit("(%skip"); }
+    decimal(index); emit(" : i64)"); return put(10);
+}
+
+fn emit_branch(pair: Validated, index: i64) -> i64 {
+    let branch = validated_branch(pair);
+    emit("  %take"); decimal(index); emit(" = arith.cmpi ne, %v"); decimal(index - 1);
+    emit(", %zero : i64"); put(10);
+    emit("  cf.cond_br %take"); decimal(index); emit(", ^yes"); decimal(index);
+    emit(", ^no"); decimal(index); put(10);
+    emit("^yes"); decimal(index); emit(":"); put(10);
+    emit_arm(branch.nonzero,index);
+    emit("^no"); decimal(index); emit(":"); put(10);
+    emit_arm(branch.zero,index);
+    emit("^join"); decimal(index); emit("(%v"); decimal(index);
+    emit(": i64):"); return put(10);
+}
