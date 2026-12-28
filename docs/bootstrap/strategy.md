@@ -6,6 +6,11 @@
 4. The first compiler translates itself to second.c. GCC builds the second compiler used by the CLI.
 5. The second compiler translates itself to third.c. Verification compares second.c and third.c byte for byte. Both current executables run the conformance corpus.
 
+The default build compiles the reader and the digest-checked modern
+seed at `-O0`. Each runs one translation, so faster C compilation can
+outweigh the extra translation time and larger temporary executable.
+Both live generations and user programs still use `-O1`.
+
 The runtime supplies byte input, bounded storage, output, diagnostics and program entry. The source build trusts the snapshot, Python reader and loader, GCC, runtime and host utilities. The reader assumes the exact declarations of this snapshot, including one fallible function and integer matches. It cannot check programs or translate arbitrary compiler revisions. Binary reproducibility, logical correctness and independence from the host C implementation are separate milestones.
 
 ## Reproduction
