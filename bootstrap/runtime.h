@@ -8,14 +8,19 @@ _Static_assert(sizeof(I) == 8, "64-bit integers required");
 static unsigned char input[1048577];
 static size_t pos, length;
 static int loaded;
-static void read_input(void) {
-    if (loaded) return;
+static void load_input(void) {
     loaded = 1;
     length = fread(input, 1, sizeof input, stdin);
     if (ferror(stdin) || length == sizeof input) {
         fputs("input exceeds 1 MiB or read failed\n", stderr);
         exit(74);
     }
+}
+
+// Keep the per-byte check small. Only the first access reads stdin,
+// even if that read returns an empty input.
+static inline void read_input(void) {
+    if (!loaded) load_input();
 }
 
 I n_at(I offset) {

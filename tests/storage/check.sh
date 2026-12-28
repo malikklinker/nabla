@@ -7,7 +7,19 @@ python3 tools/modules.py "$tmp/source/lookahead.nbl" > "$tmp/lookahead.nbl"
 python3 tools/modules.py "$tmp/source/literals.nbl" > "$tmp/literals.nbl"
 printf 'a_9 Z99\t\r\n//abcdef\f\n\377Q' > "$tmp/source.in"
 printf '0 0;9 42 9223372036854775807x "" " ![]~"  //c\n 0"eof"' > "$tmp/literals.in"
+python3 -c 'import sys; sys.stdout.buffer.write(b"x" * 1048575 + b"Z")' > "$tmp/limit.in"
+{ cat "$tmp/limit.in"; printf x; } > "$tmp/oversized.in"
 for compiler in "$tmp/first" "$tmp/second"; do
+    translate "$compiler" tests/storage/input_boundary.nbl
+    "$tmp/program" < "$tmp/limit.in" > "$tmp/storage.out" 2> "$tmp/storage.err"
+    printf AZ | cmp - "$tmp/storage.out"
+    cmp /dev/null "$tmp/storage.err"
+    status=0
+    "$tmp/program" < "$tmp/oversized.in" > "$tmp/storage.out" 2> "$tmp/storage.err" || status=$?
+    [[ $status == 74 ]] || { echo "expected exit 74, got $status" >&2; exit 1; }
+    printf A | cmp - "$tmp/storage.out"
+    printf 'input exceeds 1 MiB or read failed\n' | cmp - "$tmp/storage.err"
+
     translate "$compiler" "$tmp/source.nbl"
     "$tmp/program" < "$tmp/source.in" > "$tmp/source.out"
     printf n_a_9 | cmp - "$tmp/source.out"
