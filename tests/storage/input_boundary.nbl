@@ -1,0 +1,10 @@
+fn main() -> i64 {
+    // This output must precede even a failed first read.
+    put(65);
+    if (source_byte(1048575) != 90 || cursor() != 0) { return 1; }
+    seek(1048575);
+    if (!starts("Z") || at(0) != 90 || at(1) >= 0) { return 2; }
+    step();
+    if (cursor() != 1048576 || at(0) >= 0) { return 3; }
+    return source_slice(1048575,1048576);
+}
