@@ -44,13 +44,48 @@ def reference(x, steps):
             x = 0  # successful put
         else:
             x = int(bool(x))
-    return bytes(output) + f"{x}\n".encode()
+    return bytes(output), x
+
+
+def paths(report):
+    # A decimal field per byte, then the complete result. LF and NUL in
+    # the trace cannot be confused with delimiters or a return value.
+    rows = report.splitlines()
+    expect("zero and nonzero paths", len(rows), 2)
+    for row in rows:
+        *writes, result = map(int, row.split())
+        yield bytes(writes), result
+
+
+def compare(validator, module, obligations, changes):
+    mismatches = {}
+    for name, expected in obligations.items():
+        report = run(validator, module, "--observe", f"chain_{name}")
+        for truth, actual in enumerate(paths(report)):
+            if actual != expected[truth]:
+                mismatches[name, truth] = actual
+    expect("source vs parsed MLIR differences", mismatches, changes)
+
+
+def expected_row(x, programs, changes):
+    row = bytearray()
+    for name, _, steps in programs:
+        writes, result = changes.get((name, int(bool(x))), reference(x, steps))
+        row.extend(writes + f"{result}\n".encode())
+    return bytes(row)
+
+
+def replay(tmp, module, programs, changes):
+    exe = build(tmp, module, tmp / "driver.c")
+    for x in INPUTS:
+        expect(f"MLIR input {x}", run(exe, data=f"{x}\n".encode()),
+               expected_row(x, programs, changes))
 
 
 def prepare(tmp, programs):
     shutil.copytree(ROOT / "compiler", tmp / "compiler")
     shutil.copytree(FIXTURES, tmp / "design")
-    for file in ("chain.nbl", "emit_branch.nbl"):
+    for file in ("chain_input.nbl", "chain.nbl", "obligations.nbl", "emit_branch.nbl"):
         shutil.copy(HERE / file, tmp)
     shutil.copy(HERE / "unvalidated.nbl", tmp / "unchecked.nbl")
     native = [source for _, source, _ in programs]
@@ -78,6 +113,7 @@ def reject(probe):
         ("x && put(1) || put(x)", 1, b"expected constant byte"),
         ("x || put(1) && put(2)", 1, b"expected put on the right"),
         ("x && put(1) || decimal(2)", 1, b"expected put on the right"),
+        ("(x)", 1, b"expected at least one logical operator"),
         ("x + put(2)", 1, b"expected logical operator"),
         ("put(1) && put(2)", 1, b"starting at parameter"),
         ("x && put(65); x", 1, b"unexpected trailing input"),
@@ -102,22 +138,51 @@ def depth_rejections(probe, compiler):
             if b"expression nesting limit" not in result.stderr:
                 raise SystemExit(f"unexpected depth diagnostic: {result.stderr!r}")
             if executable == probe:
-                expect("partial MLIR", result.stdout, b"")
+                expect("partial output", result.stdout, b"")
+
+
+def controls(functions):
+    # Reuse the original input instead of the first join. For path6
+    # (OR, OR, AND) this changes SSA identity but preserves truth.
+    edited = functions.copy()
+
+    def replace(name, old, new):
+        expect(f"one use in {name}", edited[name].count(old), 1)
+        edited[name] = edited[name].replace(old, new)
+
+    for name in ("sequence", "path0", "path6"):
+        replace(name, b"%take2 = arith.cmpi ne, %v1,", b"%take2 = arith.cmpi ne, %v0,")
+    # Exchange the first two bytes of the all-OR trace, preserving
+    # multiplicity and result. Change only the last byte at max depth.
+    replace("path7", b"%byte1 = arith.constant 0 ", b"%byte1 = arith.constant 255 ")
+    replace("path7", b"%byte2 = arith.constant 255 ", b"%byte2 = arith.constant 0 ")
+    replace("many", b"%byte255 = arith.constant 65 ", b"%byte255 = arith.constant 0 ")
+    changes = {("sequence", 1): (b"A", 1), ("path0", 1): (b"\x00\xff", 0),
+               ("path7", 0): (b"\xff\x00\n", 0), ("many", 0): (b"A" * 254 + b"\0", 0)}
+    return edited, changes
 
 
 def check(tmp, validator):
     programs = list(cases())
     prepare(tmp, programs)
-    rows = {x: b"".join(reference(x, steps) for _, _, steps in programs) for x in INPUTS}
-    expected = b"".join(rows.values())
+    expected = b"".join(expected_row(x, programs, {}) for x in INPUTS)
     expect("CLI native", run("./nabla", "run", tmp / "native.nbl"), expected)
     module = tmp / "chains.mlir"
     previous = None
     for generation in ("first", "second"):
         probe = tmp / f"{generation}.chain"
-        reject(probe)
-        depth_rejections(probe, tmp / generation)
+        source_probe = tmp / f"{generation}.obligations"
+        for executable in (probe, source_probe):
+            reject(executable)
+            depth_rejections(executable, tmp / generation)
         expect(generation, run(tmp / f"{generation}.native"), expected)
+
+        # Fix both source paths before generating or editing any MLIR.
+        obligations = {}
+        for name, source, steps in programs:
+            obligations[name] = list(paths(run(source_probe, data=source.encode())))
+            expect(f"{name} source vs Python", obligations[name],
+                   [reference(x, steps) for x in (0, 1)])
         functions = {name: run(probe, data=source.encode()) for name, source, _ in programs}
         if previous is not None:
             expect("MLIR across generations", functions, previous)
@@ -127,31 +192,23 @@ def check(tmp, validator):
         if validator:
             for name in FUNCTIONS:
                 run(validator, module, name, f"chain_{name}")
-        exe = build(tmp, module, tmp / "driver.c")
-        for x in INPUTS:
-            expect(f"{generation} MLIR input {x}", run(exe, data=f"{x}\n".encode()), rows[x])
+            compare(validator, module, obligations, {})
+            print(f"{generation}: both parsed paths matched all {len(programs)} source contracts")
+        replay(tmp, module, programs, {})
         print(f"{generation}: {len(INPUTS) * len(programs)} native and MLIR results "
               "and exact byte traces matched Python")
 
-        # Both individual branches passed validate. Break only their connection.
-        site = b"%take2 = arith.cmpi ne, %v1,"
-        edited = functions.copy()
-        for name in ("sequence", "path0"):
-            expect(f"one use in {name}", functions[name].count(site), 1)
-            edited[name] = functions[name].replace(site, site.replace(b"%v1", b"%v0"))
+        edited, changes = controls(functions)
         module.write_bytes(declaration + b"".join(edited.values()))
         if validator:
             result = subprocess.run([validator, module, "sequence", "chain_sequence"],
                                     capture_output=True)
             expect("stale input readback", result.returncode, 1)
             expect("readback witness", result.stdout, b'zero "B" 0\nnonzero "A" 1\nmismatch\n')
-        exe = build(tmp, module, tmp / "driver.c")
-        expect("zero control", run(exe, data=b"0\n"), rows[0])
-        # path0 is three ANDs. Retesting -7 writes an extra 0xff but
-        # keeps the return at zero, invisible to a value-only comparison.
-        changed = {"sequence": b"A1\n", "path0": b"\x00\xff0\n"}
-        witness = b"".join(changed.get(name, reference(-7, steps)) for name, _, steps in programs)
-        expect("stale input", run(exe, data=b"-7\n"), witness)
+            compare(validator, module, obligations, changes)
+            print(f"{generation}: readback caught four changed paths, path6 still matched")
+        # Deliberately execute even the mismatches as an independent check.
+        replay(tmp, module, programs, changes)
         print(f"{generation}: stale input changed sequence(-7) from AB0 to A1 "
               "and added 0xff to path0(-7) without changing its result")
 
