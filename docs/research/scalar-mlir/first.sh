@@ -19,7 +19,7 @@ python3 tools/modules.py compiler/main.nbl | "$work/modern" > "$work/first.c"
 compile first
 if [[ ${2:-} == frozen || ${2:-} == diamond || ${2:-} == source || ${2:-} == chain ]]; then
     if [[ $2 == chain ]]; then
-        programs=(chain native)
+        programs=(chain obligations native)
         mismatch='expected `Validated`, found `CheckedBranch`'
     elif [[ $2 != frozen ]]; then
         if [[ $2 == source ]]; then

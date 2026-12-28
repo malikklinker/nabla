@@ -1,4 +1,4 @@
-// Optional readback of the hand-written short-circuit fixture, LLVM 19.
+// Optional readback of short-circuit fixtures and generated chains, LLVM 19.
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -39,7 +39,8 @@ using Scalar = std::optional<int64_t>;
 struct Path {
   ModuleOp module;
   std::string bytes;
-  unsigned budget = 64; // operations across all calls on this path
+  unsigned budget; // operations across all calls on this path
+  bool chain;
 
   Scalar run(StringRef name, Scalar input) {
     auto fn = module.lookupSymbol<func::FuncOp>(name);
@@ -112,6 +113,8 @@ struct Path {
         } else if (auto call = dyn_cast<func::CallOp>(op)) {
           if (call.getNumOperands() != 1 || call.getNumResults() != 1)
             unsupported("call arity");
+          if (chain && call.getCallee() != "n_put")
+            unsupported("only n_put in generated chains");
           result = run(call.getCallee(), read(call.getOperand(0)));
         } else if (auto br = dyn_cast<cf::CondBranchOp>(op)) {
           if (*read(br.getCondition()))
@@ -136,13 +139,14 @@ struct Path {
 
 int main(int argc, char **argv) {
   if (argc != 4) {
-    llvm::errs() << "usage: validate FILE SOURCE ENTRY\n";
+    llvm::errs() << "usage: validate FILE (SOURCE|--observe) ENTRY\n";
     return 2;
   }
+  bool observe = StringRef(argv[2]) == "--observe";
   auto contract = llvm::find_if(contracts, [&](const Contract &c) {
     return c.source == argv[2];
   });
-  if (contract == std::end(contracts))
+  if (!observe && contract == std::end(contracts))
     unsupported("unknown source");
 
   MLIRContext context;
@@ -156,15 +160,25 @@ int main(int argc, char **argv) {
 
   bool mismatch = false;
   for (unsigned i : {0, 1}) {
-    Path path{*module, {}};
+    // Initial zero and return, then at most five operations per step
+    // (compare, branch, constant, call, jump). No helper recursion here.
+    Path path{*module, {}, observe ? 2u + 5 * 255 : 64u, observe};
     Scalar result = path.run(argv[3], i ? std::nullopt : Scalar(0));
     if (!result)
       unsupported("input-dependent return bits");
+    if (observe) {
+      // One field per byte, then the full signed result, even for silent paths.
+      for (unsigned char byte : path.bytes)
+        llvm::outs() << unsigned(byte) << ' ';
+      llvm::outs() << *result << '\n';
+      continue;
+    }
     llvm::outs() << (i ? "nonzero" : "zero") << " \"";
     llvm::outs().write_escaped(path.bytes) << "\" " << *result << "\n";
     const auto &expected = contract->paths[i];
     mismatch |= path.bytes != expected.bytes || *result != expected.result;
   }
-  llvm::outs() << (mismatch ? "mismatch\n" : "match\n");
+  if (!observe)
+    llvm::outs() << (mismatch ? "mismatch\n" : "match\n");
   return mismatch ? 1 : 0;
 }

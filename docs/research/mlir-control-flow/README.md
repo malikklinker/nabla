@@ -202,7 +202,7 @@ layout as the harness. Supply the external runtime declaration once.
 set -eo pipefail
 probe=$(mktemp -d)
 cp -R compiler tests/ir/design "$probe/"
-cp "$dir/chain.nbl" "$dir/emit_branch.nbl" "$probe/"
+cp "$dir/chain_input.nbl" "$dir/chain.nbl" "$dir/emit_branch.nbl" "$probe/"
 ./nabla build "$probe/chain.nbl" -o "$probe/lower"
 echo 'fn choose(arg: i64) -> i64 := (arg && put(65)) || put(66);' |
   "$probe/lower" > "$probe/function.mlir"
@@ -234,7 +234,7 @@ checks the existing depth bound on groups, calls and arguments too.
 Both paths rejected four depth-257 cases, including one extra group
 around the first call. Each probe rejection left stdout empty.
 
-Ten other rejected inputs included a late byte of 256 and
+Eleven other rejected inputs included a late byte of 256 and
 `x || put(1) && put(2)`. Flattening the latter would write 2 on nonzero x
 even though the entire right operand should be skipped.
 
@@ -246,14 +246,74 @@ input. MLIR still verifies. At −7 the CPU observations change as follows.
 | `(x && put(65)) \|\| put(66)` | AB, 0 | A, 1 |
 | `x && put(0) && put(255) && put(10)` | 00 hex, 0 | 00 ff hex, 0 |
 
-The optional direct reader matched all three existing contracts on generated
-MLIR and detected the edited sequence. It has no contract for the other
-ten functions. The per-operation validator cannot check the links between
+The original fixed table covered three contracts and detected the edited
+sequence. It had no contract for the other ten functions. The per-operation validator cannot check the links between
 operations. Staging hides partial output on rejection. A byte outside
 0–255 gives status 2 with no diagnostic. Other unsupported forms can
 report the end of input after the tree has been parsed. As before, execution
 assumes successful unstaged IO, the shared frontend and runtime, and the
 host toolchain. The normal `emit-ir` still rejects the effectful sequence
 with E120. This experiment leaves general effects, IO failure, graph design
-and backend selection open. A next isolated test could check whether the
-reader detects an extra write with the result held fixed on generated MLIR.
+and backend selection open.
+
+## Can the reader check composition from the typed source?
+
+**Measured at base `50942b25912376a605d5797eed358d7762d0d6a7`.** With the
+same tools and the `check_chain.py --readback` command above, both compiler
+generations matched all 26 source paths before lowering. Each generation
+also matched 117 native and stock MLIR CPU observations against the Python
+oracle. The edited module still verified. Readback found exactly four
+differences, and CPU replay of that module agreed on all nine inputs.
+
+[Two probes](chain_input.nbl) share the frontend and byte checks. Before
+emission, [obligations.nbl](obligations.nbl) walks the typed left operand
+first, once starting false and once starting true. A taken call contributes
+one byte and makes the next input false. Skipping it preserves truth.
+These two cases suffice because no source operation can otherwise inspect
+the parameter. The probe imports no branch lowerer, validator or emitter.
+
+For an independent comparison on the single function above, use the same
+`probe` directory and compiled reader.
+
+```sh
+cp "$dir/obligations.nbl" "$probe/"
+./nabla build "$probe/obligations.nbl" -o "$probe/source"
+echo 'fn choose(arg: i64) -> i64 := (arg && put(65)) || put(66);' |
+  "$probe/source" > "$probe/expected"
+{ echo 'func.func private @n_put(i64) -> i64'; cat "$probe/function.mlir"; } > "$probe/module.mlir"
+"$work/validate" "$probe/module.mlir" --observe chain_choose > "$probe/actual"
+diff -u "$probe/expected" "$probe/actual"
+```
+
+Each row lists decimal bytes followed by the signed i64 result. Here the
+rows are `66 0` and `65 66 0`. Exit 0 in `--observe` mode means the reader
+completed. The caller compares the rows. Exit 2 still declines invalid
+or unsupported input. Only calls to `n_put` are allowed on visited paths
+in this mode. The limit is 1,277 operations per path, counting the initial
+zero, up to five operations for each of 255 steps, and the return.
+The three named contracts retain their 64-operation limit and verdicts.
+
+[The harness](check_chain.py) keeps the source rows fixed across edits.
+It follows actual SSA values, successor operands and block arguments via
+[the reader](validate.cpp) on the same file subsequently given to
+`mlir-opt`. The independent Python table predicts both the source rows
+and the raw output streams from executing the programs. It also specifies
+the expected differences for the deliberately broken targets.
+
+| Edit after branch validation | Affected input | Writes before → after (hex) | Result |
+| --- | --- | --- | --- |
+| Reuse x in sequence | nonzero | 41 42 → 41 | 0 → 1 |
+| Reuse x in path0 | nonzero | 00 → 00 ff | 0 |
+| Exchange the first two bytes in path7 | zero | 00 ff 0a → ff 00 0a | 0 |
+| Change only the last byte of many | zero | 255 copies of 41 → 254 copies and 00 | 0 |
+
+**Limit.** Reusing x for the second OR of `path6` (OR, OR, AND) also passed.
+The first OR preserves the truth of x, so this stale operand changes neither
+writes nor result. Direct readback checks the restricted observable contract
+without another executable graph. It cannot certify operand provenance.
+A separate graph could retain source identities but would still need a
+check at emission. This experiment trusts the shared frontend, successful
+IO, reader and toolchain as above. It does not bind the inspected file to
+the executable or check arbitrary effects, unreachable operations or later
+rewrites. An independent next check could replay an equivalent inverted
+test with exchanged successors on a generated chain.

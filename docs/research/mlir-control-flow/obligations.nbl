@@ -1,0 +1,36 @@
+use chain_input;
+
+// Fold the source alone. Each taken put contributes one decimal byte field
+// and returns false. A skipped call leaves the previous truth unchanged.
+fn observe(tree: i64, id: ExprId, depth: i64, initial: i64, seen: i64) -> Invalid!i64 {
+    let node_value = chain_node(tree,id,depth);
+    if (node_value.tag == ExprGroup) {
+        return try observe(tree,node_value.child,depth + 1,initial,seen);
+    }
+    if (node_value.tag == ExprVariable) {
+        if (!seen) { fail("expected at least one logical operator"); }
+        return initial;
+    }
+    if (node_value.tag != ExprBinary) { fail("expected chain starting at parameter"); }
+    let binary = read_binary(tree,node_value);
+    let left = try observe(tree,binary.left,depth + 1,initial,1);
+    let input = try checked_step(tree,binary,depth);
+    let step_value = inspect(input);
+    let taken = match step_value.op { Logic.And => left, Logic.Or => !left };
+    if (taken) {
+        decimal(step_value.byte); put(32);
+        return 0;
+    }
+    return left;
+}
+
+fn obligations() -> Invalid!i64 {
+    let state = new_compiler();
+    let input = parse_chain(state);
+    stage(1);
+    decimal(try observe(state.tree,input.root,0,0,0)); put(10);
+    decimal(try observe(state.tree,input.root,0,1,0)); put(10);
+    return stage(2);
+}
+
+fn main() -> i64 := match obligations() { Ok(status) => status, Err(reason) => 2 };

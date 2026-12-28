@@ -1,0 +1,81 @@
+module chain_input;
+use compiler.cleanup;
+use design.contract;
+
+// Match compiler/lower.nbl even for a flat left-associative chain.
+// Parser recursion alone does not bound the depth of the completed tree.
+fn chain_node(tree: i64, id: ExprId, depth: i64) -> ExprNode {
+    if (depth > MaxExprDepth) { fail("expression nesting limit"); }
+    return read_node(tree,id);
+}
+
+fn byte_argument(tree: i64, id: ExprId, depth: i64) -> i64 {
+    let arg = chain_node(tree,id,depth);
+    if (arg.tag == ExprGroup) { return byte_argument(tree,arg.child,depth + 1); }
+    if (arg.tag != ExprInteger && arg.tag != ExprFolded) { fail("expected constant byte"); }
+    return arg.payload;
+}
+
+// A single parameter is the only variable in scope. For a call the parser
+// records the end of the callee spelling in payload and checks its arity.
+fn put_byte(tree: i64, id: ExprId, depth: i64) -> i64 {
+    let call = chain_node(tree,id,depth);
+    if (call.tag == ExprGroup) { return put_byte(tree,call.child,depth + 1); }
+    let start = call.start;
+    if (call.tag != ExprCall || call.payload != start + 3 ||
+        source_byte(start) != 112 || source_byte(start + 1) != 117 ||
+        source_byte(start + 2) != 116) { fail("expected put on the right"); }
+    return byte_argument(tree,call.child,depth + 1);
+}
+
+fn unsupported_logic() -> Logic {
+    fail("expected logical operator");
+    return Logic.And;
+}
+
+fn logic(op: BinaryOp) -> Logic {
+    return match op {
+        BinaryOp.And => Logic.And, BinaryOp.Or => Logic.Or,
+        BinaryOp.Add => unsupported_logic(), BinaryOp.Subtract => unsupported_logic(),
+        BinaryOp.Multiply => unsupported_logic(), BinaryOp.Equal => unsupported_logic(),
+        BinaryOp.Different => unsupported_logic(), BinaryOp.Less => unsupported_logic(),
+        BinaryOp.LessEqual => unsupported_logic(), BinaryOp.Greater => unsupported_logic(),
+        BinaryOp.GreaterEqual => unsupported_logic()
+    };
+}
+
+fn checked_step(tree: i64, binary: BinaryExpr, depth: i64) -> Invalid!CheckedSource {
+    return try check_source(Source(logic(binary.op),put_byte(tree,binary.right,depth + 1)));
+}
+
+type ChainInput { slot: i64, root: ExprId }
+
+fn parse_chain(state: CompilerState) -> ChainInput {
+    let symbols = state.symbols;
+    skip();
+    if (!starts("fn") || word(at(2))) { fail("expected function"); }
+    advance(2);
+    if (starts("main") && !word(at(4))) { fail("main takes no arguments"); }
+    if (intrinsic() != 255) { fail("reserved function name"); }
+    // Reserve the spelling, but allow no calls to this function in its body.
+    let slot = bind_name(symbols,252);
+    require(40);
+    bind_name(symbols,254);
+    require(58);
+    if (argument_type(symbols)) { fail("expected i64"); }
+    require(41);
+    if (!starts("->")) { fail("expected return type"); }
+    advance(2);
+    if (argument_type(symbols)) { fail("expected i64"); }
+    if (!starts(":=")) { fail("expected expression body"); }
+    advance(2);
+    // Same borrow-log boundary as begin_body, without importing the C lowerer.
+    store64(symbols,offset_of(SymbolHeader,borrow_base),bytes_len(signature_table(symbols)));
+    reset_tree(symbols,state.tree);
+    let root = parse(symbols,state.tree,1,0);
+    check_type(state.tree,root,0);
+    require(59);
+    if (at(0) >= 0) { fail("unexpected trailing input"); }
+
+    return ChainInput(slot,root);
+}
