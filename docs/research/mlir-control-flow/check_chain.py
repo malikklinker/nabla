@@ -32,6 +32,8 @@ def cases():
         (arg && put(90)) || // the AND result feeds the first OR
         (put((comptime(45 + 45)))) || put(90) || put(13);""", [
         ("&", 90), ("|", 90), ("|", 90), ("|", 13)]
+    # The first call's argument reaches the native depth limit of 256.
+    yield "many", "fn many(x: i64) -> i64 := x" + " || put(65)" * 255 + ";", [("|", 65)] * 255
 
 
 def reference(x, steps):
@@ -88,6 +90,21 @@ def reject(probe):
             raise SystemExit(f"unexpected rejection for {source}: {result}")
 
 
+def depth_rejections(probe, compiler):
+    # These all parse, but the deepest node in the completed tree is at 257.
+    for prefix in ("x || put(65) || put(65)", "(x || put(65))",
+                   "x || (put(65))", "x || put((65))"):
+        expr = prefix + " || put(65)" * 254
+        source = f"fn many(x: i64) -> i64 := {expr};".encode()
+        for executable, data in [(probe, source), (compiler, source + b"fn main() -> i64 := 0;")]:
+            result = subprocess.run([executable], input=data, capture_output=True)
+            expect(f"{executable.name} depth status", result.returncode, 1)
+            if b"expression nesting limit" not in result.stderr:
+                raise SystemExit(f"unexpected depth diagnostic: {result.stderr!r}")
+            if executable == probe:
+                expect("partial MLIR", result.stdout, b"")
+
+
 def check(tmp, validator):
     programs = list(cases())
     prepare(tmp, programs)
@@ -99,6 +116,7 @@ def check(tmp, validator):
     for generation in ("first", "second"):
         probe = tmp / f"{generation}.chain"
         reject(probe)
+        depth_rejections(probe, tmp / generation)
         expect(generation, run(tmp / f"{generation}.native"), expected)
         functions = {name: run(probe, data=source.encode()) for name, source, _ in programs}
         if previous is not None:

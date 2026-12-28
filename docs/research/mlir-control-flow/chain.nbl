@@ -2,17 +2,30 @@ use compiler.cleanup;
 use design.lower;
 use emit_branch;
 
+// Match compiler/lower.nbl even for a flat left-associative chain.
+// Parser recursion alone does not bound the depth of the completed tree.
+fn chain_node(tree: i64, id: ExprId, depth: i64) -> ExprNode {
+    if (depth > MaxExprDepth) { fail("expression nesting limit"); }
+    return read_node(tree,id);
+}
+
+fn byte_argument(tree: i64, id: ExprId, depth: i64) -> i64 {
+    let arg = chain_node(tree,id,depth);
+    if (arg.tag == ExprGroup) { return byte_argument(tree,arg.child,depth + 1); }
+    if (arg.tag != ExprInteger && arg.tag != ExprFolded) { fail("expected constant byte"); }
+    return arg.payload;
+}
+
 // A single parameter is the only variable in scope. For a call the parser
 // records the end of the callee spelling in payload and checks its arity.
-fn put_byte(tree: i64, id: ExprId) -> i64 {
-    let call = read_node(tree,ungroup(tree,id));
+fn put_byte(tree: i64, id: ExprId, depth: i64) -> i64 {
+    let call = chain_node(tree,id,depth);
+    if (call.tag == ExprGroup) { return put_byte(tree,call.child,depth + 1); }
     let start = call.start;
     if (call.tag != ExprCall || call.payload != start + 3 ||
         source_byte(start) != 112 || source_byte(start + 1) != 117 ||
         source_byte(start + 2) != 116) { fail("expected put on the right"); }
-    let arg = read_node(tree,ungroup(tree,call.child));
-    if (arg.tag != ExprInteger && arg.tag != ExprFolded) { fail("expected constant byte"); }
-    return arg.payload;
+    return byte_argument(tree,call.child,depth + 1);
 }
 
 fn unsupported_logic() -> Logic {
@@ -34,13 +47,13 @@ fn logic(op: BinaryOp) -> Logic {
 // Visit the left operand first. Its join argument becomes this branch's
 // input. No expression arena ID escapes the current function.
 fn chain(tree: i64, id: ExprId, depth: i64) -> Invalid!i64 {
-    if (depth > MaxExprDepth) { fail("expression nesting limit"); }
-    let node_value = read_node(tree,ungroup(tree,id));
+    let node_value = chain_node(tree,id,depth);
+    if (node_value.tag == ExprGroup) { return try chain(tree,node_value.child,depth + 1); }
     if (node_value.tag == ExprVariable) { return 0; }
     if (node_value.tag != ExprBinary) { fail("expected chain starting at parameter"); }
     let binary = read_binary(tree,node_value);
     let previous = try chain(tree,binary.left,depth + 1);
-    let input = try check_source(Source(logic(binary.op),put_byte(tree,binary.right)));
+    let input = try check_source(Source(logic(binary.op),put_byte(tree,binary.right,depth + 1)));
     let target = try check_branch(lower(input));
     let pair = try validate(input,target);
     emit_branch(pair,previous + 1);

@@ -167,3 +167,93 @@ a fixed source/target pair and compare which boundary reports the error.
 - [Integer comparisons and zero extension](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/include/mlir/Dialect/Arith/IR/ArithOps.td)
 - [Function calls and returns](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/include/mlir/Dialect/Func/IR/FuncOps.td)
 - [LLVM IR target](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/docs/TargetLLVMIR.md)
+
+## Can typed source drive a chain of validated branches?
+
+**Measured.** On x86-64 Linux at base
+`8d218de952304060e897973d88e9985fe118bfab`, both current compiler generations
+produced identical MLIR for thirteen functions. The native executables,
+`./nabla run` and stock MLIR CPU execution matched the independent Python
+expectations on nine inputs each, including both i64 extrema. The optional
+[check](check_chain.py) uses the same LLVM 19.1.7 tools and
+[CPU build](check.py) as above, with GCC 14.2.0 and Python 3.12.14.
+
+```sh
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+dir=docs/research/mlir-control-flow
+python3 -B "$dir/check_chain.py"
+# To include the existing C++ reader, build validate.cpp as above and run
+python3 -B "$dir/check_chain.py" --readback "$work/validate"
+```
+
+The [probe](chain.nbl) reads one standalone unary i64 expression function.
+For example, this body writes ZZ followed by CR at zero, and ZZZ followed
+by CR for any nonzero input. Both return zero.
+
+```nabla
+fn again(arg: i64) -> i64 :=
+    (arg && put(90)) || put(comptime(45 + 45)) || put(90) || put(13);
+```
+
+To inspect one function independently, use the same temporary module
+layout as the harness. Supply the external runtime declaration once.
+
+```sh
+set -eo pipefail
+probe=$(mktemp -d)
+cp -R compiler tests/ir/design "$probe/"
+cp "$dir/chain.nbl" "$dir/emit_branch.nbl" "$probe/"
+./nabla build "$probe/chain.nbl" -o "$probe/lower"
+echo 'fn choose(arg: i64) -> i64 := (arg && put(65)) || put(66);' |
+  "$probe/lower" > "$probe/function.mlir"
+{ echo 'func.func private @n_put(i64) -> i64'; cat "$probe/function.mlir"; } | mlir-opt
+```
+
+The probe recognizes the header using the compiler scanner and bindings.
+The real [expression parser and checker](../../../compiler/expressions.nbl)
+supply the tree, including grouping, precedence, calls and folded integers.
+Starting at the single parameter, each successive operation must be
+`&&` or `||` with a right operand of `put` on a literal or folded byte.
+For each operation the probe calls the existing
+[checker](../../../tests/ir/design/contract.nbl),
+[lowerer](../../../tests/ir/design/lower.nbl), branch checker and
+[validator](../../../tests/ir/design/validate.nbl).
+The [emitter](emit_branch.nbl) takes a `Validated` pair. It tests the previous
+i64 result against zero, emits each arm in its own block and passes either
+the skip constant or the result of `n_put` to a join argument. The helper
+[build script](../scalar-mlir/first.sh) checks that passing a
+[merely checked branch](unvalidated.nbl) fails with E020 in both generations.
+
+**Controls.** The harness uses the original three expressions, every order of
+three logical operators with bytes 0, 255 and LF, the repeated writes
+above and a flat chain of 255 ORs. It compares raw bytes including the
+full decimal return and LF. For a flat chain the first call's argument
+reaches depth 256. Counting only binary operations would admit a 256th
+OR that [native lowering](../../../compiler/lower.nbl) rejects. The probe
+checks the existing depth bound on groups, calls and arguments too.
+Both paths rejected four depth-257 cases, including one extra group
+around the first call. Each probe rejection left stdout empty.
+
+Ten other rejected inputs included a late byte of 256 and
+`x || put(1) && put(2)`. Flattening the latter would write 2 on nonzero x
+even though the entire right operand should be skipped.
+
+After validation, the harness changes the second test to reuse the original
+input. MLIR still verifies. At −7 the CPU observations change as follows.
+
+| Source | Original writes, result | Edited writes, result |
+| --- | --- | --- |
+| `(x && put(65)) \|\| put(66)` | AB, 0 | A, 1 |
+| `x && put(0) && put(255) && put(10)` | 00 hex, 0 | 00 ff hex, 0 |
+
+The optional direct reader matched all three existing contracts on generated
+MLIR and detected the edited sequence. It has no contract for the other
+ten functions. The per-operation validator cannot check the links between
+operations. Staging hides partial output on rejection. A byte outside
+0–255 gives status 2 with no diagnostic. Other unsupported forms can
+report the end of input after the tree has been parsed. As before, execution
+assumes successful unstaged IO, the shared frontend and runtime, and the
+host toolchain. The normal `emit-ir` still rejects the effectful sequence
+with E120. This experiment leaves general effects, IO failure, graph design
+and backend selection open. A next isolated test could check whether the
+reader detects an extra write with the result held fixed on generated MLIR.
