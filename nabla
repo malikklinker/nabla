@@ -46,7 +46,9 @@ build_compiler() {
         "$tmp/reader" < "$root/bootstrap/modern.nbl" > "$tmp/modern.c"
         (cd "$tmp" && echo "$digest  modern.c" | sha256sum --check --status -) ||
             { echo 'Modern compiler translation mismatch' >&2; exit 1; }
-        compile_c "$tmp/modern.c" "$tmp/seed"
+        # Like the reader, the digest-checked seed runs just once. Save
+        # the cost of optimizing it. Both live generations stay at -O1.
+        compile_c "$tmp/modern.c" "$tmp/seed" -O0
     fi
     "$tmp/seed" < "$tmp/compiler.nbl" > "$tmp/first.c"
     compile_c "$tmp/first.c" "$tmp/first"
