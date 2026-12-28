@@ -77,13 +77,18 @@ fn mlir_step(index: i64, instruction: Step) -> i64 {
     put(10); return status;
 }
 
-fn emit_snapshot(checked: CheckedSnapshot) -> i64 {
+fn snapshot_function(checked: CheckedSnapshot) -> i64 {
     let body = inspect_snapshot(checked);
-    emit("func.func @probe(%p0: i64, %p1: i64) -> i64 {"); put(10);
+    emit("(%p0: i64, %p1: i64) -> i64 {"); put(10);
     emit("  %zero = arith.constant 0 : i64"); put(10);
     if (body.count > 0) { mlir_step(0,body.a); }
     if (body.count > 1) { mlir_step(1,body.b); }
     if (body.count > 2) { mlir_step(2,body.c); }
     emit("  func.return "); mlir_ref(body.result); emit(" : i64"); put(10);
     emit("}"); return put(10);
+}
+
+fn emit_snapshot(checked: CheckedSnapshot) -> i64 {
+    emit("func.func @probe");
+    return snapshot_function(checked);
 }
