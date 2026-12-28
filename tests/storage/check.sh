@@ -26,6 +26,11 @@ for compiler in "$tmp/first" "$tmp/second"; do
         cmp - "$tmp/format.out"
     printf 'span -9223372036854775808 9223372036854775807\nspan 0 10\n' | cmp - "$tmp/format.err"
 
+    translate "$compiler" tests/storage/word_boundary.nbl
+    "$tmp/program" < /dev/null > "$tmp/storage.out" 2> "$tmp/storage.err"
+    cmp /dev/null "$tmp/storage.out"
+    cmp /dev/null "$tmp/storage.err"
+
     translate "$compiler" tests/storage/buffers.nbl
     "$tmp/program" < /dev/null > "$tmp/storage.out" 2> "$tmp/storage.err"
     diff -u /dev/null "$tmp/storage.out"
@@ -43,6 +48,8 @@ for compiler in "$tmp/first" "$tmp/second"; do
         diff -u /dev/null "$tmp/storage.out"
         printf 'E002 storage: %s\n' "$reason" | diff -u - "$tmp/storage.err"
     done <<'CASES'
+invalid handle|load64(0, 0 - 1);
+invalid handle|store64(h + 1, 9223372036854775807, 0);
 invalid handle|bytes_len(0);
 invalid handle|bytes_get(h + 1, 0);
 invalid handle|bytes_resize(0 - 1, 1);
@@ -58,6 +65,8 @@ index out of bounds|bytes_set(h, 1, 0);
 index out of bounds|bytes_resize(h, 0); bytes_get(h, 0);
 invalid byte|bytes_set(h, 0, 0 - 1);
 invalid byte|bytes_set(h, 0, 256);
+word out of bounds|bytes_resize(h, 9); store64(h, 1, 42); bytes_resize(h, 8); load64(h, 1);
+word out of bounds|bytes_resize(h, 1048576); load64(h, 9223372036854775807);
 word out of bounds|load64(h, 0);
 word out of bounds|bytes_resize(h, 8); store64(h, 1, 0);
 word out of bounds|store64(h, 0 - 1, 0);

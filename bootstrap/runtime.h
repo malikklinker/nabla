@@ -326,7 +326,7 @@ static _Noreturn void storage_error(const char *reason) {
     exit(1);
 }
 
-static ByteBuffer *buffer_for(I handle) {
+static inline ByteBuffer *buffer_for(I handle) {
     if (handle < 1 || handle > buffer_count) storage_error("invalid handle");
     return &buffers[handle - 1];
 }
@@ -445,7 +445,7 @@ I n_decimal(I value) {
 
 // Check the complete word before computing its address. Byte order is
 // little endian even on a big-endian compiler host.
-static unsigned char *word_at(I handle, I offset) {
+static inline unsigned char *word_at(I handle, I offset) {
     ByteBuffer *buffer = buffer_for(handle);
     if (offset < 0 || offset > buffer->size - 8)
         storage_error("word out of bounds");
