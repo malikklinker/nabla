@@ -161,3 +161,82 @@ lowering. These examples establish neither a general legality test nor
 a choice of schedule for Nabla. A next independent check could trace
 actual (i, j, k) visits on a small rectangle and compare the ordered
 K sequence per cell, including products that happen to be zero.
+
+## Can a dynamic guard reject a rectangle before the zero fill?
+
+**Measured.** Yes for 14 rejected fixtures on the same Debian MLIR 19.1.7
+CPU JIT. Both paths returned the expected status and preserved every
+destination cell. The instrumented runs recorded no kernel entry, input
+load, C read or C store on rejection. A control that restored C before
+returning the same error produced six events per call.
+
+Run the optional [guard check](guarded.py) from the root with the tools
+above. To inspect the branch separately, translate the uninstrumented
+wrapper and kernels together.
+
+```sh
+dir=docs/research/exact-matmul
+python3 -B "$dir/guarded.py"
+cat "$dir/kernels.mlir" "$dir/guarded.mlir" |
+  mlir-opt --transform-preload-library=transform-library-paths="$dir/tile.mlir" \
+    --transform-interpreter --convert-linalg-to-loops |
+  mlir-opt --expand-strided-metadata --lower-affine --convert-scf-to-cf \
+    --convert-to-llvm --reconcile-unrealized-casts |
+  mlir-translate --mlir-to-llvmir
+```
+
+[The wrapper](guarded.mlir) reads six dimensions from valid rank-two
+identity-layout memrefs. Inputs are stable and readable throughout, and
+each call has its own private writable C. For A of shape M×Ka, B of
+shape Kb×N and C of shape R×S, the fixture uses these outcomes in order.
+
+| Condition | Status | Action |
+| --- | --- | --- |
+| Ka or Kb exceeds 16 | 2 | Skip both kernels |
+| Ka differs from Kb, R differs from M, or S differs from N | 3 | Skip both kernels |
+| Otherwise | 0 | Call either serial or tiled with K = Ka |
+
+This borrows [dynamic dot](../mlir/README.md#dynamic-lengths) precedence.
+For Ka = 16 and Kb = 17, checking equality first would return 3 instead
+of 2. Only K has a dot length limit. In the translated `@guarded`, two
+unsigned bounds and three equalities feed the branch before dispatch.
+The failure edge goes straight to the status selects. All element
+accesses, including the named kernel's fill, are inside the callees.
+Hoisting that fill would overwrite C even on an inner mismatch.
+
+**Observations.** Each shape runs with and without work probes. The caller
+casts independently sized buffers to dynamic memrefs. Serial cell number
+q in row order starts at 2^70 + q and its tiled counterpart at −(2^70 + q).
+The caller reports status and all 16 bytes of every C cell after each
+call. For the traced run the harness inserts records at kernel entry and
+after each printed `memref.load` and `memref.store` in the transformed
+kernels and wrapper, before adding the caller. It checks the site sequence
+and compares the ordered event kinds and signed values against Python
+loops for the serial and M2 N3 K4 traversals.
+
+* Nine accepted shapes gave 58 cell pairs matching Python and the pilot.
+  They include 3×7 by 7×5, M or N of 17, and K = 16 reaching 2^66.
+  At (M, K, N) = (2, 0, 3) each path wrote six zeros with no input
+  loads. With zero rows or columns, only kernel entry was observed.
+  The valid dot [3, −2] with [2, 3] gave zero after four input loads
+  per path.
+* Ten mismatches include independently shorter and longer axes, a 5×2
+  destination in place of 2×5, a wrong destination at K = 0 and a
+  wrong width with zero rows. Four bound failures cover 16/17, 17/16
+  and compatible 17/17 with empty and nonempty outputs.
+* **In-bounds control.** Run this verifier-accepted variant only on
+  1×17 by 17×1 with a 1×1 C. It read A[0,0] and B[0,0], saved C[0,0], filled
+  C with zero, stored the product 2 and restored the sentinel before
+  validation. Both runs returned 2 with unchanged cells. The extra
+  three loads and three stores distinguish this variant from rejection
+  without work. Neither kernel ran.
+
+**Limits.** These are logical observations of a particular loop dump.
+Probes can change optimization. Reading the first element of [3, 3]
+twice gives the same input trace as reading both in order. The trace
+cannot establish address identity or physical memory traffic.
+The experiment trusts the printer, harness, lowering and supplied storage.
+It establishes no aliasing, capacity, layout or general shape guarantee
+and selects no Nabla semantics, API, ABI or production backend.
+A next check could replay accepted and rejected shapes through one
+dynamic caller with changing inputs and compare each call in order.
