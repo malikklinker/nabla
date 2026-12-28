@@ -22,7 +22,7 @@ def cases():
     yield pattern(5, 6, 2)
     yield pattern(2, 5, 4)
     yield pattern(2, 0, 3)
-    # The corner cell gets 2^64 solely from the last K tile.
+    # The corner cell gets 2^64 solely from the last four products.
     yield [[1] * 16, [HI] * 16, [0] * 12 + [LO] * 4], [[HI, LO]] * 16, 2
     yield [[LO] * 16], [[LO, HI]] * 16, 2
 
@@ -85,12 +85,15 @@ func.func @main() {{
 """
 
 
-def execute(source):
-    loops = run(
-        ["mlir-opt", f"--transform-preload-library=transform-library-paths={HERE / 'tile.mlir'}",
+def transform(source, library):
+    return run(
+        ["mlir-opt", f"--transform-preload-library=transform-library-paths={library}",
          "--transform-interpreter", "--convert-linalg-to-loops"],
         input=source.encode(), stdout=PIPE, check=True,
     ).stdout
+
+
+def jit(loops):
     # Catch a silent no-op match on this fixture before running the same IR.
     if loops.count(b"memref.subview") != 3:
         raise AssertionError("expected tiled A, B and C views")
@@ -113,21 +116,30 @@ def check(exe, a, b, n, duplicate=False):
     tiled = reference(exe, a, a, n) if duplicate else serial
     if duplicate and serial == tiled:
         raise AssertionError("control must distinguish A and B")
-    records = execute(source)
-    expected = [record for x, y in zip(serial, tiled, strict=True)
-                for record in ((0, x), (1, y))]
+    records = jit(transform(source, HERE / "tile.mlir"))
     shape = len(a), len(b), n
-    if records != expected:
-        raise AssertionError((shape, expected, records))
+    compare(records, serial, tiled, shape)
     print(f"M,K,N={shape} checked {len(serial)} cells, "
           f"first pair {records[:2]}, last pair {records[-2:]}")
 
 
+def compare(records, serial, tiled, shape):
+    expected = [record for x, y in zip(serial, tiled, strict=True)
+                for record in ((0, x), (1, y))]
+    if records != expected:
+        raise AssertionError((shape, expected, records))
+
+
+def build_pilot(tmp):
+    exe = Path(tmp) / "dot"
+    run([os.environ.get("CXX", "g++"), "-std=c++17", "-O2",
+         HERE.parents[2] / "dot.cpp", "-o", exe], check=True)
+    return exe
+
+
 def main():
     with TemporaryDirectory() as tmp:
-        exe = Path(tmp) / "dot"
-        run([os.environ.get("CXX", "g++"), "-std=c++17", "-O2",
-             HERE.parents[2] / "dot.cpp", "-o", exe], check=True)
+        exe = build_pilot(tmp)
         for case in cases():
             check(exe, *case)
         square = pattern(5, 5, 5)
