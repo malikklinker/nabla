@@ -1,0 +1,13 @@
+// Check shorter names, equal tails and shared prefixes in declaration order.
+type Boxed { other: i64 }
+type Box { value: i64 }
+type B { n: i64 }
+type Bax { payload: B }
+type Box2 { item: Box }
+type Both { left: Bax, right: Box2 }
+
+fn identity<T>(x: T) -> T := x;
+fn main() -> i64 {
+    let pair = Both(Bax(B(12)), Box2(identity<Box>(Box(30))));
+    return pair.left.payload.n + pair.right.item.value - 42;
+}

@@ -195,17 +195,17 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> ExprId {
         let resolved = resolve(symbols);
         let kind = resolved.kind;
         let slot = resolved.slot;
+        let end = after_name();
         var nominal = 0;
         if (kind == 250) {
-            let declaration = find_type(types);
+            let declaration = find_type(types,end);
             nominal = canonical_type(types,declaration);
-            require_representation(types,nominal,start,after_name());
+            require_representation(types,nominal,start,end);
             if (declaration && !nominal) {
-                diag_range(start,after_name());
+                diag_range(start,end);
                 fail("value is not callable");
             }
         }
-        let end = after_name();
         advance(end - start);
         var callback = 0;
         var instance = 0;
