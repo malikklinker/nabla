@@ -373,10 +373,12 @@ and return x + y.
 
 `validate FILE --loop reduce` reads signed pairs on stdin. On verified
 MLIR it follows the actual calls and branches, reads all incoming values
-before rebinding block arguments, and reports every two-argument transfer
-and the final result on one line per input. It uses 64-bit APInt arithmetic,
-rejects overflow flags on visited arithmetic and limits each path to 1,024
-operations including leaf calls. The unary checks still reject cycles.
+before rebinding block arguments, and reports the header pair on each visit
+and the final result on one line per input. The original version counted
+every two-argument transfer. See the correspondence check below. The reader
+uses 64-bit APInt arithmetic, rejects overflow flags on visited arithmetic
+and limits each path to 1,024 operations including leaf calls. The unary
+checks still reject cycles.
 The CPU build lowers the same file through stock LLVM tools.
 
 Both compiler generations and `./nabla run` agreed with Python and readback
@@ -397,5 +399,115 @@ emitted module, with no checked cyclic Nabla graph. The ordinary `emit-ir`
 still rejects a block body with E120. This assumes trusted fixtures, the
 shared frontend, successful observations, reader and host toolchain.
 It establishes neither equivalence for all inputs nor preservation by
-later passes. A next independent check could inline the private functions
-and repeat the same state comparison on the resulting MLIR.
+later passes. The [updated check](check_loop.py) repeats that comparison
+after adding a forwarding block and running stock inlining.
+
+## Can the native parser supply typed statements to stock cf?
+
+**Measured at base `b6f8f54bf1abbccbb90e6683587c69a30eac3fb2`.** Both
+generations captured the same three functions and emitted identical MLIR.
+For each generation, all 504 sampled header traces and returns agreed with
+native execution and independent Python arithmetic. Stock MLIR CPU execution
+of the same module matched all returns. Tested on x86-64 Linux with LLVM
+and MLIR 19.1.7, GCC 14.2.0 and Python 3.12.14.
+
+Rebuild [validate.cpp](validate.cpp) as above. Run from the repo root.
+
+```sh
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+dir=docs/research/mlir-control-flow
+python3 -B "$dir/statements.py" < "$dir/scan.nbl" > "$work/scan.mlir"
+mlir-opt "$work/scan.mlir"
+echo '1 1' | "$work/validate" "$work/scan.mlir" --header=0,1,2 scan
+python3 -B "$dir/check_statements.py" "$work/validate"
+python3 -B "$dir/check_loop.py" "$work/validate"
+```
+
+For [scan](scan.nbl), the row `1 1 0 2 0 2 2` consists of two visits
+in `acc n total` order, then the return. After each step, `acc` includes
+the current term and `total` includes that **updated** accumulator. Reading
+all right-hand sides from the previous header would return 1 instead of 2.
+
+### Capture and preconditions
+
+The [bridge](capture.py) inserts [event calls](events.nbl) at checked,
+unique source anchors in a temporary copy of the Nabla compiler. The
+ordinary [function reader](../../../compiler/program.nbl), [statement
+parser](../../../compiler/statements.nbl), lookup, type checks and native
+lowering still run. The probe stages C privately and streams events to
+its parent. The public command publishes MLIR only after the whole input
+passes. Missing or ambiguous anchors stop the build. Changes in parser
+behavior still require reviewing these hooks.
+
+The parser reports the selected declaration's byte offset for each read
+and assignment while its symbol slot is live. The native lowerer visits
+the checked i64 tree in preorder before the next reset. The capture copies
+the scalar facts and source offsets, retaining neither reusable arena IDs
+nor spelling-based keys. The check includes two different declarations of
+`delta` in successive scopes and multiple functions in one parser process.
+
+The experiment accepts concrete two-parameter i64 functions with block
+bodies. Straight-line statements can declare `var` and `let` locals and
+update mutable bindings before, inside or after one while. There is one
+final return. Expressions use literals, folded integers, reads, groups,
+wrapping addition, subtraction, multiplication and comparisons. Calls,
+defer, other control flow, logical operators and non-i64 values fall
+outside the fragment. Inputs are raw functions, without module expansion.
+
+The condition must be `counter > B`. The last reaching initialization
+must be `seed * (seed < L)` with both reads of the same binding. The only
+body write to the counter must subtract D from it. The literal or folded
+bounds are 0 ≤ B ≤ 16, 1 ≤ L ≤ 17 and 1 ≤ D ≤ 16. A positive starting
+value is at most 16. Each taken step decreases it without overflow, so
+there are at most 16 iterations. This restriction leaves assignment order,
+local names and the other expressions up to the source.
+
+The [emitter](statements.py) keeps the latest SSA value for each binding.
+The header carries the entire outer environment, including invariant
+values. Branch arguments transfer simultaneously. An assignment updates
+one binding immediately after its right-hand side. Body-local bindings
+expire before the next header. The false edge sees the last tested state.
+This bypasses the earlier two-input scalar snapshots for the experiment.
+Production C, scalar IR, storage, bootstrap and runtime interfaces are
+unchanged. Ordinary `./nabla emit-ir` still rejects a block body with E120.
+
+### What counts as a header visit?
+
+In this fragment the mapped block is the unique block ending with
+`cf.cond_br` in the selected entry function. The reader requires a
+non-entry block and an explicit permutation of its i64 arguments.
+`--header=1,2,0` reads argument 1 first, then 2, then 0. The old
+`--loop` command uses `0,1`. Forwarding and body arguments still bind
+their actual incoming SSA values. Only transfers to the mapped block
+produce observations. Ambiguous tests, recursive entry calls on a visited
+path, invalid maps and exhausted budgets decline with status 2. Loop
+rows are buffered across the batch so a late failure publishes none.
+
+The [harness](check_statements.py) independently names source bindings
+for a false-returning observer before each native condition, including
+the final false test. It checks the unchanged and observed functions
+through `./nabla run` and both generations against Python, then fixes
+the native obligations before readback. Each function uses 168 pairs
+including signed extrema, zero, one and multiple iterations and wraparound.
+`sweep` decrements first and carries four values. `mix` uses a local
+counter, a folded guard, stride two, repeated writes and five values.
+
+| Control | Readback against source | Stock CPU |
+| --- | --- | --- |
+| Rotate header arguments and supply inverse map | All 504 matched | All matched |
+| Forward scan state, then canonicalize | All 168 matched at each step | All matched |
+| Forward both earlier reductions, then inline helpers | All 336 matched at each step | All matched |
+| Read old acc when updating total | 128 changed traces | 128 changed results |
+| Change sweep to include a zero term | 152 changed traces | All results unchanged |
+| Stall scan at (1, 1) | 1,024-operation budget exhausted | Skipped |
+
+**Limits.** A well-formed but wrong permutation can change the observed
+state without changing execution. An equivalent stale operand may be
+invisible. This checks sampled values at a supplied correspondence, with
+no claim of exact operand provenance, general equivalence or preservation
+through later passes. It assumes trusted sources, the shared frontend,
+the private hooks, successful IO, reader and host tools. The budget may
+also decline larger terminating examples. No compiler architecture or
+trust decision follows. A next test could remove an invariant header
+argument and check a separately supplied correspondence to its dominating
+SSA definition.

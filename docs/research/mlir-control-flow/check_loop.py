@@ -131,7 +131,20 @@ def check(tmp, validator):
             previous = emitted
             module.write_bytes(emitted)
             replay(tmp, validator, module, obligations)
-            print(f"{generation} {name}: {len(PAIRS)} full state traces and CPU results matched")
+            # Two-argument transfers alone do not identify a header. Add
+            # one on every visit and then inline the actual leaf helpers.
+            header = b"^header(%x: i64, %y: i64):"
+            expect("header count", emitted.count(header), 1)
+            module.write_bytes(emitted.replace(header, b"""^header(%p0: i64, %p1: i64):
+  cf.br ^test(%p0, %p1 : i64, i64)
+^test(%x: i64, %y: i64):"""))
+            replay(tmp, validator, module, obligations)
+            inlined = run("mlir-opt", module, "--inline")
+            expect("inlined helpers", b"call @" in inlined, False)
+            module.write_bytes(inlined)
+            replay(tmp, validator, module, obligations)
+            print(f"{generation} {name}: {len(PAIRS)} traces and CPU results matched "
+                  "before and after forwarding and inlining")
             if name != "native":
                 continue
 
