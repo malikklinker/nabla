@@ -109,12 +109,33 @@ fn matches_identifier(start: i64) -> i64 {
     return !word(source_byte(start + i));
 }
 
-fn find_type(types: i64) -> i64 {
+// Compare a known-length query with a declaration. The final byte rejects
+// many shared prefixes cheaply. It cannot establish a match by itself.
+// The declaration may be longer or end before that byte.
+fn same_type_name(start: i64, size: i64, last: i64) -> i64 {
+    if (source_byte(start + size - 1) != last) { return 0; }
+    var i = 0;
+    while (i < size - 1) {
+        if (source_byte(start + i) != at(i)) { return 0; }
+        i = i + 1;
+    }
+    return !word(source_byte(start + size));
+}
+
+fn find_type(types: i64, end: i64) -> i64 {
+    let begin = cursor();
+    let size = end - begin;
+    if (!size) { return 0; }
+    let last = source_byte(end - 1);
+    let limit = bytes_len(types);
     var id = 1;
-    while (id < bytes_len(types)) {
+    while (id < limit) {
         let start = load64(types,id + offset_of(TypeHeader,start));
-        if (start < 0 || (start >= cursor() && type_kind(types,id) != 2)) { return 0; }
-        if (type_kind(types,id) != 2 && matches_identifier(start)) { return id; }
+        if (start < 0) { return 0; }
+        if (type_kind(types,id) != 2) {
+            if (start >= begin) { return 0; }
+            if (same_type_name(start,size,last)) { return id; }
+        }
         id = next_type(types,id);
     }
     return 0;
@@ -129,9 +150,10 @@ fn canonical_type(types: i64, id: i64) -> i64 {
 
 fn read_type(types: i64) -> i64 {
     if (starts("i64") && !word(at(3))) { return advance(3); }
-    let id = find_type(types);
-    if (!id) { diag_range(cursor(),after_name()); fail("expected i64"); }
-    seek(after_name());
+    let end = after_name();
+    let id = find_type(types,end);
+    if (!id) { diag_range(cursor(),end); fail("expected i64"); }
+    seek(end);
     skip();
     return canonical_type(types,id);
 }
