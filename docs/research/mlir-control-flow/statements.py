@@ -4,10 +4,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from capture import ARITHMETIC, PREDICATES, Loop, capture, prepare_probe
+from capture import ARITHMETIC, PREDICATES, Branch, Loop, capture, prepare_probe
 
 
-def lower(fn, order=None, inner_order=None):
+def lower(fn, order=None, inner_order=None, join_order=None):
     lines = [f"func.func @{fn.name}(%a: i64, %b: i64) -> i64 {{"]
     env = dict(zip(fn.params, ("%a", "%b"), strict=True))
 
@@ -31,35 +31,59 @@ def lower(fn, order=None, inner_order=None):
         for statement in statements:
             if isinstance(statement, Loop):
                 loop(statement, "inner_", inner_order)
+            elif isinstance(statement, Branch):
+                diamond(statement)
             else:
                 # Each write takes effect before the next expression.
                 env[statement.target] = expr(statement.rhs)
 
-    def loop(node, prefix, permutation):
-        nonlocal env
-        bindings = list(env)
-        if permutation is not None:
-            if sorted(permutation) != list(range(len(bindings))):
-                raise ValueError("expected permutation of header slots")
-            bindings = [bindings[i] for i in permutation]
-
-        def branch():
-            values = ", ".join(env[key] for key in bindings)
-            types = ", ".join(["i64"] * len(bindings))
-            lines.append(f"  cf.br ^{prefix}header({values} : {types})")
-
-        branch()
-        slots = {key: f"%{prefix}h{i}" for i, key in enumerate(bindings)}
-        header = {key: slots[key] for key in env}
-        args = ", ".join(f"{v}: i64" for v in slots.values())
-        lines.append(f"^{prefix}header({args}):")
-        env = header.copy()
+    def condition(node):
         flag = expr(node.test)
         zero = emit("arith.constant 0 : i64")
-        test = emit(f"arith.cmpi ne, {flag}, {zero} : i64")
+        return emit(f"arith.cmpi ne, {flag}, {zero} : i64")
+
+    def layout(permutation):
+        bindings = list(env)
+        if permutation is None:
+            return bindings
+        if sorted(permutation) != list(range(len(bindings))):
+            raise ValueError("expected permutation of state slots")
+        return [bindings[i] for i in permutation]
+
+    def transfer(label, bindings):
+        values = ", ".join(env[key] for key in bindings)
+        types = ", ".join(["i64"] * len(bindings))
+        lines.append(f"  cf.br ^{label}({values} : {types})")
+
+    def enter(label, prefix, bindings, live):
+        slots = {key: f"%{prefix}{i}" for i, key in enumerate(bindings)}
+        args = ", ".join(f"{v}: i64" for v in slots.values())
+        lines.append(f"^{label}({args}):")
+        return {key: slots[key] for key in live}
+
+    def diamond(node):
+        nonlocal env
+        incoming = env
+        bindings = layout(join_order)
+        lines.append(f"  cf.cond_br {condition(node)}, ^yes, ^no")
+        for label, body in (("yes", node.yes), ("no", node.no or ())):
+            lines.append(f"^{label}:")
+            env = incoming.copy()
+            block(body)
+            transfer("join", bindings)
+        env = enter("join", "j", bindings, incoming)
+
+    def loop(node, prefix, permutation):
+        nonlocal env
+        bindings = layout(permutation)
+        label = prefix + "header"
+        transfer(label, bindings)
+        header = enter(label, prefix + "h", bindings, env)
+        env = header.copy()
+        test = condition(node)
         lines.extend([f"  cf.cond_br {test}, ^{prefix}body, ^{prefix}done", f"^{prefix}body:"])
         block(node.body)
-        branch()
+        transfer(label, bindings)
         lines.append(f"^{prefix}done:")
         # On exit use the last tested values, even on zero trips. Only
         # declarations live on entry survive into the enclosing block.
