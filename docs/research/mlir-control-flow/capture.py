@@ -53,8 +53,11 @@ fn main() -> i64 {
            'stage(0); emit("return"); event_fields(cursor(),cursor(),0);')
     before("statements", "begin_region(symbols,tree,result);", 'fail("unsupported region");')
     before("statements", "if (loop) { enter_loop", '''
-        if (!loop) { fail("unsupported if"); }
-        stage(0); emit("while"); event_fields(cursor(),cursor() + 5,0);''')
+        stage(0);
+        if (loop) { emit("while"); event_fields(cursor(),cursor() + 5,0); }
+        else { emit("if"); event_fields(cursor(),cursor() + 2,0); }''')
+    before("statements", 'emit("else ");',
+           'stage(0); emit("else"); event_fields(cursor(),cursor(),depth);')
     before("statements", "if (!exits_all && !depth)", '''
         stage(0); emit("end"); event_fields(cursor(),cursor() + 1,depth);''')
 
@@ -77,10 +80,18 @@ class Statement:
 
 
 @dataclass(frozen=True)
+class Branch:
+    start: int
+    test: Expr
+    yes: tuple[Statement, ...]
+    no: tuple[Statement, ...] | None
+
+
+@dataclass(frozen=True)
 class Loop:
     start: int
     test: Expr
-    body: tuple["Statement | Loop", ...]
+    body: tuple["Statement | Branch | Loop", ...]
 
 
 @dataclass(frozen=True)
@@ -133,23 +144,37 @@ def capture(probe, source):
         children = () if op in ("read", "literal") else (expr(), expr())
         return Expr(op, start, end, value, children)
 
-    def block(depth):
+    def block(depth, arm=False):
         statements = []
         result = None
-        has_loop = False
+        has_control = False
         while events and events[-1][0] != "end":
             if result:
                 raise ValueError("expected only a final return")
-            kind, start, _, _ = take("simple", "while")
+            kind, start, _, _ = take("simple", "while", "if")
+            # At most one structured statement per block. A diamond
+            # belongs to the innermost loop and both arms fall through.
+            if kind == "if":
+                if not depth or arm or has_control:
+                    raise ValueError("expected one if in the innermost loop")
+                test = expr()
+                yes, _ = block(depth + 1, arm=True)
+                no = None
+                if events and events[-1][0] == "else":
+                    take("else")
+                    no, _ = block(depth + 1, arm=True)
+                statements.append(Branch(start, test, yes, no))
+                has_control = True
+                continue
             if kind == "while":
-                if depth == 2 or has_loop:
+                if depth == 2 or arm or has_control:
                     raise ValueError("expected one outer and at most one inner loop")
                 test = expr()
                 body, _ = block(depth + 1)
                 loop = Loop(start, test, body)
                 check_bound(loop, statements)
                 statements.append(loop)
-                has_loop = True
+                has_control = True
                 continue
             kind, lhs, _, ref = take("var", "let", "set", "return")
             if kind == "return":
@@ -198,12 +223,21 @@ def check_bound(loop, before):
         raise ValueError("inconsistent counter guard")
     # The decrement must execute once per iteration, never in a child
     # that might run zero or many times. Reject all child writes too.
+    def assigns(statement):
+        if isinstance(statement, Branch):
+            return any(assigns(s) for s in statement.yes + (statement.no or ()))
+        if isinstance(statement, Loop):
+            return any(assigns(s) for s in statement.body)
+        return statement.target == counter
+
     writes = []
     for statement in loop.body:
+        if not assigns(statement):
+            continue
         if isinstance(statement, Loop):
-            if any(s.target == counter for s in statement.body):
-                raise ValueError("inner write to outer counter")
-        elif statement.target == counter:
-            writes.append(statement.rhs)
+            raise ValueError("inner write to outer counter")
+        if isinstance(statement, Branch):
+            raise ValueError("conditional write to loop counter")
+        writes.append(statement.rhs)
     if len(writes) != 1 or pair(writes[0], "-", 1, 16) != counter:
         raise ValueError("expected one counter decrement")

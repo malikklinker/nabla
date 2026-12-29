@@ -39,30 +39,39 @@ const Contract contracts[] = {
 // approximate it by 1 when a call, comparison or return needs its bits.
 using Scalar = std::optional<int64_t>;
 
-struct Header {
+struct State {
   Block *block = nullptr;
-  Block *initial = nullptr;
-  Block *latch = nullptr;
   SmallVector<unsigned> slots;
-  unsigned invocations = 0;
-  unsigned iteration = 0;
 
-  void bind(Block *header, StringRef mapping) {
-    block = header;
+  void bind(Block *site, StringRef mapping) {
+    block = site;
     SmallVector<StringRef> indices;
     mapping.split(indices, ',');
-    if (indices.size() != header->getNumArguments())
-      unsupported("header arity");
+    if (indices.size() != site->getNumArguments())
+      unsupported("state arity");
     llvm::DenseSet<unsigned> seen;
     for (StringRef field : indices) {
       unsigned index;
       if (field.getAsInteger(10, index) || index >= indices.size() ||
           !seen.insert(index).second ||
-          !header->getArgument(index).getType().isSignlessInteger(64))
-        unsupported("expected permutation of i64 header arguments");
+          !site->getArgument(index).getType().isSignlessInteger(64))
+        unsupported("expected permutation of i64 state arguments");
       slots.push_back(index);
     }
   }
+
+  void append(std::string &rows, ArrayRef<Scalar> incoming) const {
+    for (unsigned index : slots)
+      rows += std::to_string(*incoming[index]) + " ";
+  }
+};
+
+struct Header : State {
+  Block *initial = nullptr;
+  Block *latch = nullptr;
+  unsigned invocations = 0;
+  unsigned iteration = 0;
+  using State::bind;
 
   void bind(CFGLoop *loop, StringRef mapping) {
     Block *header = loop->getHeader();
@@ -78,16 +87,46 @@ struct Header {
 
 struct LoopTrace {
   Header outer, inner;
+  State join;
+  Block *decision = nullptr;
+  Block *yes = nullptr;
   std::string rows;
 
-  LoopTrace(func::FuncOp entry, StringRef mapping, bool nested) {
+  // Both straight-line arms must first converge at the same two-input
+  // block inside the loop. Ignore intervening transfers of any width.
+  void bindDiamond(CFGLoop *loop, StringRef slots, StringRef polarity) {
+    auto test = cast<cf::CondBranchOp>(decision->getTerminator());
+    if (!loop->contains(decision) || test.getTrueDest() == test.getFalseDest())
+      unsupported("expected distinct arms in innermost loop");
+    yes = polarity == "1" ? test.getTrueDest() : test.getFalseDest();
+    auto converge = [&](Block *block) {
+      llvm::DenseSet<Block *> seen;
+      while (loop->contains(block) && block != loop->getHeader() &&
+             block != decision && seen.insert(block).second) {
+        if (!block->getSinglePredecessor())
+          return block;
+        auto br = dyn_cast<cf::BranchOp>(block->getTerminator());
+        if (!br)
+          break;
+        block = br.getDest();
+      }
+      unsupported("expected a join before the backedge");
+    };
+    Block *merge = converge(test.getTrueDest());
+    if (merge != converge(test.getFalseDest()) ||
+        llvm::range_size(merge->getPredecessors()) != 2)
+      unsupported("expected a single two-arm join");
+    join.bind(merge, slots);
+  }
+
+  LoopTrace(func::FuncOp entry, StringRef mapping, bool nested, bool arms) {
     if (!entry || entry.isExternal())
       unsupported("missing entry");
     SmallVector<Block *> tests;
     for (Block &block : entry.getBody())
       if (isa<cf::CondBranchOp>(block.getTerminator()))
         tests.push_back(&block);
-    if (!nested) {
+    if (!nested && !arms) {
       if (tests.size() > 1)
         unsupported("ambiguous loop header");
       if (tests.empty() || tests.front() == &entry.front())
@@ -98,25 +137,54 @@ struct LoopTrace {
 
     // Match by natural loop nesting, independent of printed labels, block
     // order, argument counts and the number of forwarding transfers.
-    if (tests.size() != 2 || mapping.count('/') != 1)
+    SmallVector<StringRef> maps;
+    mapping.split(maps, '/');
+    if (arms) {
+      if ((maps.size() != 3 && maps.size() != 4) ||
+          (maps.back() != "1" && maps.back() != "0"))
+        unsupported("expected outer[/inner]/join/true-edge maps");
+      nested = maps.size() == 4;
+      if (tests.size() != (nested ? 3u : 2u))
+        unsupported("expected one decision in addition to loop tests");
+    } else if (tests.size() != 2 || maps.size() != 2) {
       unsupported("expected two loop tests and outer/inner maps");
+    }
     DominanceInfo dom(entry);
     CFGLoopInfo loops(dom.getDomTree(&entry.getBody()));
     if (loops.getTopLevelLoops().size() != 1)
       unsupported("expected one outer loop");
-    auto *parent = loops.getTopLevelLoops().front();
-    if (parent->getSubLoops().size() != 1 || !parent->getSubLoops().front()->isInnermost())
+    auto *loop = loops.getTopLevelLoops().front();
+    if (nested && loop->getSubLoops().size() != 1)
       unsupported("expected one inner loop");
-    auto maps = mapping.split('/');
-    outer.bind(parent, maps.first);
-    inner.bind(parent->getSubLoops().front(), maps.second);
+    outer.bind(loop, maps[0]);
+    if (nested) {
+      loop = loop->getSubLoops().front();
+      inner.bind(loop, maps[1]);
+    }
+    if (!loop->isInnermost())
+      unsupported("unexpected additional loop");
+    if (arms) {
+      for (Block *block : tests)
+        if (block != outer.block && block != inner.block)
+          decision = block;
+      bindDiamond(loop, maps[maps.size() - 2], maps.back());
+    }
   }
 
   void visit(Block *from, Block *dest, ArrayRef<Scalar> incoming) {
+    if (from == decision)
+      rows += dest == yes ? "3 1 " : "3 0 ";
+    if (dest == join.block) {
+      rows += "4 ";
+      join.append(rows, incoming);
+      return;
+    }
     if (dest != outer.block && dest != inner.block)
       return;
     Header &h = dest == outer.block ? outer : inner;
-    if (inner.block) {
+    if (decision) {
+      rows += dest == outer.block ? "1 " : "2 ";
+    } else if (inner.block) {
       if (from == h.initial) {
         ++h.invocations;
         h.iteration = 0;
@@ -128,8 +196,7 @@ struct LoopTrace {
       rows += dest == outer.block ? "1 " : "2 ";
       rows += std::to_string(h.invocations - 1) + " " + std::to_string(h.iteration) + " ";
     }
-    for (unsigned index : h.slots)
-      rows += std::to_string(*incoming[index]) + " ";
+    h.append(rows, incoming);
   }
 };
 
@@ -280,12 +347,13 @@ struct Path {
 
 int main(int argc, char **argv) {
   if (argc != 4) {
-    llvm::errs() << "usage: validate FILE (SOURCE|--observe|--loop|--header=INDICES|--nested=OUTER/INNER) ENTRY\n";
+    llvm::errs() << "usage: validate FILE (SOURCE|--observe|--loop|--header=INDICES|--nested=OUTER/INNER|--arms=OUTER[/INNER]/JOIN/TRUE) ENTRY\n";
     return 2;
   }
   StringRef mapping(argv[2]);
   bool nested = mapping.consume_front("--nested=");
-  bool loop = nested || mapping.consume_front("--header=");
+  bool arms = !nested && mapping.consume_front("--arms=");
+  bool loop = nested || arms || mapping.consume_front("--header=");
   if (StringRef(argv[2]) == "--loop") {
     mapping = "0,1";
     loop = true;
@@ -307,14 +375,14 @@ int main(int argc, char **argv) {
     unsupported("module attributes");
 
   if (loop) {
-    LoopTrace trace(module->lookupSymbol<func::FuncOp>(argv[3]), mapping, nested);
+    LoopTrace trace(module->lookupSymbol<func::FuncOp>(argv[3]), mapping, nested, arms);
     int64_t x, y;
     while (std::cin >> std::ws && !std::cin.eof()) {
       if (!(std::cin >> x >> y))
         unsupported("expected signed input pair");
       // Bound even a corrupted cycle. Only the entry can call helpers.
       trace.outer.invocations = trace.inner.invocations = 0;
-      Path path{*module, {}, nested ? 8192u : 1024u, false, &trace};
+      Path path{*module, {}, (nested || arms) ? 8192u : 1024u, false, &trace};
       auto result = path.run(argv[3], x, y);
       trace.rows += std::to_string(*result) + "\n";
     }

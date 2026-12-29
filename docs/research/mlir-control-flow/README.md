@@ -613,3 +613,100 @@ equivalence, performance or preservation through arbitrary rewrites.
 Ordinary `emit-ir` still gives E120 for grid. A next experiment could
 check a rewrite that removes an invariant inner argument by explicitly
 mapping it to a dominating outer value.
+
+## Does the selected arm supply the right state to the next step?
+
+**Measured at base `8da36f0218cf9005a89392d4d4e474a2febca10f`.** Both
+generations produced identical captures and stock MLIR for three sources.
+The [harness](check_arms.py) checks 225 signed input pairs per function,
+including both extrema, zero trips, one step, the 16-step limit and values
+above it. Each generation matched all 675 ordered traces and returns on
+x86-64 Linux with LLVM/MLIR 19.1.7, GCC 14.2.0 and Python 3.12.14.
+
+Rebuild [validate.cpp](validate.cpp) as above and run from the repo root.
+
+```sh
+dir=docs/research/mlir-control-flow
+python3 -B "$dir/statements.py" < "$dir/masked.nbl" > "$work/masked.mlir"
+mlir-opt "$work/masked.mlir" -o /dev/null
+echo '1 1' | "$work/validate" "$work/masked.mlir" --arms=0,1,2,3/0,1,2,3,4,5/0,1,2,3,4,5,6/1 masked
+python3 -B "$dir/check_arms.py" "$work/validate"
+```
+
+### Contract and scope
+
+One optional `if` with an optional `else` can appear in the innermost
+of one or two bounded loops. The temporary hooks in [capture.py](capture.py)
+observe the native parser entering the test, each block end and any
+explicit else. Existing expression and declaration hooks supply the
+checked i64 condition and resolved reads and writes. Both arms must be
+straight-line, pure and fall through. Assigning any enclosing counter in
+an arm is rejected, even if the other arm would restore it. This keeps
+the guard and unconditional decrement argument above intact.
+
+[Emission](statements.py) tests the i64 against zero. Each arm starts from
+the same environment and sees its own writes in order. Only the selected
+edge transfers values to the join. Every declaration in scope before the
+test gets one join argument, including unchanged values. Arm locals end
+at the edge. An absent else and an empty else have distinct captures and
+both forward the original values.
+
+[Masked](masked.nbl) reduces a rectangular grid with a triangular mask.
+For each visited cell let s be +1 if j ≤ i and −1 otherwise. Increment
+the row prefix by i(1 + sj), then add (s + ij) times the **new** prefix
+to the total. The join observes the partial update by s times the prefix
+before the common contribution. At (1, 1) the prefix and total at the
+join are both 2 and the return is 4. Using the previous prefix inside
+the true arm would return 2. Three bindings named `term` have separate
+declaration offsets in the two arms and after the join.
+
+For `ramp` and its omitted-else variant `skip`, start at seed. For each
+descending positive n, put k = n − 1. Subtract seed times k when k is
+nonzero, then subtract k², wrapping to signed i64. The native condition
+is −k, exercising negative truth values. At (7, 1) the empty path must
+join with delta zero. Taking the other arm also returns 7. Passing 7 as
+delta instead of zero likewise returns 7 because its multiplier is zero.
+
+### Observation and controls
+
+`--arms=OUTER[/INNER]/JOIN/TRUE` supplies a permutation of physical
+arguments in source order at each site. TRUE is 1 if the true successor
+represents the source then arm and 0 if the false successor does.
+CFGLoopInfo identifies the natural headers. The remaining conditional
+must be in the innermost loop. Both straight-line paths must first meet
+at the same two-predecessor block before the backedge. The reader follows
+actual successors and incoming SSA operands. Rows interleave the following
+events in execution order, followed by the full i64 return.
+
+| Tag | Observation | masked | ramp and skip |
+| --- | --- | --- | --- |
+| 1 | Outer test, including final | rows cols i total | seed n total |
+| 2 | Inner test, including final | rows cols i total j prefix | absent |
+| 3 | Selected source arm | 1 then, 0 else | 1 then, 0 else |
+| 4 | Join arguments | rows cols i total j prefix weight | seed n total delta |
+
+The harness names the native bindings independently, checks their order
+against captured declarations and compares with a Python recurrence.
+Native and stock CPU runs include plain functions and copies with observers
+at headers, arm entries and joins. Rotating all three layouts, inverting
+the comparison, exchanging successors and forwarding seven values through
+a new block preserved all 225 masked rows with inverse maps and TRUE=0.
+This requires forwarding each corresponding value unchanged. Keeping the
+old polarity or join permutation changed observations.
+
+| Verified MLIR edit | Changed traces | Changed returns |
+| --- | ---: | ---: |
+| Read old prefix in masked then arm | 100 | 100 |
+| Take ramp then arm for delta zero | 150 | 0 |
+| Pass seed for delta on ramp false edge | 140 | 0 |
+
+The reader declines malformed maps, coincident successors and a stalled
+counter within 8,192 operations per path including calls. Neither a late
+failed input pair nor a late failed source publishes partial output.
+The stalled variant runs only in the reader. These samples assume trusted
+fixtures, correct observer placement, successful IO and the same frontend
+and host tools as above. They cannot establish general equivalence,
+operand provenance or performance. The experiment changes no production
+backend or trust boundary. Ordinary `./nabla emit-ir` still rejects masked
+with E120. A next check could remove the invariant rows argument from the
+join and explicitly map it to the dominating inner header value.
