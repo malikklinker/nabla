@@ -77,14 +77,19 @@ class Statement:
 
 
 @dataclass(frozen=True)
+class Loop:
+    start: int
+    test: Expr
+    body: tuple["Statement | Loop", ...]
+
+
+@dataclass(frozen=True)
 class Function:
     name: str
     start: int
     params: tuple[int, int]
     before: tuple[Statement, ...]
-    while_start: int
-    test: Expr
-    body: tuple[Statement, ...]
+    loop: Loop
     after: tuple[Statement, ...]
     return_start: int
     result: Expr
@@ -128,40 +133,53 @@ def capture(probe, source):
         children = () if op in ("read", "literal") else (expr(), expr())
         return Expr(op, start, end, value, children)
 
-    def straight():
+    def block(depth):
         statements = []
-        while events and events[-1][0] == "simple":
-            _, start, _, _ = take("simple")
+        result = None
+        has_loop = False
+        while events and events[-1][0] != "end":
+            if result:
+                raise ValueError("expected only a final return")
+            kind, start, _, _ = take("simple", "while")
+            if kind == "while":
+                if depth == 2 or has_loop:
+                    raise ValueError("expected one outer and at most one inner loop")
+                test = expr()
+                body, _ = block(depth + 1)
+                loop = Loop(start, test, body)
+                check_bound(loop, statements)
+                statements.append(loop)
+                has_loop = True
+                continue
             kind, lhs, _, ref = take("var", "let", "set", "return")
             if kind == "return":
-                return tuple(statements), (start, expr())
-            target = ref if kind == "set" else lhs
-            statements.append(Statement(kind, start, target, expr()))
-        return tuple(statements), None
+                if depth:
+                    raise ValueError("return inside loop")
+                result = start, expr()
+            else:
+                target = ref if kind == "set" else lhs
+                statements.append(Statement(kind, start, target, expr()))
+        if take("end")[3] != depth:
+            raise ValueError("unexpected block depth")
+        return tuple(statements), result
 
     functions = []
     while events:
         _, start, end, _ = take("fn")
         name = source[start:end].decode("ascii")
         params = (take("param")[1], take("param")[1])
-        pre, early = straight()
-        _, loop_start, _, _ = take("while")
-        test = expr()
-        body, inner = straight()
-        take("end")
-        post, result = straight()
-        take("end")
-        if early or inner or not result:
-            raise ValueError("expected only a final return")
-        fn = Function(name, start, params, pre, loop_start, test, body, post, *result)
-        check_bound(fn)
-        functions.append(fn)
+        statements, result = block(0)
+        index = next((i for i, s in enumerate(statements) if isinstance(s, Loop)), None)
+        if index is None or not result:
+            raise ValueError("expected a loop and a final return")
+        functions.append(Function(name, start, params, statements[:index], statements[index],
+                                  statements[index + 1:], *result))
     if not functions:
         raise ValueError("expected functions")
     return tuple(functions)
 
 
-def check_bound(fn):
+def check_bound(loop, before):
     # Only the counter is constrained. Check the reaching initialization
     # and the unique write in the body, regardless of statement position.
     def pair(node, op, low, high):
@@ -171,13 +189,21 @@ def check_bound(fn):
                 return left.value
         raise ValueError(f"expected bounded counter {op} at byte {node.start}")
 
-    counter = pair(fn.test, ">", 0, 16)
-    init = next((s.rhs for s in reversed(fn.before) if s.target == counter), None)
+    counter = pair(loop.test, ">", 0, 16)
+    init = next((s.rhs for s in reversed(before) if s.target == counter), None)
     if not init or init.op != "*":
         raise ValueError("missing counter guard")
     seed, guard = init.children
     if seed.op != "read" or pair(guard, "<", 1, 17) != seed.value:
         raise ValueError("inconsistent counter guard")
-    writes = [s.rhs for s in fn.body if s.target == counter]
+    # The decrement must execute once per iteration, never in a child
+    # that might run zero or many times. Reject all child writes too.
+    writes = []
+    for statement in loop.body:
+        if isinstance(statement, Loop):
+            if any(s.target == counter for s in statement.body):
+                raise ValueError("inner write to outer counter")
+        elif statement.target == counter:
+            writes.append(statement.rhs)
     if len(writes) != 1 or pair(writes[0], "-", 1, 16) != counter:
         raise ValueError("expected one counter decrement")

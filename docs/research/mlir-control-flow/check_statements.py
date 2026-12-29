@@ -186,13 +186,13 @@ I n_main(void) {{
         functions = capture(probe, SOURCE)
         expect("lexical order", tuple(f.name for f in functions), tuple(CASES))
         scan, sweep, mix = functions
-        expect("resolved dependency", scan.body[1].rhs.children[1].value, scan.params[0])
-        expect("while offset", scan.while_start, SOURCE.index(b"while"))
+        expect("resolved dependency", scan.loop.body[1].rhs.children[1].value, scan.params[0])
+        expect("while offset", scan.loop.start, SOURCE.index(b"while"))
         expect("return offset", scan.return_start, SOURCE.index(b"return"))
-        expect("statement offset", scan.body[1].start, SOURCE.index(b"total = total"))
-        inner, outer = mix.body[0].target, mix.after[0].target
+        expect("statement offset", scan.loop.body[1].start, SOURCE.index(b"total = total"))
+        inner, outer = mix.loop.body[0].target, mix.after[0].target
         expect("separate declarations", inner != outer, True)
-        expect("inner read", mix.body[1].rhs.children[1].value, inner)
+        expect("inner read", mix.loop.body[1].rhs.children[1].value, inner)
         expect("outer read", mix.result.value, outer)
         emitted = translate(probe, SOURCE)
         run("mlir-opt", data=emitted)

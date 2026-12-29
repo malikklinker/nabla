@@ -4,10 +4,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from capture import ARITHMETIC, PREDICATES, capture, prepare_probe
+from capture import ARITHMETIC, PREDICATES, Loop, capture, prepare_probe
 
 
-def lower(fn, order=None):
+def lower(fn, order=None, inner_order=None):
     lines = [f"func.func @{fn.name}(%a: i64, %b: i64) -> i64 {{"]
     env = dict(zip(fn.params, ("%a", "%b"), strict=True))
 
@@ -27,38 +27,47 @@ def lower(fn, order=None):
         pred = emit(f"arith.cmpi {PREDICATES[node.op]}, {lhs}, {rhs} : i64")
         return emit(f"arith.extui {pred} : i1 to i64")
 
-    def straight(statements):
+    def block(statements):
         for statement in statements:
-            # Evaluate against the current version, then publish to the
-            # next statement, even for another write to the same binding.
-            env[statement.target] = expr(statement.rhs)
+            if isinstance(statement, Loop):
+                loop(statement, "inner_", inner_order)
+            else:
+                # Each write takes effect before the next expression.
+                env[statement.target] = expr(statement.rhs)
 
-    straight(fn.before)
-    # Carry the full pre-loop environment. The harness may permute slots.
-    bindings = list(env)
-    if order is not None:
-        if sorted(order) != list(range(len(bindings))):
-            raise ValueError("expected permutation of header slots")
-        bindings = [bindings[i] for i in order]
+    def loop(node, prefix, permutation):
+        nonlocal env
+        bindings = list(env)
+        if permutation is not None:
+            if sorted(permutation) != list(range(len(bindings))):
+                raise ValueError("expected permutation of header slots")
+            bindings = [bindings[i] for i in permutation]
 
-    def branch():
-        values = ", ".join(env[key] for key in bindings)
-        types = ", ".join(["i64"] * len(bindings))
-        lines.append(f"  cf.br ^header({values} : {types})")
+        def branch():
+            values = ", ".join(env[key] for key in bindings)
+            types = ", ".join(["i64"] * len(bindings))
+            lines.append(f"  cf.br ^{prefix}header({values} : {types})")
 
-    branch()
-    header = {key: f"%h{i}" for i, key in enumerate(bindings)}
-    env = header.copy()
-    lines.append("^header(" + ", ".join(f"{v}: i64" for v in env.values()) + "):")
-    flag = expr(fn.test)
-    zero = emit("arith.constant 0 : i64")
-    test = emit(f"arith.cmpi ne, {flag}, {zero} : i64")
-    lines.extend([f"  cf.cond_br {test}, ^body, ^done", "^body:"])
-    straight(fn.body)
-    branch()
-    lines.append("^done:")
-    env = header
-    straight(fn.after)
+        branch()
+        slots = {key: f"%{prefix}h{i}" for i, key in enumerate(bindings)}
+        header = {key: slots[key] for key in env}
+        args = ", ".join(f"{v}: i64" for v in slots.values())
+        lines.append(f"^{prefix}header({args}):")
+        env = header.copy()
+        flag = expr(node.test)
+        zero = emit("arith.constant 0 : i64")
+        test = emit(f"arith.cmpi ne, {flag}, {zero} : i64")
+        lines.extend([f"  cf.cond_br {test}, ^{prefix}body, ^{prefix}done", f"^{prefix}body:"])
+        block(node.body)
+        branch()
+        lines.append(f"^{prefix}done:")
+        # On exit use the last tested values, even on zero trips. Only
+        # declarations live on entry survive into the enclosing block.
+        env = header
+
+    block(fn.before)
+    loop(fn.loop, "", order)
+    block(fn.after)
     result = expr(fn.result)
     lines.extend([f"  func.return {result} : i64", "}"])
     return "\n".join(lines) + "\n"
