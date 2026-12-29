@@ -1,0 +1,32 @@
+// Inserted before lower() in a temporary copy. Keep C in the runtime's
+// staging file. The parent buffers the private event stream until success.
+fn event_fields(start: i64, end: i64, value: i64) -> i64 {
+    put(32); decimal(start); put(32); decimal(end); put(32); decimal(value);
+    put(10);
+    return stage(1);
+}
+
+fn event_binding(symbols: i64, slot: i64) -> i64 {
+    if (symbol_type(symbols,slot)) { fail("expected i64 binding"); }
+    return event_fields(symbol_start(symbols,slot),symbol_end(symbols,slot),0);
+}
+
+// Native lowering visits the checked tree in preorder, before reset_tree.
+// The parser separately reports the declaration selected for each read.
+fn event_node(tree: i64, entry: ExprNode) -> i64 {
+    if (entry.result) { fail("expected i64 expression"); }
+    stage(0);
+    if (entry.tag == ExprInteger || entry.tag == ExprFolded) {
+        emit("literal");
+        return event_fields(entry.start,entry.end,entry.payload);
+    }
+    if (entry.tag == ExprVariable) { emit("read"); }
+    else {
+        if (entry.tag == ExprGroup) { emit("group"); }
+        else {
+            if (entry.tag != ExprBinary) { fail("unsupported expression"); }
+            emit_binary_op(read_binary(tree,entry).op);
+        }
+    }
+    return event_fields(entry.start,entry.end,0);
+}

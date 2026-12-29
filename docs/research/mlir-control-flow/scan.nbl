@@ -1,0 +1,10 @@
+fn scan(acc: i64, n: i64) -> i64 {
+    n = n * (n < 17);
+    var total = 0;
+    while (n > 0) {
+        acc = acc + n;
+        total = total + acc;
+        n = n - 1;
+    }
+    return total;
+}

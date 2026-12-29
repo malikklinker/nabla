@@ -38,12 +38,48 @@ const Contract contracts[] = {
 // approximate it by 1 when a call, comparison or return needs its bits.
 using Scalar = std::optional<int64_t>;
 
+// For this single-test fragment the correspondence is the unique block
+// ending in cf.cond_br in the entry function. The caller supplies one
+// argument index per source binding, in source observation order.
+struct LoopTrace {
+  Block *header = nullptr;
+  SmallVector<unsigned> slots;
+  std::string rows;
+
+  LoopTrace(func::FuncOp entry, StringRef mapping) {
+    if (!entry || entry.isExternal())
+      unsupported("missing entry");
+    for (Block &block : entry.getBody()) {
+      if (isa<cf::CondBranchOp>(block.getTerminator())) {
+        if (header)
+          unsupported("ambiguous loop header");
+        header = &block;
+      }
+    }
+    if (!header || header == &entry.front())
+      unsupported("missing loop header");
+    SmallVector<StringRef> indices;
+    mapping.split(indices, ',');
+    if (indices.size() != header->getNumArguments())
+      unsupported("header arity");
+    llvm::DenseSet<unsigned> seen;
+    for (StringRef field : indices) {
+      unsigned index;
+      if (field.getAsInteger(10, index) || index >= indices.size() ||
+          !seen.insert(index).second ||
+          !header->getArgument(index).getType().isSignlessInteger(64))
+        unsupported("expected permutation of i64 header arguments");
+      slots.push_back(index);
+    }
+  }
+};
+
 struct Path {
   ModuleOp module;
   std::string bytes;
   unsigned budget; // operations across all calls on this path
   bool chain;
-  bool loop = false; // Only this mode has two concrete inputs and backedges.
+  LoopTrace *loop = nullptr; // Two concrete inputs and backedges.
 
   Scalar run(StringRef name, Scalar input, Scalar second = {}, bool helper = false) {
     unsigned arity = loop ? 2 : 1;
@@ -55,6 +91,9 @@ struct Path {
         fn.getArgAttrsAttr() || fn.getResAttrsAttr() ||
         !fn->getDiscardableAttrDictionary().empty())
       unsupported("expected plain i64 function");
+    // Block identity alone cannot distinguish a nested invocation.
+    if (loop && helper && &fn.getBody() == loop->header->getParent())
+      unsupported("recursive loop entry");
     if (!loop && name == "n_put") {
       if (!fn.isExternal() || !fn.isPrivate() || !input)
         unsupported("expected external n_put with known byte");
@@ -87,12 +126,9 @@ struct Path {
         incoming.push_back(read(value));
       for (auto [arg, value] : llvm::zip_equal(dest->getArguments(), incoming))
         values[arg] = value;
-      if (loop && !incoming.empty()) {
-        if (helper || incoming.size() != 2 ||
-            !args[0].getType().isSignlessInteger(64) ||
-            !args[1].getType().isSignlessInteger(64))
-          unsupported("expected two loop arguments");
-        llvm::outs() << *incoming[0] << ' ' << *incoming[1] << ' ';
+      if (loop && dest == loop->header) {
+        for (unsigned index : loop->slots)
+          loop->rows += std::to_string(*incoming[index]) + " ";
       }
     };
     while ((loop && !helper) || seen.insert(block).second) {
@@ -187,10 +223,15 @@ struct Path {
 
 int main(int argc, char **argv) {
   if (argc != 4) {
-    llvm::errs() << "usage: validate FILE (SOURCE|--observe|--loop) ENTRY\n";
+    llvm::errs() << "usage: validate FILE (SOURCE|--observe|--loop|--header=INDICES) ENTRY\n";
     return 2;
   }
-  bool loop = StringRef(argv[2]) == "--loop";
+  StringRef mapping(argv[2]);
+  bool loop = mapping.consume_front("--header=");
+  if (StringRef(argv[2]) == "--loop") {
+    mapping = "0,1";
+    loop = true;
+  }
   bool observe = StringRef(argv[2]) == "--observe";
   auto contract = llvm::find_if(contracts, [&](const Contract &c) {
     return c.source == argv[2];
@@ -208,15 +249,17 @@ int main(int argc, char **argv) {
     unsupported("module attributes");
 
   if (loop) {
+    LoopTrace trace(module->lookupSymbol<func::FuncOp>(argv[3]), mapping);
     int64_t x, y;
     while (std::cin >> std::ws && !std::cin.eof()) {
       if (!(std::cin >> x >> y))
         unsupported("expected signed input pair");
       // Bound even a corrupted cycle. Only the entry can call helpers.
-      Path path{*module, {}, 1024, false, true};
+      Path path{*module, {}, 1024, false, &trace};
       auto result = path.run(argv[3], x, y);
-      llvm::outs() << *result << '\n';
+      trace.rows += std::to_string(*result) + "\n";
     }
+    llvm::outs() << trace.rows;
     return 0;
   }
 
