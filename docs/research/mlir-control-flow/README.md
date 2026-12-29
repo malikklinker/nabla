@@ -511,3 +511,105 @@ also decline larger terminating examples. No compiler architecture or
 trust decision follows. A next test could remove an invariant header
 argument and check a separately supplied correspondence to its dominating
 SSA definition.
+
+## Can readback separate the visits of two nested loops?
+
+**Measured at base `9169cd99f6906271c38eb8178390a0c59936546a`.** On x86-64
+Linux with the same LLVM/MLIR 19.1.7, GCC 14.2.0 and Python 3.12.14,
+both generations produced identical captures and MLIR. Per generation the
+[comparison](check_nested.py) matched 450 ordered traces and full i64 returns
+across native Nabla, Python, parsed MLIR and stock CPU execution. Rebuild
+[validate.cpp](validate.cpp) as above, then run from the repository root.
+
+```sh
+dir=docs/research/mlir-control-flow
+python3 -B "$dir/statements.py" < "$dir/grid.nbl" > "$work/grid.mlir"
+mlir-opt "$work/grid.mlir"
+echo '2 1' | "$work/validate" "$work/grid.mlir" --nested=0,1,2,3/0,1,2,3,4,5 grid
+python3 -B "$dir/check_nested.py" "$work/validate"
+```
+
+### Source and observations
+
+[grid](grid.nbl) reduces weighted row prefixes. Each dimension outside
+1…16 contributes no iterations. For row i descending to 1 and column j
+descending from n to 1, the updated prefix is
+`i * (n + j) * (n - j + 1) / 2`. Add j times that prefix, then i times
+the final prefix at row end. The Python oracle uses the closed form.
+For (2, 1) the row contributions are 6 and 2. Using the old prefix in
+the inner product would give 5 instead of 8. The inner and subsequent
+outer declarations of `term` have distinct offsets and uses.
+
+The second source, `triangle`, decrements the outer parameter first,
+takes strides of two, derives a changing inner width and updates a
+wrapping accumulator seeded by the other parameter. Its last inner
+invocation can be empty after earlier nonempty invocations. Both sources
+use the Cartesian square of 15 inputs including signed extrema, odd and
+empty sizes, 16 and 17.
+
+| Function | Outer state | Additional inner state | Outer visits | Inner visits |
+| --- | --- | --- | ---: | ---: |
+| grid | rows cols i total | j prefix | 1,515 | 8,686 |
+| triangle | seed n acc | width k | 570 | 645 |
+
+The existing temporary parser hooks report each while and block end.
+[Capture](capture.py) now retains nested blocks and checks the same
+counter rule at each depth. The inner guard must reach the loop from
+within the outer body on every invocation. A decrement must be in the
+counter's own body. An inner write to the outer counter could skip or
+repeat that decrement and is rejected. Each invocation takes at most 16
+steps. One outer loop and at most one inner loop are supported, with the
+same straight-line statements and expression restrictions as above.
+[Emission](statements.py) passes the live declaration environment in
+parallel at each header. A loop exits with its last tested values, dropping
+body locals. Outer slots keep their lexical order for constructing the
+inner map even if the physical outer arguments are permuted.
+
+### Correspondence and controls
+
+In `--nested=OUTER/INNER`, each map lists physical i64 argument indices
+in source observation order. Stock
+[CFGLoopInfo](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/mlir/include/mlir/Analysis/CFGLoopInfo.h)
+must find a single natural loop containing one child. Each has a unique
+outside predecessor, one latch and a conditional header as its sole
+exiting block. The true edge stays inside. Other tests are unsupported.
+An incoming edge from outside starts a fresh invocation. The latch
+increments its iteration. Each visit writes depth (1 or 2), zero-based
+invocation and iteration, then all mapped values. The final false test
+counts, including the only visit of a zero-trip invocation. The return
+ends the row.
+
+Native observers independently name live bindings before each condition.
+They and the instrumented CPU copy print depth and values. The harness
+numbers visits using the source rule of one inner invocation per taken
+outer iteration and compares the complete sequence against Python and
+the reader. Both uninstrumented returns are checked too. On both sources,
+independent rotations with inverse maps preserved every row. Keeping just
+one stale map changed observations. A six-argument forwarding block on
+the grid inner backedge and moving the outer header after the inner exit
+also preserved all 225 rows. This requires passing every value unchanged
+and preserving successors. Counting that forwarding block as another
+visit would duplicate an inner step.
+
+| Verified grid edit | Changed traces | Changed returns |
+| --- | ---: | ---: |
+| Include j = 0 | 130 | 0 |
+| Use unsigned comparison for the column guard | 20 | 0 |
+| Initialize prefix from the running total | 90 | 90 |
+| Weight the previous prefix | 100 | 100 |
+
+The unsigned comparison replaces a negative initial j with zero, preserving
+both trip counts and results. The experiment checks source-state agreement
+at supplied correspondences. Equal values can hide different provenance.
+The reader rejects two tests with only one loop, malformed maps and a
+stalled inner counter (8,192 operations per nested path, including calls).
+The stalled batch starts with a terminating input and produces no rows.
+It is never run on CPU. A late invalid source likewise publishes no MLIR.
+The earlier single-loop budget stays at 1,024.
+
+These samples assume trusted fixtures, successful IO, the shared frontend,
+observer placement, reader and host tools. They establish no general
+equivalence, performance or preservation through arbitrary rewrites.
+Ordinary `emit-ir` still gives E120 for grid. A next experiment could
+check a rewrite that removes an invariant inner argument by explicitly
+mapping it to a dominating outer value.

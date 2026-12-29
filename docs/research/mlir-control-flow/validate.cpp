@@ -1,4 +1,5 @@
 // Optional readback of short-circuit fixtures and bounded loops, LLVM 19.
+#include "mlir/Analysis/CFGLoopInfo.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -38,26 +39,16 @@ const Contract contracts[] = {
 // approximate it by 1 when a call, comparison or return needs its bits.
 using Scalar = std::optional<int64_t>;
 
-// For this single-test fragment the correspondence is the unique block
-// ending in cf.cond_br in the entry function. The caller supplies one
-// argument index per source binding, in source observation order.
-struct LoopTrace {
-  Block *header = nullptr;
+struct Header {
+  Block *block = nullptr;
+  Block *initial = nullptr;
+  Block *latch = nullptr;
   SmallVector<unsigned> slots;
-  std::string rows;
+  unsigned invocations = 0;
+  unsigned iteration = 0;
 
-  LoopTrace(func::FuncOp entry, StringRef mapping) {
-    if (!entry || entry.isExternal())
-      unsupported("missing entry");
-    for (Block &block : entry.getBody()) {
-      if (isa<cf::CondBranchOp>(block.getTerminator())) {
-        if (header)
-          unsupported("ambiguous loop header");
-        header = &block;
-      }
-    }
-    if (!header || header == &entry.front())
-      unsupported("missing loop header");
+  void bind(Block *header, StringRef mapping) {
+    block = header;
     SmallVector<StringRef> indices;
     mapping.split(indices, ',');
     if (indices.size() != header->getNumArguments())
@@ -71,6 +62,74 @@ struct LoopTrace {
         unsupported("expected permutation of i64 header arguments");
       slots.push_back(index);
     }
+  }
+
+  void bind(CFGLoop *loop, StringRef mapping) {
+    Block *header = loop->getHeader();
+    auto test = dyn_cast<cf::CondBranchOp>(header->getTerminator());
+    initial = loop->getLoopPredecessor();
+    latch = loop->getLoopLatch();
+    if (!initial || !latch || !test || loop->getExitingBlock() != header ||
+        !loop->contains(test.getTrueDest()) || loop->contains(test.getFalseDest()))
+      unsupported("expected single-entry while with one backedge");
+    bind(header, mapping);
+  }
+};
+
+struct LoopTrace {
+  Header outer, inner;
+  std::string rows;
+
+  LoopTrace(func::FuncOp entry, StringRef mapping, bool nested) {
+    if (!entry || entry.isExternal())
+      unsupported("missing entry");
+    SmallVector<Block *> tests;
+    for (Block &block : entry.getBody())
+      if (isa<cf::CondBranchOp>(block.getTerminator()))
+        tests.push_back(&block);
+    if (!nested) {
+      if (tests.size() > 1)
+        unsupported("ambiguous loop header");
+      if (tests.empty() || tests.front() == &entry.front())
+        unsupported("missing loop header");
+      outer.bind(tests.front(), mapping);
+      return;
+    }
+
+    // Match by natural loop nesting, independent of printed labels, block
+    // order, argument counts and the number of forwarding transfers.
+    if (tests.size() != 2 || mapping.count('/') != 1)
+      unsupported("expected two loop tests and outer/inner maps");
+    DominanceInfo dom(entry);
+    CFGLoopInfo loops(dom.getDomTree(&entry.getBody()));
+    if (loops.getTopLevelLoops().size() != 1)
+      unsupported("expected one outer loop");
+    auto *parent = loops.getTopLevelLoops().front();
+    if (parent->getSubLoops().size() != 1 || !parent->getSubLoops().front()->isInnermost())
+      unsupported("expected one inner loop");
+    auto maps = mapping.split('/');
+    outer.bind(parent, maps.first);
+    inner.bind(parent->getSubLoops().front(), maps.second);
+  }
+
+  void visit(Block *from, Block *dest, ArrayRef<Scalar> incoming) {
+    if (dest != outer.block && dest != inner.block)
+      return;
+    Header &h = dest == outer.block ? outer : inner;
+    if (inner.block) {
+      if (from == h.initial) {
+        ++h.invocations;
+        h.iteration = 0;
+      } else if (from == h.latch && h.invocations) {
+        ++h.iteration;
+      } else {
+        unsupported("unexpected loop entry");
+      }
+      rows += dest == outer.block ? "1 " : "2 ";
+      rows += std::to_string(h.invocations - 1) + " " + std::to_string(h.iteration) + " ";
+    }
+    for (unsigned index : h.slots)
+      rows += std::to_string(*incoming[index]) + " ";
   }
 };
 
@@ -92,7 +151,7 @@ struct Path {
         !fn->getDiscardableAttrDictionary().empty())
       unsupported("expected plain i64 function");
     // Block identity alone cannot distinguish a nested invocation.
-    if (loop && helper && &fn.getBody() == loop->header->getParent())
+    if (loop && helper && &fn.getBody() == loop->outer.block->getParent())
       unsupported("recursive loop entry");
     if (!loop && name == "n_put") {
       if (!fn.isExternal() || !fn.isPrivate() || !input)
@@ -119,17 +178,15 @@ struct Path {
     Block *block = &fn.front();
     llvm::DenseSet<Block *> seen;
     auto jump = [&](Block *dest, ValueRange args) {
-      block = dest;
       // A backedge assigns all block arguments simultaneously.
       SmallVector<Scalar> incoming;
       for (Value value : args)
         incoming.push_back(read(value));
       for (auto [arg, value] : llvm::zip_equal(dest->getArguments(), incoming))
         values[arg] = value;
-      if (loop && dest == loop->header) {
-        for (unsigned index : loop->slots)
-          loop->rows += std::to_string(*incoming[index]) + " ";
-      }
+      if (loop)
+        loop->visit(block, dest, incoming);
+      block = dest;
     };
     while ((loop && !helper) || seen.insert(block).second) {
       for (Operation &op : *block) {
@@ -223,11 +280,12 @@ struct Path {
 
 int main(int argc, char **argv) {
   if (argc != 4) {
-    llvm::errs() << "usage: validate FILE (SOURCE|--observe|--loop|--header=INDICES) ENTRY\n";
+    llvm::errs() << "usage: validate FILE (SOURCE|--observe|--loop|--header=INDICES|--nested=OUTER/INNER) ENTRY\n";
     return 2;
   }
   StringRef mapping(argv[2]);
-  bool loop = mapping.consume_front("--header=");
+  bool nested = mapping.consume_front("--nested=");
+  bool loop = nested || mapping.consume_front("--header=");
   if (StringRef(argv[2]) == "--loop") {
     mapping = "0,1";
     loop = true;
@@ -249,13 +307,14 @@ int main(int argc, char **argv) {
     unsupported("module attributes");
 
   if (loop) {
-    LoopTrace trace(module->lookupSymbol<func::FuncOp>(argv[3]), mapping);
+    LoopTrace trace(module->lookupSymbol<func::FuncOp>(argv[3]), mapping, nested);
     int64_t x, y;
     while (std::cin >> std::ws && !std::cin.eof()) {
       if (!(std::cin >> x >> y))
         unsupported("expected signed input pair");
       // Bound even a corrupted cycle. Only the entry can call helpers.
-      Path path{*module, {}, 1024, false, &trace};
+      trace.outer.invocations = trace.inner.invocations = 0;
+      Path path{*module, {}, nested ? 8192u : 1024u, false, &trace};
       auto result = path.run(argv[3], x, y);
       trace.rows += std::to_string(*result) + "\n";
     }
