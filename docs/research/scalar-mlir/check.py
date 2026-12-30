@@ -62,11 +62,13 @@ def jit(ir, calls, library):
 def jit_module(functions, calls, library):
     # Only the caller is synthetic. The experiments supply complete MLIR functions.
     module = [functions, "func.func private @report(i64)", "func.func @main() {"]
-    for i, (name, x, y) in enumerate(calls):
+    for i, (name, *args) in enumerate(calls):
+        values = [f"%a{i}_{j}" for j in range(len(args))]
+        types = ", ".join(["i64"] * len(args))
+        for value, arg in zip(values, args):
+            module.append(f"  {value} = arith.constant {arg} : i64")
         module.extend([
-            f"  %x{i} = arith.constant {x} : i64",
-            f"  %y{i} = arith.constant {y} : i64",
-            f"  %r{i} = func.call @{name}(%x{i}, %y{i}) : (i64, i64) -> i64",
+            f"  %r{i} = func.call @{name}({', '.join(values)}) : ({types}) -> i64",
             f"  func.call @report(%r{i}) : (i64) -> ()",
         ])
     module.extend(["  func.return", "}"])
@@ -76,10 +78,19 @@ def jit_module(functions, calls, library):
                f"-shared-libs={library}", data=lowered)
 
 
-def check_rows(label, output):
-    for row, (name, x, y, expected) in zip(output.splitlines(keepends=True), cases(), strict=True):
+def direct_cases():
+    yield from cases()
+    yield "affine", 2**63 - 1, 3, wrap((2**63 - 1) * 3 + 6)
+    for x in (-1, 0, 9, 10):
+        yield "in_range", x, int(0 <= x < 10)
+    yield "f", 6
+    yield "_mlir_f", 3, 2**32, -2, 2**32 + 6
+
+
+def check_rows(label, output, rows):
+    for row, (*call, expected) in zip(output.splitlines(keepends=True), rows, strict=True):
         if row != f"{expected}\n":
-            raise SystemExit(f"{label} {name}({x}, {y}): got {row!r}, expected {expected}")
+            raise SystemExit(f"{label} {call}: got {row!r}, expected {expected}")
 
 
 def controls(ir, library):
@@ -111,10 +122,19 @@ def controls(ir, library):
 def check(work):
     corpus = work / "corpus.nbl"
     corpus.write_text(source + extra)
+    (work / "scalar.nbl").write_bytes(Path("examples/scalar.nbl").read_bytes())
+    direct = work / "direct.nbl"
+    direct.write_text("""use corpus;
+use scalar;
+fn f() -> i64 := Bias;
+fn _mlir_f(zero: i64, v0: i64, bit0: i64) -> i64 := v0 - zero * bit0;
+""")
     native = work / "native.nbl"
     calls = [(name, x, y) for name, x, y, _ in cases()]
-    body = [f"decimal({name}({literal(x)}, {literal(y)})); put(10);" for name, x, y in calls]
-    native.write_text(corpus.read_text() + "fn main() -> i64 {\n" + "\n".join(body) + "\nreturn 0; }")
+    direct_calls = [("nabla_" + name, *args) for name, *args, _ in direct_cases()]
+    body = [f"decimal({name}({', '.join(map(literal, args))})); put(10);"
+            for name, *args, _ in direct_cases()]
+    native.write_text("use direct;\nfn main() -> i64 {\n" + "\n".join(body) + "\nreturn 0; }")
     library = work / "report.so"
     run(os.environ.get("CC", "cc"), "-shared", "-fPIC", HERE / "report.c", "-o", library)
     run("bash", HERE / "first.sh", work)
@@ -122,13 +142,27 @@ def check(work):
     ir = run("./nabla", "emit-ir", corpus)
     if first_ir != ir:
         raise SystemExit("compiler generations disagree on scalar IR")
-    for generation, emitted, output in [
-        ("first", first_ir, (work / "first.out").read_text()),
-        ("second", ir, run("./nabla", "run", native)),
+    first_mlir = run("tools/emit-mlir", work / "mlir", direct)
+    mlir = run("tools/emit-mlir", direct)
+    if first_mlir != mlir:
+        raise SystemExit("compiler generations disagree on direct MLIR")
+    for generation, emitted, functions, output in [
+        ("first", first_ir, first_mlir, (work / "first.out").read_text()),
+        ("second", ir, mlir, run("./nabla", "run", native)),
     ]:
-        check_rows(f"{generation} native", output)
-        check_rows(f"{generation} JIT", jit(emitted, calls, library))
-        print(f"{generation}: {len(calls)} full i64 results matched native, JIT and Python")
+        check_rows(f"{generation} native", output, direct_cases())
+        check_rows(f"{generation} bridge JIT", jit(emitted, calls, library), cases())
+        check_rows(f"{generation} direct JIT", jit_module(functions, direct_calls, library), direct_cases())
+        print(f"{generation}: {len(direct_calls)} direct and {len(calls)} bridge JIT "
+              "i64 results matched native and Python")
+    # Changing a valid return edge still verifies and keeps the low byte.
+    original = "func.return %arg_x : i64"
+    if mlir.count(original) != 1:
+        raise SystemExit("expected one direct return of x")
+    edited = mlir.replace(original, "func.return %arg_y : i64")
+    if jit_module(edited, [("nabla_op0", 2**32, 0)], library) != "0\n":
+        raise SystemExit("changed return operand failed to reach the JIT")
+    print("Redirecting the direct return changed 4294967296 to 0")
     controls(ir, library)
 
 

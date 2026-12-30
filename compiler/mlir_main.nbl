@@ -1,0 +1,5 @@
+module mlir_main;
+use program;
+
+// Internal streaming frontend. tools/emit-mlir publishes successful units.
+fn main() -> i64 := compile_program(Backend.Mlir(new_ir_builder()));

@@ -55,6 +55,8 @@ if [[ ${2:-} == frozen || ${2:-} == diamond || ${2:-} == source || ${2:-} == cha
 fi
 python3 tools/modules.py compiler/ir_main.nbl | "$work/first" > "$work/ir.c"
 compile ir
+python3 tools/modules.py compiler/mlir_main.nbl | "$work/first" > "$work/mlir.c"
+compile mlir
 python3 tools/modules.py --check "$work/ir" "$work/corpus.nbl" > "$work/first.ir"
 python3 tools/modules.py --compile "$work/first" "$work/native.nbl" > "$work/native.c"
 compile native

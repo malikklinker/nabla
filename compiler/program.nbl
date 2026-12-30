@@ -1,10 +1,15 @@
 module program;
 use ir;
+use mlir_print;
 
-enum Backend { Native, Scalar(IrBuilder) }
+enum Backend { Native, Scalar(IrBuilder), Mlir(IrBuilder) }
 
 fn scalar_backend(backend: Backend) -> i64 {
-    return match backend { Backend.Native => 0, Backend.Scalar(builder) => 1 };
+    return match backend {
+        Backend.Native => 0,
+        Backend.Scalar(builder) => 1,
+        Backend.Mlir(builder) => 1
+    };
 }
 
 fn read_function(state: CompilerState, backend: Backend) -> i64 {
@@ -91,7 +96,8 @@ fn read_function(state: CompilerState, backend: Backend) -> i64 {
     } else {
         let status = match backend {
             Backend.Native => function_body(symbols,state.tree,slot,result,0),
-            Backend.Scalar(builder) => ir_function(state,slot,builder)
+            Backend.Scalar(builder) => print_ir_function(symbols,slot,lower_ir_body(state,builder)),
+            Backend.Mlir(builder) => print_mlir_function(symbols,slot,lower_ir_body(state,builder))
         };
         if (status) { fail("function emission failed"); }
     }
