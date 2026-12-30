@@ -710,3 +710,93 @@ operand provenance or performance. The experiment changes no production
 backend or trust boundary. Ordinary `./nabla emit-ir` still rejects masked
 with E120. A next check could remove the invariant rows argument from the
 join and explicitly map it to the dominating inner header value.
+
+## Can a parsed loop reduce words from a real buffer?
+
+**Measured at base `01975e1e593a568b949f410c76415c08962599a7`.** Both
+generations produced identical captures and MLIR for [sum_words](sum_words.nbl)
+and a second source that subtracts a suffix. Each generation matched all
+90 full results and ordered read traces across native Nabla, Python and
+stock CPU execution. The ordinary compiler, bootstrap, CLI and runtime
+are unchanged.
+
+Run from the root with the usual bootstrap tools, Python 3.10+ and
+Debian `mlir-19-tools` and `llvm-19` on PATH. Tested on x86-64 Linux with
+LLVM/MLIR 19.1.7, GCC 14.2.0 and Python 3.12.14. No C++ reader is needed.
+
+```sh
+set -eo pipefail
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+dir=docs/research/mlir-control-flow
+python3 -B "$dir/statements.py" --words < "$dir/sum_words.nbl" | mlir-opt
+python3 -B "$dir/check_words.py"
+```
+
+### Supported source and storage premises
+
+The optional `--words` mode of the [statement experiment](statements.py)
+uses the same temporary native [parser hooks](capture.py), checked i64
+trees and resolved declaration offsets as above. It also captures discarded
+expression statements and runtime calls. The native resolver must select
+an intrinsic, and the checked call node supplies the callee span and ordered
+children. The [buffer check](word_buffer.py) requires this whole shape
+before emission, allowing grouping, folded literals and renaming.
+
+* Each raw function takes four i64 word inputs and an i64 count n. An
+  immutable local receives `bytes_new(32)`. Four `store64` statements use
+  that binding at byte offsets 0, 8, 16 and 24 in order. Each value is
+  any of the four word parameters.
+* Initialize a mutable counter i to `n * (n < 5)` and an accumulator to
+  zero. While `i > 0`, first add or subtract one `load64` from the same
+  buffer at `(i - 1) * 8` or `(4 - i) * 8`, then decrement i by one.
+  Return the accumulator. There are no other statements or calls.
+* Positive counters start at most at four. Negative inputs survive the
+  guard but fail the signed loop test. At the load, 1 ≤ i ≤ 4, so both
+  indices lie in 0…3 and all eight bytes fit without arithmetic wrap.
+  Changing the test to `i >= 0` could read at byte −8. The emitter
+  rechecks the loop bound even for a modified capture.
+
+The comparison assumes successful [hosted storage](../../../spec/storage.md)
+allocation in a fresh process with enough free slots, successful IO, and
+no external interference or subsequent observation of handle numbers,
+buffer contents or slot consumption. Each native test process uses four
+of eight slots. All words are initialized before any read. Under these
+premises the little-endian store/load round trip preserves each i64, so
+the experiment uses one private `memref.alloca` of type `memref<4xi64>`,
+four stores and a load indexed by the captured expression before the
+checked scale by eight. The allocation dominates the loop. No handle
+passes through a scalar operand or crosses a target ABI boundary.
+
+The check rejects external handles, aliases, resizing, extra writes or
+reads, other calls, unaligned offsets, other index formulas and additional
+control flow. A valid function followed by an excessive bound exits 1
+with a diagnostic and empty stdout. This narrow rule does not model
+arena slices, general aliasing or lifetimes, storage failures, or a
+replacement for the runtime's process-lifetime buffers.
+
+### Independent observations
+
+The [harness](check_words.py) tests five vectors at both signed count
+extrema, −1 and 0…5. For 1 ≤ n ≤ 4 the first source sums positions
+n−1 down to 0. The second exchanges the first and last stored inputs
+and subtracts positions 4−n through 3 from zero. Other counts give an
+empty trace and zero. Python sums exact integers and takes the signed
+residue modulo 2^64. For instance, the first two words INT64_MAX and
+1 sum to INT64_MIN.
+
+Each row compares the unmodified return, every (byte offset, signed word)
+pair in order and the observed copy's return. A native wrapper records
+the actual `load64` argument and value. The CPU observer uses the index
+operand and result of the emitted `memref.load`, including after edits.
+The [stock build](check.py) verifies, lowers through LLVM, runs `llc` and
+links both versions with a C caller. These are logical reads in instrumented
+copies. Instrumentation can affect optimization. The rows say nothing
+about physical loads or speculation.
+
+**Control.** Replacing only the sum's load index with zero still verified
+and ran in bounds. It changed 15 traces. Six returns stayed equal, including
+four sevens at n = 4, where both sums were 28 but the offsets changed
+from 24, 16, 8, 0 to 0, 0, 0, 0. This comparison trusts the fixtures,
+frontend, hooks, observers and host tools. It establishes no general
+equivalence. A next independent check could permute the initialization
+stores while keeping each offset paired with its original value.

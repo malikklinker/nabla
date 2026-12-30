@@ -7,7 +7,7 @@ import subprocess
 from check import HERE, ROOT
 
 
-def prepare_probe(tmp):
+def prepare_probe(tmp, *, words=False):
     # Instrument Nabla source, never generated C. Fail on missing/ambiguous
     # anchors instead of falling back to parsing tokens or generated output.
     shutil.copytree(ROOT / "compiler", tmp / "compiler")
@@ -38,7 +38,19 @@ fn main() -> i64 {
         stage(0); emit("resolve "); decimal(start); put(32);
         decimal(symbol_start(symbols,slot)); put(10); stage(1);''')
     before("lower", "fn lower(", (HERE / "events.nbl").read_text())
-    before("lower", "let tag = entry.tag;", "event_node(tree,entry);")
+    hook = "event_node(tree,entry);"
+    if words:
+        # slot zero means resolve() chose a runtime intrinsic. Record its
+        # checked callee span separately from the extent of the whole call.
+        before("expressions", "left = node(tree,ExprCall,start,0);",
+               'if (slot) { fail("expected storage intrinsic"); }')
+        hook = """if (entry.tag == ExprCall) {
+            if (entry.result || entry.extra) { fail("expected plain i64 call"); }
+            stage(0); emit("call"); event_fields(entry.start,entry.end,entry.payload);
+        } else { event_node(tree,entry); }"""
+        before("statements", "let ignored = expression(",
+               'stage(0); emit("discard"); event_fields(start,start,0);')
+    before("lower", "let tag = entry.tag;", hook)
 
     # A simple statement must claim its own expression. Even an empty
     # unsupported statement (e.g. a zero-argument defer) cannot disappear.
@@ -98,7 +110,7 @@ class Loop:
 class Function:
     name: str
     start: int
-    params: tuple[int, int]
+    params: tuple[int, ...]
     before: tuple[Statement, ...]
     loop: Loop
     after: tuple[Statement, ...]
@@ -110,7 +122,7 @@ PREDICATES = {"==": "eq", "!=": "ne", "<": "slt", "<=": "sle", ">": "sgt", ">=":
 ARITHMETIC = {"+": "addi", "-": "subi", "*": "muli"}
 
 
-def capture(probe, source):
+def capture(probe, source, *, words=False):
     process = subprocess.run([probe], input=source, capture_output=True,
                              env=dict(os.environ, NABLA_LIBRARY="1"))
     if process.returncode == 1:
@@ -135,8 +147,15 @@ def capture(probe, source):
             raise ValueError(f"expected {kinds}, found {events[-1:]}")
         return events.pop()
 
+    calls = {"bytes_new": 1, "load64": 2, "store64": 3} if words else {}
+
     def expr():
-        op, start, end, value = take("group", "read", "literal", *ARITHMETIC, *PREDICATES)
+        op, start, end, value = take("group", "read", "literal", "call", *ARITHMETIC, *PREDICATES)
+        if op == "call":
+            name = source[start:value].decode("ascii")
+            if name not in calls:
+                raise ValueError(f"unsupported call {name} at byte {start}")
+            return Expr(name, start, end, value, tuple(expr() for _ in range(calls[name])))
         if op == "group":
             return expr()
         if op == "read":
@@ -176,7 +195,7 @@ def capture(probe, source):
                 statements.append(loop)
                 has_control = True
                 continue
-            kind, lhs, _, ref = take("var", "let", "set", "return")
+            kind, lhs, _, ref = take("var", "let", "set", "return", "discard")
             if kind == "return":
                 if depth:
                     raise ValueError("return inside loop")
@@ -192,7 +211,7 @@ def capture(probe, source):
     while events:
         _, start, end, _ = take("fn")
         name = source[start:end].decode("ascii")
-        params = (take("param")[1], take("param")[1])
+        params = tuple(take("param")[1] for _ in range(5 if words else 2))
         statements, result = block(0)
         index = next((i for i, s in enumerate(statements) if isinstance(s, Loop)), None)
         if index is None or not result:

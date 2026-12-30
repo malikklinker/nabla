@@ -4,12 +4,18 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from word_buffer import check_buffer
 from capture import ARITHMETIC, PREDICATES, Branch, Loop, capture, prepare_probe
 
 
-def lower(fn, order=None, inner_order=None, join_order=None):
-    lines = [f"func.func @{fn.name}(%a: i64, %b: i64) -> i64 {{"]
-    env = dict(zip(fn.params, ("%a", "%b"), strict=True))
+def lower(fn, order=None, inner_order=None, join_order=None, *, words=False):
+    args = ("%a", "%b")
+    if words:
+        check_buffer(fn)
+        args += ("%c", "%d", "%n")
+    params = ", ".join(f"{arg}: i64" for arg in args)
+    lines = [f"func.func @{fn.name}({params}) -> i64 {{"]
+    env = dict(zip(fn.params, args, strict=True))
 
     def emit(op):
         value = f"%v{len(lines)}"
@@ -21,6 +27,12 @@ def lower(fn, order=None, inner_order=None, join_order=None):
             return env[node.value]
         if node.op == "literal":
             return emit(f"arith.constant {node.value} : i64")
+        if words and node.op == "load64":
+            # check_buffer established exact scaling and bounds. Lower the
+            # actual unscaled expression against the dominating allocation.
+            index = expr(node.children[1].children[0])
+            slot = emit(f"arith.index_cast {index} : i64 to index")
+            return emit(f"memref.load %buffer[{slot}] : memref<4xi64>")
         lhs, rhs = map(expr, node.children)
         if node.op in ARITHMETIC:
             return emit(f"arith.{ARITHMETIC[node.op]} {lhs}, {rhs} : i64")
@@ -33,6 +45,12 @@ def lower(fn, order=None, inner_order=None, join_order=None):
                 loop(statement, "inner_", inner_order)
             elif isinstance(statement, Branch):
                 diamond(statement)
+            elif words and statement.rhs.op == "bytes_new":
+                lines.append("  %buffer = memref.alloca() : memref<4xi64>")
+            elif words and statement.kind == "discard":
+                _, offset, value = statement.rhs.children
+                slot = emit(f"arith.constant {offset.value // 8} : index")
+                lines.append(f"  memref.store {expr(value)}, %buffer[{slot}] : memref<4xi64>")
             else:
                 # Each write takes effect before the next expression.
                 env[statement.target] = expr(statement.rhs)
@@ -97,17 +115,21 @@ def lower(fn, order=None, inner_order=None, join_order=None):
     return "\n".join(lines) + "\n"
 
 
-def translate(probe, source):
-    return "".join(map(lower, capture(probe, source))).encode()
+def translate(probe, source, *, words=False):
+    functions = capture(probe, source, words=words)
+    return "".join(lower(fn, words=words) for fn in functions).encode()
 
 
 def main():
+    words = sys.argv[1:] == ["--words"]
+    if sys.argv[1:] and not words:
+        raise SystemExit("usage: statements.py [--words]")
     with TemporaryDirectory() as directory:
         tmp = Path(directory)
-        prepare_probe(tmp)
+        prepare_probe(tmp, words=words)
         probe = tmp / "probe"
         subprocess.run(["./nabla", "build", tmp / "probe.nbl", "-o", probe], check=True)
-        return translate(probe, sys.stdin.buffer.read())
+        return translate(probe, sys.stdin.buffer.read(), words=words)
 
 
 if __name__ == "__main__":
