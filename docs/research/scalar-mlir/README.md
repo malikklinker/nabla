@@ -1,3 +1,63 @@
+# Direct scalar emission from the compiler
+
+Run from the repository root with the optional MLIR 19 tools on PATH.
+Only verification and execution need those tools.
+
+```sh
+set -eo pipefail
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+./tools/emit-mlir examples/scalar.nbl | mlir-opt
+python3 -B docs/research/scalar-mlir/check.py
+```
+
+[The internal command](../../../tools/emit-mlir) builds
+[mlir_main](../../../compiler/mlir_main.nbl) with `./nabla build`. For
+repeated use, build it once and pass that trusted executable before the
+source path. The command runs the usual module loader and diagnostic
+renderer, then publishes its temporary file only on success. Raw frontends
+stream complete functions and can leave an earlier function on stdout
+after a late error. Using a file avoids imposing the runtime's 64 MiB
+staging limit on a whole unit.
+
+[Program dispatch](../../../compiler/program.nbl) uses the same declaration
+gate, signature reader and [body lowering](../../../compiler/ir.nbl) as
+`emit-ir`. The [printer](../../../compiler/mlir_print.nbl) consumes the
+live block before the next reset. It emits stock `func` and `arith` operations
+in an implicit module, including direct parameter returns. The internal
+`nabla_` prefix separates source functions such as `f` and `_mlir_f` from
+runner-generated symbols. No executable entry convention is implied.
+The native compiler builds this code but selects only C emission.
+
+**Measured** on x86-64 Linux with Debian LLVM 19.1.7 and GCC 14.2.
+Both generations emitted identical MLIR. The [check](check.py) compares
+1,223 signed i64 results per generation with native execution and Python.
+It adds imported [scalar examples](../../../examples/scalar.nbl) and
+zero- and three-argument calls to the 1,216 cases below. Only the caller
+and decimal observer are supplied by the harness. Redirecting the identity
+return from x to y still verifies but changes 4294967296 to 0 at
+(4294967296, 0). The native process status alone would miss that change.
+
+## Transition plan
+
+* Keep the [scalar subset](../../../spec/scalar-ir.md), bounded builder,
+  eager evaluation preconditions below, native differential tests and
+  [diagnostic comparisons](../../../tests/ir/mlir.py). Keep the text bridge
+  as a separate comparison while the direct path is experimental.
+* The [frozen verifier](../checked-ir.md#frozen-scalar-experiment) covers
+  three slots and two parameters by value. Its checks confer no authority
+  on a mutable block. Before retaining blocks or rewriting them, establish
+  ownership across reset and check every definition, use and return.
+* Before public enablement, check source-to-target operand correspondence
+  independently, exercise supported toolchains and limits, and decide
+  symbol, entry and failure conventions. Next, compare the stock parser's
+  readback with scalar blocks across arities, including the wrong return
+  above. Verification and sampled agreement alone do not prove equivalence.
+* Keep effects, branches, loops and buffers out. The [control-flow
+  experiments](../mlir-control-flow/README.md) supply trace tests and
+  counterexamples for future work. They rely on restricted paths, parser
+  hooks, counter bounds or fresh private allocations. Their assumptions
+  do not generalize to arbitrary calls, statements or storage.
+
 # Can the emitted scalar block feed stock MLIR?
 
 **Measured.** Yes for the [pure, total i64 subset](../../../spec/scalar-ir.md)

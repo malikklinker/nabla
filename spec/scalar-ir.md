@@ -60,6 +60,9 @@ node produces at most one record, smaller than the node itself. The buffer
 is reused for each function. Consume the block before the next `ir_reset`.
 Source spans require the original input, but the block has no expression
 tree references. Native executables still use the C backend.
+An [optional compiler experiment](../docs/research/scalar-mlir/README.md)
+prints stock MLIR directly from the same block. Run
+`./tools/emit-mlir examples/scalar.nbl` to inspect it.
 
 [The differential test](../tests/ir/check.py) interprets emitted instructions
 using Python integers reduced to signed 64 bits. It compares 17 functions

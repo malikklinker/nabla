@@ -1,0 +1,105 @@
+module mlir_print;
+use ir_block;
+
+// Parameter spellings are unique within the signature. Keep them separate
+// from numbered i64 results and the printer's private predicate helpers.
+fn mlir_value(value: IrValue) -> i64 {
+    return match value {
+        IrValue.Parameter(arg) => emit("%arg_") + source_slice(arg.start,arg.end),
+        IrValue.Temporary(index) => emit("%v") + decimal(index)
+    };
+}
+
+fn mlir_result(index: i64) -> i64 {
+    emit("  %v"); decimal(index); return emit(" = arith.");
+}
+
+fn mlir_constant(index: i64, value: i64) -> i64 {
+    mlir_result(index); emit("constant "); decimal(value);
+    return emit(" : i64");
+}
+
+fn mlir_compare(index: i64) -> i64 {
+    emit("  %bit"); decimal(index); return emit(" = arith.cmpi ");
+}
+
+fn mlir_widen(index: i64) -> i64 {
+    put(10); mlir_result(index); emit("extui %bit"); decimal(index);
+    return emit(" : i1 to i64");
+}
+
+fn mlir_not(index: i64, operand: IrValue) -> i64 {
+    mlir_compare(index); emit("eq, "); mlir_value(operand); emit(", %zero : i64");
+    return mlir_widen(index);
+}
+
+fn mlir_truth(index: i64, operand: IrValue) -> i64 {
+    decimal(index); emit(" = arith.cmpi ne, "); mlir_value(operand);
+    emit(", %zero : i64"); return put(10);
+}
+
+// ir_expression has already rejected calls on either side. Both operands
+// are pure and total, but their low bits alone do not determine truth.
+fn mlir_logical(index: i64, pair: IrBinary, conjunction: i64) -> i64 {
+    emit("  %l"); mlir_truth(index,pair.left);
+    emit("  %r"); mlir_truth(index,pair.right);
+    emit("  %bit"); decimal(index);
+    if (conjunction) { emit(" = arith.andi "); } else { emit(" = arith.ori "); }
+    emit("%l"); decimal(index); emit(", %r"); decimal(index); emit(" : i1");
+    return mlir_widen(index);
+}
+
+fn mlir_operands(pair: IrBinary) -> i64 {
+    mlir_value(pair.left); emit(", "); mlir_value(pair.right); return emit(" : i64");
+}
+
+// Plain i64 operations wrap. Signed predicates yield i1, extended to 0 or 1.
+fn mlir_binary(index: i64, pair: IrBinary) -> i64 {
+    return match pair.op {
+        BinaryOp.Add => mlir_result(index) + emit("addi ") + mlir_operands(pair),
+        BinaryOp.Subtract => mlir_result(index) + emit("subi ") + mlir_operands(pair),
+        BinaryOp.Multiply => mlir_result(index) + emit("muli ") + mlir_operands(pair),
+        BinaryOp.Equal => mlir_compare(index) + emit("eq, ") + mlir_operands(pair) + mlir_widen(index),
+        BinaryOp.Different => mlir_compare(index) + emit("ne, ") + mlir_operands(pair) + mlir_widen(index),
+        BinaryOp.Less => mlir_compare(index) + emit("slt, ") + mlir_operands(pair) + mlir_widen(index),
+        BinaryOp.LessEqual => mlir_compare(index) + emit("sle, ") + mlir_operands(pair) + mlir_widen(index),
+        BinaryOp.Greater => mlir_compare(index) + emit("sgt, ") + mlir_operands(pair) + mlir_widen(index),
+        BinaryOp.GreaterEqual => mlir_compare(index) + emit("sge, ") + mlir_operands(pair) + mlir_widen(index),
+        BinaryOp.And => mlir_logical(index,pair,1),
+        BinaryOp.Or => mlir_logical(index,pair,0)
+    };
+}
+
+fn print_mlir_block(body_ir: IrBlock) -> i64 {
+    emit("  %zero = arith.constant 0 : i64"); put(10);
+    var i = 0;
+    while (i < ir_count(body_ir.instructions)) {
+        let status = match ir_instruction(body_ir.instructions,i) {
+            IrInstruction.Constant(value) => mlir_constant(i,value),
+            IrInstruction.Not(value) => mlir_not(i,value),
+            IrInstruction.Binary(pair) => mlir_binary(i,pair)
+        };
+        if (status) { return status; }
+        put(10);
+        i = i + 1;
+    }
+    emit("  func.return "); mlir_value(body_ir.result); emit(" : i64"); return put(10);
+}
+
+fn print_mlir_function(symbols: i64, slot: i64, body_ir: IrBlock) -> i64 {
+    // Keep source functions clear of runner-generated _mlir_* wrappers.
+    emit("func.func @nabla_"); source_slice(symbol_start(symbols,slot),symbol_end(symbols,slot));
+    emit("(");
+    var i = 0;
+    while (i < symbol_kind(symbols,slot)) {
+        let arg = slot + (i + 1) * size_of(SymbolEntry);
+        if (i) { emit(", "); }
+        mlir_value(IrValue.Parameter(IrSpan(symbol_start(symbols,arg),symbol_end(symbols,arg))));
+        emit(": i64");
+        i = i + 1;
+    }
+    emit(") -> i64 {"); put(10);
+    let status = print_mlir_block(body_ir);
+    emit("}"); put(10);
+    return status;
+}

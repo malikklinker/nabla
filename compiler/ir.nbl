@@ -26,7 +26,9 @@ fn ir_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64) -> IrVal
     };
 }
 
-fn ir_function(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
+// The caller owns the builder and consumes the block synchronously. Ending
+// the body releases signature scratch, leaving the parameters and source live.
+fn lower_ir_body(state: CompilerState, builder: IrBuilder) -> IrBlock {
     let symbols = state.symbols;
     let tree = state.tree;
     if (!starts(":=")) { fail("scalar IR requires an expression body"); }
@@ -38,6 +40,6 @@ fn ir_function(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     require(59);
     ir_reset(builder);
     let body_ir = IrBlock(builder,ir_expression(builder,tree,root,0));
-    print_ir_function(symbols,slot,body_ir);
-    return end_body(symbols);
+    end_body(symbols);
+    return body_ir;
 }
