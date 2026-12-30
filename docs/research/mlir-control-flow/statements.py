@@ -10,9 +10,10 @@ from capture import ARITHMETIC, PREDICATES, Branch, Loop, capture, prepare_probe
 
 def lower(fn, order=None, inner_order=None, join_order=None, *, words=False):
     args = ("%a", "%b")
+    buffers = {}
     if words:
         check_buffer(fn)
-        args += ("%c", "%d", "%n")
+        args = tuple(f"%{c}" for c in "abcdefgh"[:len(fn.params) - 1]) + ("%n",)
     params = ", ".join(f"{arg}: i64" for arg in args)
     lines = [f"func.func @{fn.name}({params}) -> i64 {{"]
     env = dict(zip(fn.params, args, strict=True))
@@ -32,7 +33,8 @@ def lower(fn, order=None, inner_order=None, join_order=None, *, words=False):
             # actual unscaled expression against the dominating allocation.
             index = expr(node.children[1].children[0])
             slot = emit(f"arith.index_cast {index} : i64 to index")
-            return emit(f"memref.load %buffer[{slot}] : memref<4xi64>")
+            base = buffers[node.children[0].value]
+            return emit(f"memref.load {base}[{slot}] : memref<4xi64>")
         lhs, rhs = map(expr, node.children)
         if node.op in ARITHMETIC:
             return emit(f"arith.{ARITHMETIC[node.op]} {lhs}, {rhs} : i64")
@@ -46,11 +48,14 @@ def lower(fn, order=None, inner_order=None, join_order=None, *, words=False):
             elif isinstance(statement, Branch):
                 diamond(statement)
             elif words and statement.rhs.op == "bytes_new":
-                lines.append("  %buffer = memref.alloca() : memref<4xi64>")
+                base = "%buffer" if not buffers else "%buffer2"
+                buffers[statement.target] = base
+                lines.append(f"  {base} = memref.alloca() : memref<4xi64>")
             elif words and statement.kind == "discard":
-                _, offset, value = statement.rhs.children
+                handle, offset, value = statement.rhs.children
+                base = buffers[handle.value]
                 slot = emit(f"arith.constant {offset.value // 8} : index")
-                lines.append(f"  memref.store {expr(value)}, %buffer[{slot}] : memref<4xi64>")
+                lines.append(f"  memref.store {expr(value)}, {base}[{slot}] : memref<4xi64>")
             else:
                 # Each write takes effect before the next expression.
                 env[statement.target] = expr(statement.rhs)

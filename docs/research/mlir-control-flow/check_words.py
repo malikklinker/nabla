@@ -22,7 +22,6 @@ MIN, MAX = -(2**63), 2**63 - 1
 BUFFERS = [(MAX, 1, MIN, -1), (MIN, -1, MAX, 1), (7,) * 4, (0,) * 4,
            (2**48, -2**32, 256, -512)]
 CASES = [(*words, n) for words in BUFFERS for n in (MIN, -1, *range(6), MAX)]
-INPUT = "".join(" ".join(map(str, case)) + "\n" for case in CASES).encode()
 
 
 def reference(a, b, c, d, n, *, tail=False, wrong=False):
@@ -46,53 +45,70 @@ def native():
     for name, source in (("sum_words", SUM), ("subtract_tail", TAIL)):
         traced = change(source, f"fn {name}", f"fn trace_{name}")
         parts.append(change(traced, "load64(", "observe("))
-    parts.append("fn sample(a: i64, b: i64, c: i64, d: i64, n: i64) -> i64 {")
-    for name in ("sum_words", "subtract_tail"):
-        call = f"{name}(a, b, c, d, n)"
+    return samples(parts, ("sum_words", "subtract_tail"), "abcdn", CASES)
+
+
+def samples(parts, names, args, cases):
+    params = ", ".join(f"{arg}: i64" for arg in args)
+    parts.append(f"fn sample({params}) -> i64 {{")
+    for name in names:
+        call = f"{name}({', '.join(args)})"
         parts.append(f"decimal({call}); put(32); decimal(trace_{call}); put(10);")
     parts += ["return 0; }", "fn main() -> i64 {", "let test = at(0);"]
-    # One fresh native process per input, four allocations of eight available.
-    for i, case in enumerate(CASES):
-        args = ", ".join(map(literal, case))
-        parts.append(f"if (test == {i}) {{ return sample({args}); }}")
+    # One fresh native process per input, at most eight allocations.
+    for i, case in enumerate(cases):
+        values = ", ".join(map(literal, case))
+        parts.append(f"if (test == {i}) {{ return sample({values}); }}")
     return "\n".join(parts + ["return 1; }"])
 
 
-def load_site(text):
-    line, = [line for line in text.splitlines() if "memref.load" in line]
-    match = re.fullmatch(r"  (%\w+) = memref.load %buffer\[(%\w+)\] : memref<4xi64>", line)
-    if not match:
-        raise AssertionError(f"unexpected load: {line}")
-    return line, *match.groups()
+def load_sites(text):
+    for line in text.splitlines():
+        if "memref.load" in line:
+            match = re.fullmatch(r"  (%\w+) = memref.load (%\w+)\[(%\w+)\] : memref<4xi64>", line)
+            if not match:
+                raise AssertionError(f"unexpected load: {line}")
+            yield line, *match.groups()
 
 
-def cpu(tmp, name, text):
-    # Read both operands of the observation from the actual emitted load,
-    # including after the wrong-index edit. Keep the original uninstrumented.
-    line, value, index = load_site(text)
+def cpu(tmp, name, text, cases=CASES, *, paired=False):
+    # Tag the actual load base by allocation order, even after a control
+    # edit. Index and word come directly from the load operand and result.
+    bases = re.findall(r"^  (%\w+) = memref.alloca\(\) : memref<4xi64>$", text, re.M)
+    sites = list(load_sites(text))
+    count = 2 if paired else 1
+    expect("allocations and loads", (len(bases), len(sites)), (count, count))
     traced = change(text, f"@{name}(", "@traced(")
-    traced = change(traced, line, line + f"""
-  %observed = arith.index_cast {index} : index to i64
-  func.call @record(%observed, {value}) : (i64, i64) -> ()""")
+    for i, (line, value, base, index) in enumerate(sites):
+        traced = change(traced, line, line + f"""
+  %tag{i} = arith.constant {bases.index(base)} : i64
+  %observed{i} = arith.index_cast {index} : index to i64
+  func.call @record(%tag{i}, %observed{i}, {value}) : (i64, i64, i64) -> ()""")
     module = tmp / "words.mlir"
-    module.write_text(text + "func.func private @record(i64, i64)\n" + traced)
+    module.write_text(text + "func.func private @record(i64, i64, i64)\n" + traced)
+    args = "abcdefghn" if paired else "abcdn"
+    names = ", ".join(args)
+    types = ", ".join(["I"] * len(args))
+    addresses = ", ".join("&" + arg for arg in args)
     driver = tmp / "words.c"
     driver.write_text(f"""#include "bootstrap/runtime.h"
-I {name}(I, I, I, I, I);
-I traced(I, I, I, I, I);
-void record(I index, I value) {{
+I {name}({types});
+I traced({types});
+void record(I tag, I index, I value) {{
+    {"n_decimal(tag); n_put(32);" if paired else ""}
     n_decimal(8 * index); n_put(32); n_decimal(value); n_put(32);
 }}
 I n_main(void) {{
-    I a, b, c, d, n;
-    while (scanf("%lld%lld%lld%lld%lld", &a, &b, &c, &d, &n) == 5) {{
-        n_decimal({name}(a, b, c, d, n)); n_put(32);
-        n_decimal(traced(a, b, c, d, n)); n_put(10);
+    I {names};
+    while (scanf("{'%lld' * len(args)}", {addresses}) == {len(args)}) {{
+        n_decimal({name}({names})); n_put(32);
+        n_decimal(traced({names})); n_put(10);
     }}
     return 0;
 }}
 """)
-    return rows(run(build(tmp, module, driver), data=INPUT))
+    data = "".join(" ".join(map(str, case)) + "\n" for case in cases).encode()
+    return rows(run(build(tmp, module, driver), data=data))
 
 
 def reject(probe, fn):
@@ -165,7 +181,7 @@ def check(tmp):
             expect("stock CPU vs native", cpu(tmp, name, text), obligations)
             if column:
                 continue
-            line, _, index = load_site(text)
+            (line, _, _, index), = load_sites(text)
             wrong = change(text, line, "  %wrong = arith.constant 0 : index\n"
                            + line.replace(f"[{index}]", "[%wrong]"))
             edited = cpu(tmp, name, wrong)

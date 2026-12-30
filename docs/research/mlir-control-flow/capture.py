@@ -211,12 +211,16 @@ def capture(probe, source, *, words=False):
     while events:
         _, start, end, _ = take("fn")
         name = source[start:end].decode("ascii")
-        params = tuple(take("param")[1] for _ in range(5 if words else 2))
+        params = []
+        while events and events[-1][0] == "param":
+            params.append(take("param")[1])
+        if len(params) not in ((5, 9) if words else (2,)):
+            raise ValueError(f"{name}: unexpected parameter count {len(params)}")
         statements, result = block(0)
         index = next((i for i, s in enumerate(statements) if isinstance(s, Loop)), None)
         if index is None or not result:
             raise ValueError("expected a loop and a final return")
-        functions.append(Function(name, start, params, statements[:index], statements[index],
+        functions.append(Function(name, start, tuple(params), statements[:index], statements[index],
                                   statements[index + 1:], *result))
     if not functions:
         raise ValueError("expected functions")

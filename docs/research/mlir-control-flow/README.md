@@ -739,8 +739,8 @@ uses the same temporary native [parser hooks](capture.py), checked i64
 trees and resolved declaration offsets as above. It also captures discarded
 expression statements and runtime calls. The native resolver must select
 an intrinsic, and the checked call node supplies the callee span and ordered
-children. The [buffer check](word_buffer.py) requires this whole shape
-before emission, allowing grouping, folded literals and renaming.
+children. For one buffer the [checker](word_buffer.py) requires this whole
+shape before emission, allowing grouping, folded literals and renaming.
 
 * Each raw function takes four i64 word inputs and an i64 count n. An
   immutable local receives `bytes_new(32)`. Four `store64` statements use
@@ -800,3 +800,89 @@ from 24, 16, 8, 0 to 0, 0, 0, 0. This comparison trusts the fixtures,
 frontend, hooks, observers and host tools. It establishes no general
 equivalence. A next independent check could permute the initialization
 stores while keeping each offset paired with its original value.
+
+## Can a parsed loop pair reads from two private buffers?
+
+**Measured on base `cdb6ac6f13c1b561d59e84bd0b9a67cec48bd245`.** The same
+`--words` path accepts [dot_words.nbl](dot_words.nbl). Both compiler
+generations produced identical captures and MLIR. Per generation, 108
+rows matched across native Nabla, independent Python arithmetic and
+stock MLIR lowered to CPU code. Substituting the wrong buffer changed
+24 traces and left 12 of those returns unchanged.
+
+Use the same tools as the one-buffer experiment above (tested with
+Debian LLVM/MLIR 19.1.7, GCC 14.2.0 and Python 3.12.14 on x86-64 Linux).
+From the repository root run
+
+```sh
+set -eo pipefail
+export PATH="/usr/lib/llvm-19/bin:$PATH"
+dir=docs/research/mlir-control-flow
+python3 -B "$dir/statements.py" --words < "$dir/dot_words.nbl" | mlir-opt
+python3 -B "$dir/check_pairs.py"
+python3 -B "$dir/check_words.py"
+```
+
+### Contract and limits
+
+The [native parser events](capture.py) identify the eight i64 word
+parameters, count and two immutable local declarations by source byte
+offset. Each local gets its own `bytes_new(32)`. The [checker](word_buffer.py)
+starts with the eight possible (declaration, byte offset) slots at
+offsets 0, 8, 16 and 24 per buffer. Each of eight consecutive stores
+must consume a remaining slot using a word parameter. This permits
+interleaving and permutation while retaining the exact value at every
+slot. The [emitter](statements.py) keeps source store order and maps
+each declaration to a distinct dominating `memref.alloca`.
+
+Use the same count guard, zero accumulator, signed test, unit decrement
+and final return as above. The only update adds the product of two loads,
+one per declaration in either order. Each independently uses index
+`i - 1` or `4 - i`, scaled by eight. At either read, 1 ≤ i ≤ 4. After
+each iteration the accumulator holds the signed residue modulo 2^64 of
+the products from the pairs visited so far. Plain i64 `arith.muli` and
+`arith.addi` wrap like [Nabla arithmetic](../../../spec/README.md).
+For two pairs of −2^31 squared, this returns −2^63. The separate
+[exact dot](../exact-dot-rewrite/README.md) and
+[matrix](../exact-matmul/README.md) pilots widen i32 inputs to i128 and
+give +2^63 for the same sum.
+
+The one-buffer allocation and IO premises still apply. Each fresh native
+process uses all eight available slots for two functions and their traced
+copies. Both allocations per invocation must succeed, be fresh and have
+no interference or later observation of handles, data or allocator state.
+For example, a subsequent ninth allocation would fail in the native
+process. Replacing the buffers by private stack storage would hide that
+failure. This experiment makes no general alias, lifetime or ABI decision.
+
+### Observations and counterexample
+
+The [harness](check_pairs.py) also parses a variant that interleaves
+stores, exchanges the first and last right-hand words and reads the
+right suffix in ascending order before each matching left prefix read
+in descending order. Six input vectors cover asymmetry, repetitions,
+zeroes and signed extrema. Counts are both signed extrema, −1 and 0…5.
+Only counts 1…4 read anything. Python wraps each product and addition.
+A valid function followed by a duplicate-buffer read exits 1 with a
+diagnostic and empty stdout. Other rejections cover missing, duplicate
+and misaligned stores, changed bounds, extra calls and unsupported updates.
+
+Each row includes the plain return, every ordered pair of (buffer tag,
+byte offset, signed word) triples and the traced return. Tags 0 and 1
+identify declarations in allocation order. Native instrumentation compares
+the actual handle with both locals. The [CPU observer](check_words.py)
+maps each actual load base to its allocation and records its index scaled
+by eight and its result. The [stock build](check.py) verifies and lowers
+both the plain and instrumented MLIR through LLVM and links a C caller.
+The observations describe logical reads only. Instrumentation can change
+optimization and says nothing about physical load order.
+
+**Control.** Redirect only the second load of `dot_words` to the first
+allocation. Stock MLIR verifies and runs this in-bounds edit. With eight
+sevens and count four, both returns are 196. The first pair changes from
+`(0, 24, 7), (1, 24, 7)` to `(0, 24, 7), (0, 24, 7)`. Comparing just
+offsets and values would miss it too. These examples depend on the
+frontend, capture hooks, observers and host tools. They establish no
+general equivalence. A next independent check could compare these traces
+with observations reconstructed from the stock MLIR parser after a
+textual round trip that renames every SSA value.
