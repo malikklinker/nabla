@@ -72,41 +72,48 @@ fn mlir_binary(index: i64, pair: IrBinary) -> i64 {
 
 // The scalar builder restarts at zero for each expression. Only the
 // function-wide number or original parameter span survives that reset.
-type MlirSection { builder: IrBuilder, base: i64, id: i64, bindings: i64 }
-type MlirBinding { declaration: i64, number: i64, end: i64 }
+type MlirSection { builder: IrBuilder, base: i64, id: i64, bindings: i64, snapshots: i64 }
+type MlirBinding { declaration: i64, mutable: i64, value: IrOperand }
 
-// One entry per live parameter or let, smaller than its SymbolEntry.
-// A direct alias copies the resolved value, never a chain of references.
-fn mlir_bind(section: MlirSection, declaration: i64, value: IrValue) -> i64 {
-    let stack = section.bindings;
-    let slot = bytes_len(stack);
+fn mlir_store(stack: i64, address: i64, value: IrValue) -> i64 {
     let packed = ir_pack(value);
-    bytes_resize(stack,slot + size_of(MlirBinding));
-    store64(stack,slot + offset_of(MlirBinding,declaration),declaration);
-    store64(stack,slot + offset_of(MlirBinding,number),packed.number);
-    return store64(stack,slot + offset_of(MlirBinding,end),packed.end);
+    store64(stack,address + offset_of(IrOperand,number),packed.number);
+    return store64(stack,address + offset_of(IrOperand,end),packed.end);
 }
 
-// IrValue.Parameter denotes an input to this expression. Its resolved
-// declaration start is unique in the expanded source, even across siblings.
-fn mlir_input(stack: i64, declaration: i64) -> IrValue {
+fn mlir_read(stack: i64, address: i64) -> IrValue {
+    let number = load64(stack,address + offset_of(IrOperand,number));
+    let end = load64(stack,address + offset_of(IrOperand,end));
+    if (end) { return IrValue.Parameter(IrSpan(number,end)); }
+    return IrValue.Temporary(number);
+}
+
+// One entry per live parameter or local, smaller than its SymbolEntry.
+// A direct alias copies the resolved value, never a chain of references.
+fn mlir_bind(section: MlirSection, declaration: i64, mutable: i64, value: IrValue) -> i64 {
+    let stack = section.bindings;
+    let slot = bytes_len(stack);
+    bytes_resize(stack,slot + size_of(MlirBinding));
+    store64(stack,slot + offset_of(MlirBinding,declaration),declaration);
+    store64(stack,slot + offset_of(MlirBinding,mutable),mutable);
+    return mlir_store(stack,slot + offset_of(MlirBinding,value),value);
+}
+
+// Resolved declaration starts are unique even across sibling scopes.
+fn mlir_address(stack: i64, declaration: i64) -> i64 {
     var slot = bytes_len(stack);
     while (slot) {
         slot = slot - size_of(MlirBinding);
         if (load64(stack,slot + offset_of(MlirBinding,declaration)) == declaration) {
-            let number = load64(stack,slot + offset_of(MlirBinding,number));
-            let end = load64(stack,slot + offset_of(MlirBinding,end));
-            if (end) { return IrValue.Parameter(IrSpan(number,end)); }
-            return IrValue.Temporary(number);
+            return slot + offset_of(MlirBinding,value);
         }
     }
-    fail("undefined MLIR input");
-    return IrValue.Temporary(0);
+    return fail("undefined MLIR input");
 }
 
 fn mlir_local(value: IrValue, section: MlirSection) -> IrValue {
     return match value {
-        IrValue.Parameter(arg) => mlir_input(section.bindings,arg.start),
+        IrValue.Parameter(arg) => mlir_read(section.bindings,mlir_address(section.bindings,arg.start)),
         IrValue.Temporary(index) => IrValue.Temporary(section.base + index)
     };
 }
@@ -118,8 +125,79 @@ fn mlir_suffix(id: i64) -> i64 {
     return 0;
 }
 
-fn mlir_else(id: i64) -> i64 {
-    emit("^no"); mlir_suffix(id); emit(":"); return put(10);
+// Snapshot only assignable values before the first arm. Its locals
+// have been popped by the time we restore the same lexical prefix.
+// The second arm can overwrite that prefix: only join arguments survive.
+fn mlir_snapshot(section: MlirSection, restore: i64) -> i64 {
+    let stack = section.bindings;
+    let saved = section.snapshots;
+    var i = 0;
+    while (i < bytes_len(stack)) {
+        var slot = i;
+        if (restore) { slot = bytes_len(stack) - i - size_of(MlirBinding); }
+        if (load64(stack,slot + offset_of(MlirBinding,mutable))) {
+            let address = slot + offset_of(MlirBinding,value);
+            let top = bytes_len(saved);
+            if (restore) {
+                let previous = top - size_of(IrOperand);
+                mlir_store(stack,address,mlir_read(saved,previous));
+                bytes_resize(saved,previous);
+            } else {
+                bytes_resize(saved,top + size_of(IrOperand));
+                mlir_store(saved,top,mlir_read(stack,address));
+            }
+        }
+        i = i + size_of(MlirBinding);
+    }
+    return 0;
+}
+
+// Use one declaration order for both outgoing edges and incoming
+// arguments, even if two positions happen to carry the same value.
+fn mlir_transfer(section: MlirSection, id: i64, receive: i64) -> i64 {
+    let stack = section.bindings;
+    if (!receive) { emit("  cf.br "); }
+    emit("^join"); mlir_suffix(id);
+    var count = 0;
+    var slot = 0;
+    while (slot < bytes_len(stack)) {
+        if (load64(stack,slot + offset_of(MlirBinding,mutable))) {
+            if (count) { emit(", "); } else { emit("("); }
+            let address = slot + offset_of(MlirBinding,value);
+            if (receive) {
+                mlir_store(stack,address,IrValue.Temporary(section.base + count));
+            }
+            mlir_value(mlir_read(stack,address));
+            if (receive) { emit(": i64"); }
+            count = count + 1;
+        }
+        slot = slot + size_of(MlirBinding);
+    }
+    if (count) {
+        if (!receive) {
+            emit(" : i64");
+            var i = 1;
+            while (i < count) { emit(", i64"); i = i + 1; }
+        }
+        emit(")");
+    }
+    if (receive) { emit(":"); }
+    put(10);
+    return count;
+}
+
+fn mlir_else(section: MlirSection, exits: i64) -> i64 {
+    if (!exits) { mlir_transfer(section,section.id,0); }
+    mlir_snapshot(section,1);
+    emit("^no"); mlir_suffix(section.id); emit(":"); put(10);
+    return section.id;
+}
+
+fn mlir_join(section: MlirSection, id: i64, yes: i64, no: i64) -> MlirSection {
+    if (yes && no) { return section; }
+    if (!no) { mlir_transfer(section,id,0); }
+    let count = mlir_transfer(section,id,1);
+    return MlirSection(section.builder,section.base + count,section.id,section.bindings,section.snapshots);
 }
 
 fn mlir_instructions(body_ir: IrBlock, section: MlirSection) -> IrValue {
@@ -139,16 +217,23 @@ fn mlir_instructions(body_ir: IrBlock, section: MlirSection) -> IrValue {
     return mlir_local(body_ir.result,section);
 }
 
-fn mlir_initializer(tree: i64, root: ExprId, section: MlirSection, declaration: i64) -> i64 {
+fn mlir_initializer(tree: i64, root: ExprId, section: MlirSection, declaration: i64, mutable: i64) -> i64 {
     check_type(tree,root,0);
     let value = mlir_instructions(lower_scalar(section.builder,tree,root),section);
-    return mlir_bind(section,declaration,value);
+    return mlir_bind(section,declaration,mutable,value);
+}
+
+fn mlir_assign(tree: i64, root: ExprId, section: MlirSection, declaration: i64) -> i64 {
+    // Every use in the RHS still sees the old value.
+    let value = mlir_instructions(lower_scalar(section.builder,tree,root),section);
+    return mlir_store(section.bindings,mlir_address(section.bindings,declaration),value);
 }
 
 fn print_mlir_block(body_ir: IrBlock, section: MlirSection, condition: i64) -> i64 {
     let result = mlir_instructions(body_ir,section);
     let id = section.id;
     if (condition) {
+        mlir_snapshot(section,0);
         emit("  %test"); mlir_suffix(id); emit(" = arith.cmpi ne, ");
         mlir_value(result); emit(", %zero : i64"); put(10);
         emit("  cf.cond_br %test"); mlir_suffix(id);
@@ -173,7 +258,7 @@ fn mlir_header(symbols: i64, slot: i64, section: MlirSection) -> i64 {
         let arg = slot + (i + 1) * size_of(SymbolEntry);
         if (i) { emit(", "); }
         let span_arg = IrSpan(symbol_start(symbols,arg),symbol_end(symbols,arg));
-        mlir_bind(section,span_arg.start,IrValue.Parameter(span_arg));
+        mlir_bind(section,span_arg.start,1,IrValue.Parameter(span_arg));
         mlir_value(IrValue.Parameter(span_arg));
         emit(": i64");
         i = i + 1;

@@ -104,7 +104,16 @@ for name in ("outer", "x", "N", "good"):
     reject(f"let {name} = 0; return {name};", "E011")
 for expr in ("good()", "0 && put(65)", "1 || put(65)", "load64(x, 0)", "bytes_new(8)"):
     reject(f"let side = outer - ({expr}); return side;", "E120")
-for tail in ("side = x; return side;", "var t = side; return t;", "put(side); return side;",
+dep.write_text(prefix + split + "let side = x; var t = side; return t; } }")
+sys.stdout.buffer.write(subprocess.check_output(command))
+reject("let side = x; side = x; return side;", "E013")
+reject("N = x; return x;", "E013")
+reject("var side = x; side = 1; return x;", "E062")
+reject("var side = side; return side;", "E012")
+reject("side = x; return x;", "E010")
+reject("var side = x; if (x) { var t = side; side = t; } t = x; return side;", "E010")
+reject("var side = x; if (x) { var side = x; } return side;", "E011")
+for tail in ("put(side); return side;",
              "defer put(side); return side;", "while (side) { return x; } return side;",
              "return side; let extra = x;"):
     reject("let side = x; " + tail, "E120")
@@ -112,4 +121,4 @@ reject("let side = x return side;", "E001")
 reject("let side = " + "!" * 257 + "x; return side;", "E001")
 reject("let side = 9223372036854775808; return side;", "E050")
 reject("let side = comptime(x); return side;", "E100")
-reject("let side = x;", "E061")  # MLIR requires a return at the arm boundary.
+reject("let side = x;", "E061")  # The function can fall off the end.

@@ -59,7 +59,7 @@ fn main() -> i64 {
     before("statements", "emit_name(symbols,slot);", '''
         stage(0); if (immutable) { emit("let"); } else { emit("var"); }
         event_fields(symbol_start(symbols,slot),symbol_end(symbols,slot),0);''')
-    before("statements", "name();\n    require(61);", '''
+    before("statements", "if (native) { name(); }", '''
         stage(0); emit("set"); event_fields(cursor(),after_name(),symbol_start(symbols,slot));''')
     before("statements", "exit_value(symbols,tree,result,0);",
            'stage(0); emit("return"); event_fields(cursor(),cursor(),0);')

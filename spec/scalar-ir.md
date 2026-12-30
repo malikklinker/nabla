@@ -63,14 +63,15 @@ tree references. Native executables still use the C backend.
 An [optional compiler experiment](../docs/research/scalar-mlir/README.md)
 prints stock MLIR directly from the same block. Run
 `./tools/emit-mlir examples/scalar.nbl` to inspect it. Only that optional
-command also accepts [pure return trees](../docs/research/scalar-mlir/README.md#pure-return-trees).
-A function block or braced arm can start with a sequence of
-[immutable locals](../docs/research/scalar-mlir/README.md#scoped-immutable-locals).
-It must end with one direct return or one complete `if` with an explicit
-braced `else`. At the function root a direct return requires at least one
-`let`. Initializers, conditions and return values obey the same pure i64
-restrictions. Normal lexical scope and unread-local checks apply. The scalar
-text format remains single-block and `emit-ir` rejects blocks with E120.
+command also accepts [return trees](../docs/research/scalar-mlir/README.md#pure-return-trees)
+and [local updates and joins](../docs/research/scalar-mlir/README.md#local-updates-and-joins).
+Blocks can contain initialized `let` and `var` bindings, assignments to
+`var` or by-value parameters, braced `if` with optional braced `else`, and
+returns. All expressions obey the same pure i64 restrictions. Each right
+side sees the values before its assignment. Normal lexical scope and
+unread-local checks apply. Each function path must return. A bare root
+return and statements after a guaranteed exit remain unsupported.
+The scalar text format remains single-block and `emit-ir` rejects blocks with E120.
 
 [The differential test](../tests/ir/check.py) interprets emitted instructions
 using Python integers reduced to signed 64 bits. It compares 17 functions

@@ -3,7 +3,7 @@ use regions;
 use mlir_print;
 
 // Both targets use the same block parser. Only the MLIR target restricts
-// blocks to immutable bindings followed by a return or a complete split.
+// statements to pure scalar bindings, assignments, conditionals and returns.
 enum BlockOutput { Native, Mlir(MlirSection) }
 type BlockResult { exits: i64, next: BlockOutput }
 
@@ -12,12 +12,13 @@ fn is_mlir(output: BlockOutput) -> i64 {
 }
 
 // Advance once per printed expression, before the next builder reset.
-// A subtree returns the counters after its last leaf, never live values.
+// Counters advance through both arms, independently of value restoration.
 fn next_expression(output: BlockOutput) -> BlockOutput {
     return match output {
         BlockOutput.Native => BlockOutput.Native,
         BlockOutput.Mlir(section) => BlockOutput.Mlir(
-            MlirSection(section.builder,section.base + ir_count(section.builder),section.id + 1,section.bindings))
+            MlirSection(section.builder,section.base + ir_count(section.builder),section.id + 1,
+                        section.bindings,section.snapshots))
     };
 }
 
@@ -41,7 +42,7 @@ fn binding(symbols: i64, tree: i64, immutable: i64, output: BlockOutput) -> i64 
     if (origin) { borrow_event(signature_table(symbols),slot,origin,0); }
     let status = match output {
         BlockOutput.Native => lower(tree,root,0),
-        BlockOutput.Mlir(section) => mlir_initializer(tree,root,section,symbol_start(symbols,slot))
+        BlockOutput.Mlir(section) => mlir_initializer(tree,root,section,symbol_start(symbols,slot),!immutable)
     };
     if (status) { fail("function emission failed"); }
     store64(symbols,slot + offset_of(SymbolEntry,result),inferred);
@@ -85,11 +86,13 @@ fn return_statement() -> i64 := starts("return") && !word(at(6));
 // Return one when the statement exits the function on every path.
 fn simple_statement(symbols: i64, tree: i64, result: i64, output: BlockOutput) -> i64 {
     if (starts("defer") && !word(at(5))) {
+        if (is_mlir(output)) { fail("scalar IR requires an expression body"); }
         advance(5);
         register_defer(symbols,tree);
         return 0;
     }
     if (raises_error()) {
+        if (is_mlir(output)) { fail("scalar IR requires an expression body"); }
         advance(4);
         exit_value(symbols,tree,result,1);
         return 1;
@@ -106,10 +109,14 @@ fn simple_statement(symbols: i64, tree: i64, result: i64, output: BlockOutput) -
     }
     if (!letter(at(0))) { fail("expected statement"); }
     if (starts("try") && !word(at(3))) {
+        if (is_mlir(output)) { fail("scalar IR requires an expression body"); }
         return expression_statement(symbols,tree);
     }
     let resolved = resolve(symbols);
-    if (resolved.kind <= 251) { return expression_statement(symbols,tree); }
+    if (resolved.kind <= 251) {
+        if (is_mlir(output)) { fail("scalar IR requires an expression body"); }
+        return expression_statement(symbols,tree);
+    }
     let slot = resolved.slot;
     if (resolved.kind != 254) {
         diag_range(cursor(),after_name());
@@ -117,15 +124,20 @@ fn simple_statement(symbols: i64, tree: i64, result: i64, output: BlockOutput) -
         if (resolved.kind == 256) { fail("cannot assign to constant"); }
         fail("cannot assign to let");
     }
-    name();
+    let native = !is_mlir(output);
+    if (native) { name(); } else { advance(after_name() - cursor()); }
     require(61);
-    emit(" = ");
+    if (native) { emit(" = "); }
     reset_tree(symbols,tree);
     let root = parse(symbols,tree,1,0);
     check_type(tree,root,symbol_type(symbols,slot));
     check_escape(symbols,tree,root,slot);
     assign_origin(symbols,slot,borrow_origin(tree,root));
-    lower(tree,root,0);
+    let status = match output {
+        BlockOutput.Native => lower(tree,root,0),
+        BlockOutput.Mlir(section) => mlir_assign(tree,root,section,symbol_start(symbols,slot))
+    };
+    if (status) { fail("function emission failed"); }
     return 0;
 }
 
@@ -154,19 +166,19 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
     let opening = cursor();
     require(123);
     if (!mlir) { emit("{"); put(10); }
+    let beginning = cursor();
     var exits_all = 0;
     var next = output;
     while (at(0) != 125) {
         let conditional = starts("if") && !word(at(2));
-        if (mlir) {
-            // Keep the original rejection of a bare return at the root.
-            let leaf = return_statement() && (depth || bytes_len(symbols) > scope);
-            if (exits_all || (!conditional && !let_statement() && !leaf)) {
-                diag_range(opening,opening + 1);
-                fail("scalar IR requires an expression body");
-            }
+        let loop = starts("while") && !word(at(5));
+        let region_block = starts("region") && !word(at(6)) && letter(at(next_token(6)));
+        if (mlir && (exits_all || loop || region_block ||
+            (!depth && cursor() == beginning && return_statement()))) {
+            diag_range(opening,opening + 1);
+            fail("scalar IR requires an expression body");
         }
-        if (starts("region") && !word(at(6)) && letter(at(next_token(6)))) {
+        if (region_block) {
             let cleanup = bytes_len(stack);
             let outer = bytes_len(symbols);
             let branch = bytes_len(log);
@@ -180,7 +192,6 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
             emit("}");
             put(10);
         } else {
-            let loop = starts("while") && !word(at(5));
             if (loop || conditional) {
                 if (loop) { enter_loop(symbols); emit("while("); advance(5); }
                 else {
@@ -201,21 +212,25 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
                     let split = bytes_len(log);
                     toggle_arm(log,branch,split);
                     var no = 0;
+                    // Even an omitted else needs the false edge and the
+                    // incoming values. Keep advancing names past both arms.
+                    let id = match next {
+                        BlockOutput.Native => 0,
+                        BlockOutput.Mlir(section) => mlir_else(section,yes)
+                    };
+                    next = first.next;
                     if (starts("else") && !word(at(4))) {
                         advance(4);
-                        // The label belongs to this split, but fresh names
-                        // must skip the entire first subtree.
-                        let status = match next {
-                            BlockOutput.Native => emit("else "),
-                            BlockOutput.Mlir(section) => mlir_else(section.id)
-                        };
-                        if (status) { fail("function emission failed"); }
-                        let second = block(symbols,tree,result,depth + 1,first.next);
+                        if (!mlir) { emit("else "); }
+                        let second = block(symbols,tree,result,depth + 1,next);
                         no = second.exits;
                         next = second.next;
                         if (no) { bytes_resize(log,split); }
                     }
-                    if (mlir && !no) { fail("scalar IR requires an expression body"); }
+                    next = match next {
+                        BlockOutput.Native => BlockOutput.Native,
+                        BlockOutput.Mlir(section) => BlockOutput.Mlir(mlir_join(section,id,yes,no))
+                    };
                     toggle_arm(log,branch,split);
                     if (yes || no) { leave_scope(log,branch,outer); }
                     else {
@@ -234,10 +249,9 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
             }
         }
     }
-    if (mlir && depth && !exits_all) { fail("missing return"); }
     if (!exits_all && !depth) { fail("missing return"); }
     advance(1);
-    if (!exits_all) { unwind(stack,mark); }
+    if (!mlir && !exits_all) { unwind(stack,mark); }
     bytes_resize(stack,mark);
     check_reads(symbols,scope);
     bytes_resize(symbols,scope);
