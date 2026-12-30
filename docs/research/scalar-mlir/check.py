@@ -1,4 +1,5 @@
-"""Optional end-to-end check. Run from the repository root."""
+"""Optional end-to-end check. Pass one source file for correspondence alone."""
+from itertools import zip_longest
 import operator
 import os
 from pathlib import Path
@@ -53,6 +54,29 @@ def run(*command, data=""):
     # Preserve CR and LF separately for exact output traces.
     return subprocess.run(command, input=data.encode(), check=True,
                           stdout=subprocess.PIPE).stdout.decode()
+
+
+class Mismatch(ValueError):
+    """Both modules verified, but their generic readbacks differ."""
+
+
+def readback(mlir):
+    # No passes. Generic printing numbers SSA values by position, retaining
+    # operation properties (including overflow flags), types and every use.
+    generic = run("mlir-opt", "--mlir-print-op-generic", data=mlir)
+    if not generic.strip():
+        raise RuntimeError("mlir-opt returned no module")
+    return generic
+
+
+def correspondence(ir, mlir):
+    """Compare the two printers' complete outputs for the same scalar unit."""
+    expected = readback(translate(ir, direct=True))
+    actual = readback(mlir)
+    lines = zip_longest(expected.splitlines(keepends=True), actual.splitlines(keepends=True))
+    for line, (want, got) in enumerate(lines, 1):
+        if want != got:
+            raise Mismatch(f"generic MLIR line {line}: expected {want!r}, got {got!r}")
 
 
 def jit(ir, calls, library):
@@ -119,15 +143,49 @@ def controls(ir, library):
     print("Rejected six malformed edits and one unsupported opcode")
 
 
+def direct_controls(ir, mlir):
+    renamed = mlir.replace("%arg_x", "%input").replace("%v", "%tmp").replace("%bit", "%pred")
+    correspondence(ir, renamed)
+    edits = [
+        ("subi %arg_x, %arg_y", "subi %arg_y, %arg_x"),
+        ("subi %arg_p249,", "subi %arg_p248,"),
+        ("func.return %arg_x", "func.return %arg_y"),
+        ("func.return %v2", "func.return %v0"),
+        ("constant -9223372036854775808", "constant 0"),
+        ("cmpi slt,", "cmpi ult,"),
+        ("cmpi ne, %arg_x, %zero", "cmpi eq, %arg_x, %zero"),
+        ("arith.extui", "arith.extsi"),
+        # In op4, %v1 and %zero are distinct definitions of the same zero.
+        ("cmpi eq, %arg_y, %zero", "cmpi eq, %arg_y, %v1"),
+        ("extui %bit3", "extui %bit0"),
+        ("andi %l4, %r4", "andi %l4, %l4"),
+        ("muli %arg_x, %arg_scale :", "muli %arg_x, %arg_scale overflow<nsw> :"),
+        ("@nabla_f()", "@nabla_f(%unused: i64)"),
+        ("@nabla_f()", "@nabla_other()"),
+        ("%zero = arith.constant 0 : i64", "%zero = arith.constant 0 : i32"),
+        ("func.return %arg_x", "%unused = arith.constant 0 : i64\n  func.return %arg_x"),
+    ]
+    for old, new in edits:
+        edited = mlir.replace(old, new, 1)
+        try:
+            correspondence(ir, edited)
+        except Mismatch:  # A parse or verification failure must fail the test.
+            continue
+        raise SystemExit(f"missed direct edit {old!r} -> {new!r}")
+    print(f"Accepted SSA renaming and rejected {len(edits)} verifying direct edits")
+
+
 def check(work):
     corpus = work / "corpus.nbl"
     corpus.write_text(source + extra)
     (work / "scalar.nbl").write_bytes(Path("examples/scalar.nbl").read_bytes())
     direct = work / "direct.nbl"
-    direct.write_text("""use corpus;
+    params = ", ".join(f"p{i}: i64" for i in range(250))
+    direct.write_text(f"""use corpus;
 use scalar;
 fn f() -> i64 := Bias;
 fn _mlir_f(zero: i64, v0: i64, bit0: i64) -> i64 := v0 - zero * bit0;
+fn wide({params}) -> i64 := p249 - p0;
 """)
     native = work / "native.nbl"
     calls = [(name, x, y) for name, x, y, _ in cases()]
@@ -142,14 +200,20 @@ fn _mlir_f(zero: i64, v0: i64, bit0: i64) -> i64 := v0 - zero * bit0;
     ir = run("./nabla", "emit-ir", corpus)
     if first_ir != ir:
         raise SystemExit("compiler generations disagree on scalar IR")
+    first_direct_ir = run(sys.executable, "tools/modules.py", "--check", work / "ir", direct)
+    direct_ir = run("./nabla", "emit-ir", direct)
+    if first_direct_ir != direct_ir:
+        raise SystemExit("compiler generations disagree on direct unit scalar IR")
     first_mlir = run("tools/emit-mlir", work / "mlir", direct)
     mlir = run("tools/emit-mlir", direct)
     if first_mlir != mlir:
         raise SystemExit("compiler generations disagree on direct MLIR")
-    for generation, emitted, functions, output in [
-        ("first", first_ir, first_mlir, (work / "first.out").read_text()),
-        ("second", ir, mlir, run("./nabla", "run", native)),
+    for generation, emitted, reference, functions, output in [
+        ("first", first_ir, first_direct_ir, first_mlir, (work / "first.out").read_text()),
+        ("second", ir, direct_ir, mlir, run("./nabla", "run", native)),
     ]:
+        correspondence(reference, functions)
+        print(f"{generation}: direct MLIR readback matched scalar IR")
         check_rows(f"{generation} native", output, direct_cases())
         check_rows(f"{generation} bridge JIT", jit(emitted, calls, library), cases())
         check_rows(f"{generation} direct JIT", jit_module(functions, direct_calls, library), direct_cases())
@@ -163,9 +227,16 @@ fn _mlir_f(zero: i64, v0: i64, bit0: i64) -> i64 := v0 - zero * bit0;
     if jit_module(edited, [("nabla_op0", 2**32, 0)], library) != "0\n":
         raise SystemExit("changed return operand failed to reach the JIT")
     print("Redirecting the direct return changed 4294967296 to 0")
+    direct_controls(direct_ir, mlir)
     controls(ir, library)
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as directory:
-        check(Path(directory))
+    if len(sys.argv) == 1:
+        with TemporaryDirectory() as directory:
+            check(Path(directory))
+    elif len(sys.argv) == 2:
+        correspondence(run("./nabla", "emit-ir", sys.argv[1]), run("tools/emit-mlir", sys.argv[1]))
+        print("Direct MLIR readback matched scalar IR")
+    else:
+        sys.exit("usage: check.py [FILE]")

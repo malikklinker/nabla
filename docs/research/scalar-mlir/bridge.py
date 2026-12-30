@@ -18,7 +18,7 @@ STEP = re.compile(r"  %([0-9]+) = ([a-z]+)\.i64 (.+)")
 PREDICATES = {"eq": "eq", "ne": "ne", "lt": "slt", "le": "sle", "gt": "sgt", "ge": "sge"}
 
 
-def instruction(out, dest, op, args, values):
+def instruction(out, dest, op, args, values, zero):
     if op == "const":
         if not re.fullmatch(r"0|-?[1-9][0-9]{0,18}", args) or not -2**63 <= int(args) < 2**63:
             raise Malformed(f"invalid i64 constant {args!r}")
@@ -40,17 +40,20 @@ def instruction(out, dest, op, args, values):
     if op in PREDICATES:
         out.append(f"  {bit} = arith.cmpi {PREDICATES[op]}, {lhs}, {rhs} : i64")
     else:
-        out.append(f"  {dest}_zero = arith.constant 0 : i64")
+        if zero is None:
+            zero = f"{dest}_zero"
+            out.append(f"  {zero} = arith.constant 0 : i64")
         if op == "not":
-            out.append(f"  {bit} = arith.cmpi eq, {lhs}, {dest}_zero : i64")
+            out.append(f"  {bit} = arith.cmpi eq, {lhs}, {zero} : i64")
         else:
-            out.append(f"  {dest}_l = arith.cmpi ne, {lhs}, {dest}_zero : i64")
-            out.append(f"  {dest}_r = arith.cmpi ne, {rhs}, {dest}_zero : i64")
+            out.append(f"  {dest}_l = arith.cmpi ne, {lhs}, {zero} : i64")
+            out.append(f"  {dest}_r = arith.cmpi ne, {rhs}, {zero} : i64")
             out.append(f"  {bit} = arith.{op}i {dest}_l, {dest}_r : i1")
     out.append(f"  {dest} = arith.extui {bit} : i1 to i64")
 
 
-def translate(text):
+def translate(text, *, direct=False):
+    """For direct correspondence, match only the symbol and zero-helper conventions."""
     lines = iter(text.splitlines())
     out = []
     names = set()
@@ -67,7 +70,11 @@ def translate(text):
                 raise Malformed(f"invalid or duplicate parameter {param!r}")
             values[arg[1]] = f"%a{len(values)}"
         signature = ", ".join(f"{a}: i64" for a in values.values())
-        out.append(f"func.func @{name}({signature}) -> i64 {{")
+        symbol = f"nabla_{name}" if direct else name
+        out.append(f"func.func @{symbol}({signature}) -> i64 {{")
+        zero = "%shared" if direct else None
+        if direct:
+            out.append(f"  {zero} = arith.constant 0 : i64")
         for i, line in enumerate(lines):
             if line.startswith("  ret "):
                 result = line[6:]
@@ -79,7 +86,7 @@ def translate(text):
             if not step or step[1] != str(i):
                 raise Malformed(f"expected instruction %{i} or return, got {line!r}")
             dest = f"%v{i}"
-            instruction(out, dest, step[2], step[3], values)
+            instruction(out, dest, step[2], step[3], values, zero)
             values[f"%{i}"] = dest
         else:
             raise Malformed(f"missing return in {name}")

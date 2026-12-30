@@ -1,12 +1,13 @@
 # Direct scalar emission from the compiler
 
 Run from the repository root with the optional MLIR 19 tools on PATH.
-Only verification and execution need those tools.
+Only readback, verification and execution need those tools.
 
 ```sh
 set -eo pipefail
 export PATH="/usr/lib/llvm-19/bin:$PATH"
 ./tools/emit-mlir examples/scalar.nbl | mlir-opt
+python3 -B docs/research/scalar-mlir/check.py examples/scalar.nbl
 python3 -B docs/research/scalar-mlir/check.py
 ```
 
@@ -37,6 +38,52 @@ and decimal observer are supplied by the harness. Redirecting the identity
 return from x to y still verifies but changes 4294967296 to 0 at
 (4294967296, 0). The native process status alone would miss that change.
 
+## Does the parsed module preserve the scalar operands?
+
+With a file argument, [check.py](check.py) runs `./nabla emit-ir` and
+`tools/emit-mlir` on that file, including imports, using the second
+generation. This needs only `mlir-opt` beyond the normal build tools.
+Without arguments the full harness compares each generation's two outputs
+for the same `direct.nbl` unit before adding any JIT caller. The separate
+bridge execution still uses the smaller `corpus.nbl` unit.
+
+`correspondence(ir, mlir)` takes the two complete outputs. The independent
+[text bridge](bridge.py) resolves the scalar printer's named parameters by
+position, numbered instructions by definition and the explicit return by
+reference. Its direct mode adds the `nabla_` prefix and defines one shared
+zero at function entry, even when unused. The reference uses its own SSA
+names and never reads the direct printer's output.
+
+Stock `mlir-opt --mlir-print-op-generic` parses and verifies each module
+without transformation passes. Comparing the entire generic output from
+the same tool lets MLIR number definitions and uses consistently under SSA
+renaming. It checks function order, symbols, arities, widths, constants,
+ordered operands, predicate and overflow properties, intermediate i1
+helpers, extensions and the actual return. Extra operations, blocks and
+attributes visible in readback also differ. Malformed scalar text, unknown
+opcodes, units without functions and MLIR parser or verifier failures fail
+the check. Only a difference **after** verification counts as a successful
+mutation control.
+
+**Measured** with MLIR 19.1.7. Both generations matched on 24 functions
+covering all scalar instructions and arities 0, 1, 2, 3 and 250. The
+250-argument subtraction is checked structurally only. Consistent SSA
+renaming passed. All 16 edited modules verified and failed correspondence,
+including reversed subtraction, redirected parameter and temporary returns,
+unsigned comparison, inverted truth testing, sign extension and a different
+predicate input. In `op4`, replacing the zero helper used by `!y` with the
+earlier literal zero preserves every result while changing a definition
+edge. Even exhaustive value comparisons would miss that substitution.
+
+**Boundary.** This compares the two pre-optimization printer paths on
+trusted, unchanged input and imports in separate runs. It relies on the
+shared frontend and lowering, scalar printer, Python bridge and the stock
+parser and generic printer. Source locations, comments and original SSA
+spellings are outside the comparison. Shared lowering mistakes can pass.
+Equivalent rewrites such as removing an unused zero can fail. This gives
+no general source provenance, authority to retain or mutate an `IrBlock`,
+proof of optimization equivalence or production trust.
+
 ## Transition plan
 
 * Keep the [scalar subset](../../../spec/scalar-ir.md), bounded builder,
@@ -47,11 +94,11 @@ return from x to y still verifies but changes 4294967296 to 0 at
   three slots and two parameters by value. Its checks confer no authority
   on a mutable block. Before retaining blocks or rewriting them, establish
   ownership across reset and check every definition, use and return.
-* Before public enablement, check source-to-target operand correspondence
-  independently, exercise supported toolchains and limits, and decide
-  symbol, entry and failure conventions. Next, compare the stock parser's
-  readback with scalar blocks across arities, including the wrong return
-  above. Verification and sampled agreement alone do not prove equivalence.
+* Before public enablement, check the shared source lowering independently,
+  exercise supported toolchains and limits, and decide symbol, entry and
+  failure conventions. Next, swap two inputs in the shared lowering of
+  `x - y` in a test copy. Both printers should still agree, while a source
+  oracle at (3, 1) should distinguish −2 from 2.
 * Keep effects, branches, loops and buffers out. The [control-flow
   experiments](../mlir-control-flow/README.md) supply trace tests and
   counterexamples for future work. They rely on restricted paths, parser
