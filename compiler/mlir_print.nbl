@@ -79,7 +79,18 @@ fn mlir_local(value: IrValue, base: i64) -> IrValue {
     };
 }
 
-fn print_mlir_block(body_ir: IrBlock, base: i64, condition: i64) -> i64 {
+// Keep the entry labels unsuffixed. Even a bare parameter condition
+// (zero instructions) gets a distinct test and pair of successors.
+fn mlir_suffix(id: i64) -> i64 {
+    if (id) { return decimal(id); }
+    return 0;
+}
+
+fn mlir_else(id: i64) -> i64 {
+    emit("^no"); mlir_suffix(id); emit(":"); return put(10);
+}
+
+fn print_mlir_block(body_ir: IrBlock, base: i64, condition: i64, id: i64) -> i64 {
     var i = 0;
     while (i < ir_count(body_ir.instructions)) {
         let status = match ir_instruction(body_ir.instructions,i) {
@@ -94,19 +105,21 @@ fn print_mlir_block(body_ir: IrBlock, base: i64, condition: i64) -> i64 {
     }
     let result = mlir_local(body_ir.result,base);
     if (condition) {
-        emit("  %test = arith.cmpi ne, "); mlir_value(result); emit(", %zero : i64"); put(10);
-        emit("  cf.cond_br %test, ^yes, ^no"); put(10);
-        emit("^yes:"); return put(10);
+        emit("  %test"); mlir_suffix(id); emit(" = arith.cmpi ne, ");
+        mlir_value(result); emit(", %zero : i64"); put(10);
+        emit("  cf.cond_br %test"); mlir_suffix(id);
+        emit(", ^yes"); mlir_suffix(id); emit(", ^no"); mlir_suffix(id); put(10);
+        emit("^yes"); mlir_suffix(id); emit(":"); return put(10);
     }
     emit("  func.return "); mlir_value(result); emit(" : i64"); return put(10);
 }
 
-type MlirSection { builder: IrBuilder, base: i64 }
+type MlirSection { builder: IrBuilder, base: i64, id: i64 }
 
 fn mlir_expression(symbols: i64, tree: i64, section: MlirSection, condition: i64) -> i64 {
     let root = scalar_root(symbols,tree);
     if (!condition) { check_escape(symbols,tree,root,0); }
-    return print_mlir_block(lower_scalar(section.builder,tree,root),section.base,condition);
+    return print_mlir_block(lower_scalar(section.builder,tree,root),section.base,condition,section.id);
 }
 
 fn mlir_header(symbols: i64, slot: i64) -> i64 {

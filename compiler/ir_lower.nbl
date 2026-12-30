@@ -16,7 +16,7 @@ fn ir_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64) -> IrVal
     if (depth > MaxExprDepth) { fail("expression nesting limit"); }
     return match scalar_op(tree,id) {
         ScalarOp.Immediate(value) => ir_constant(builder,value),
-        ScalarOp.Input(arg) => IrValue.Parameter(IrSpan(arg.start,arg.end)),
+        ScalarOp.Input(arg) => IrValue.Parameter(IrSpan(arg.extra,word_end(arg.extra))),
         ScalarOp.Group(inner) => ir_expression(builder,tree,inner,depth + 1),
         ScalarOp.Not(operand) => ir_not(builder,ir_expression(builder,tree,operand,depth + 1)),
         ScalarOp.Binary(binary) => ir_binary(builder,binary.op,

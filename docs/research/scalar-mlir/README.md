@@ -102,18 +102,19 @@ fn route(flag: i64, left: i64, right: i64) -> i64 {
 ```
 
 **Contract.** The optional MLIR command also accepts a block containing
-exactly one `if` with an explicit `else`. Each arm contains exactly one direct
-return. All three expressions must satisfy the same pure, total i64 rules
-as a scalar body. The declaration, parameter, module and expression limits
-stay the same. The [ordinary scalar command](../../../spec/scalar-ir.md)
+exactly one `if` with an explicit `else`. Each arm contains one direct
+return or another [conditional](#pure-return-trees). All expressions
+must satisfy the same pure, total i64 rules as a scalar body. The
+declaration, parameter, module and expression limits stay the same.
+The [ordinary scalar command](../../../spec/scalar-ir.md)
 still rejects this file with E120. The optional command retains that
 expression-body diagnostic for unsupported block forms. Its help suggests
 the common `:=` fallback.
 
 **Lowering.** The normal [block parser](../../../compiler/statements.nbl)
 dispatches conditions and returns to the selected output. It rejects extra
-statements, missing arms, nested control flow, bindings, mutation and
-cleanup in this mode. [Scalar lowering](../../../compiler/ir_lower.nbl)
+statements, missing arms, loops, bindings, mutation and cleanup in this
+mode. [Scalar lowering](../../../compiler/ir_lower.nbl)
 rejects calls, including storage intrinsics and effects in a skipped
 operand or an unreachable arm. Eager logical arithmetic would be wrong
 for `0 && put(65)`. The native evaluation skips the write.
@@ -121,9 +122,10 @@ for `0 && put(65)`. The native evaluation skips the write.
 Resolution and type checking happen on the original tree. A resolved
 variable can only denote a unique parameter in this function. Constants
 are already folded. For example, the parameter named `put` in `mixed`
-is an input. The [printer](../../../compiler/mlir_print.nbl) uses its
-source spelling only within that signature. Locals with reusable names
-would need a different identity rule.
+is an input. The parser records the resolved declaration start separately
+from the use site. Scalar lowering copies the declaration span into each
+parameter operand. The [printer](../../../compiler/mlir_print.nbl) uses its
+unique spelling within that signature.
 
 Each scalar block is printed before resetting the tree or builder. The
 count of previous definitions gives subsequent results and helpers fresh
@@ -162,8 +164,57 @@ formulas distinguish that error independently of either printer.
 These are fixture comparisons on one host. They assume trusted input,
 the reference module, harness, compiler and stock tools. They establish
 no general equivalence, optimized-code provenance, ABI or backend choice.
-A next independent test could generate pure expression trees and expected
-values together, then permute parameter declarations and uses consistently.
+
+## Pure return trees
+
+```nabla
+fn choose(x: i64, y: i64, flag: i64) -> i64 {
+    if (flag) {
+        if (x < y) { return y - x; } else { return x - y; }
+    } else {
+        if (x && y) { return x * y; } else { return 0; }
+    }
+}
+```
+
+Each braced arm contains exactly one return or one complete conditional.
+The shared parser checks both subtrees even for constant conditions.
+Its block depth limit remains 256 below the function body. A bare return
+at the root, an unbraced `else if`, a missing return or a second statement
+is outside this optional subset. No branch rejoins its sibling.
+
+The parser passes two counters by value. Each scalar expression reserves
+its instruction count for temporaries and their private helpers. It also
+advances a separate expression number for branch labels and tests, even
+when a parameter condition emits no scalar instruction. A split keeps
+its own number for both labels. The false subtree starts with the counters
+returned by the entire true subtree. Using only the last leaf's instruction
+count could reuse a name from an earlier block. Only parameters and the
+entry zero are shared across blocks. The existing builder is consumed
+before each reset and the staged function is published only after success.
+
+Run `python3 -B docs/research/scalar-mlir/trees.py` with the tools above.
+The [generator](trees.py) splits full-width input sets with pure expressions
+and keeps a witness for every leaf. A Python evaluator follows the chosen
+arm, short-circuits logic and wraps each arithmetic result. A separate
+reference uses positional arguments, path-based names and the bridge's
+individual scalar operations. Comparing complete generic MLIR readback
+checks all definitions, uses and ordered edges before CPU lowering.
+Neither reference reads compiler output.
+
+**Measured** with Debian MLIR 19.1.7 on x86-64 Linux. Both generations
+matched on 18 generated trees at depths 2–7, each with two parameter
+orders, plus one control function. All 531 leaf paths were exercised.
+Per generation 819 signed results agreed across Python, native and CPU
+JIT execution. Swapping nested successors, testing an ancestor value,
+redirecting a return and substituting another parameter all verified
+and changed results. Replacing a local zero with an equal ancestor zero
+also verified and changed readback while preserving the result. Using a
+sibling's temporary failed stock dominance verification.
+
+These checks depend on the generator, reference code and host toolchain.
+They cover the sampled functions and inputs only. An independent next
+check could repeat the same corpus with another stock MLIR release.
 
 ## Transition plan
 

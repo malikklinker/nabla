@@ -2,10 +2,10 @@ module freeze;
 use ir;
 use verify;
 
-// The fixture has exactly two single-byte parameter names. Resolve each
-// occurrence while the source is live, then discard its spelling and span.
+// Check declaration identity before discarding the span. Only the two
+// parameters in the fixed header below are immediately followed by ':'.
 fn parameter_id(arg: IrSpan) -> Ref {
-    if (arg.end == arg.start + 1) {
+    if (arg.end == arg.start + 1 && source_byte(arg.end) == 58) {
         if (source_byte(arg.start) == 120) { return Ref.Parameter(0); }
         if (source_byte(arg.start) == 121) { return Ref.Parameter(1); }
     }

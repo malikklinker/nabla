@@ -3,20 +3,21 @@ use regions;
 use mlir_print;
 
 // Both targets use the same block parser. Only the MLIR target restricts
-// blocks to one if with a single direct return on each side.
+// blocks to a tree of if/else statements with a return in each leaf.
 enum BlockOutput { Native, Mlir(MlirSection) }
+type BlockResult { exits: i64, next: BlockOutput }
 
 fn is_mlir(output: BlockOutput) -> i64 {
     return match output { BlockOutput.Native => 0, BlockOutput.Mlir(section) => 1 };
 }
 
-// Only the number of definitions carries over to the next arm. The
-// previous expression has already been printed and can now be discarded.
+// Advance once per printed expression, before the next builder reset.
+// A subtree returns the counters after its last leaf, never live values.
 fn next_arm(output: BlockOutput) -> BlockOutput {
     return match output {
         BlockOutput.Native => BlockOutput.Native,
         BlockOutput.Mlir(section) => BlockOutput.Mlir(
-            MlirSection(section.builder,section.base + ir_count(section.builder)))
+            MlirSection(section.builder,section.base + ir_count(section.builder),section.id + 1))
     };
 }
 
@@ -134,7 +135,7 @@ fn check_reads(symbols: i64, scope: i64) -> i64 {
     return 0;
 }
 
-fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) -> i64 {
+fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) -> BlockResult {
     if (depth > 256) { fail("block nesting limit"); }
     let stack = defer_stack(symbols);
     let mark = bytes_len(stack);
@@ -145,10 +146,11 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
     require(123);
     if (!mlir) { emit("{"); put(10); }
     var exits_all = 0;
+    var next = output;
     while (at(0) != 125) {
         let conditional = starts("if") && !word(at(2));
         if (mlir) {
-            if (exits_all || (!depth && !conditional) || (depth && !return_statement())) {
+            if (exits_all || (!conditional && (!depth || !return_statement()))) {
                 diag_range(opening,opening + 1);
                 fail("scalar IR requires an expression body");
             }
@@ -158,7 +160,7 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
             let outer = bytes_len(symbols);
             let branch = bytes_len(log);
             begin_region(symbols,tree,result);
-            let exits = block(symbols,tree,result,depth + 1,output);
+            let exits = block(symbols,tree,result,depth + 1,output).exits;
             if (exits) { exits_all = 1; } else { unwind(stack,cleanup); }
             bytes_resize(stack,cleanup);
             leave_scope(log,branch,outer);
@@ -179,8 +181,8 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
                 require(41);
                 if (!mlir) { emit(")"); }
                 let branch = bytes_len(log);
-                let arm = next_arm(output);
-                let yes = block(symbols,tree,result,depth + 1,arm);
+                let first = block(symbols,tree,result,depth + 1,next_arm(output));
+                let yes = first.exits;
                 if (loop) { bytes_resize(log,branch); }
                 else {
                     let outer = bytes_len(symbols);
@@ -190,11 +192,16 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
                     var no = 0;
                     if (starts("else") && !word(at(4))) {
                         advance(4);
-                        if (mlir) { emit("^no:"); put(10); }
-                        else {
-                            emit("else ");
-                        }
-                        no = block(symbols,tree,result,depth + 1,next_arm(arm));
+                        // The label belongs to this split, but fresh names
+                        // must skip the entire first subtree.
+                        let status = match output {
+                            BlockOutput.Native => emit("else "),
+                            BlockOutput.Mlir(section) => mlir_else(section.id)
+                        };
+                        if (status) { fail("function emission failed"); }
+                        let second = block(symbols,tree,result,depth + 1,first.next);
+                        no = second.exits;
+                        next = second.next;
                         if (no) { bytes_resize(log,split); }
                     }
                     if (mlir && !no) { fail("scalar IR requires an expression body"); }
@@ -210,6 +217,7 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
                 }
             } else {
                 if (simple_statement(symbols,tree,result,output)) { exits_all = 1; }
+                if (mlir) { next = next_arm(output); }
                 require(59);
                 if (!mlir) { emit(";"); put(10); }
             }
@@ -223,5 +231,5 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
     check_reads(symbols,scope);
     bytes_resize(symbols,scope);
     if (!mlir) { emit("}"); put(10); }
-    return exits_all;
+    return BlockResult(exits_all,next);
 }

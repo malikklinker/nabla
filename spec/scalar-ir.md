@@ -53,8 +53,8 @@ before the [printer](../compiler/ir_print.nbl) emits the function header.
 A rejected expression therefore leaves no partial function in raw output.
 
 An `IrBlock` holds an ordered list of instructions and a return value.
-`IrValue` names either an input by source span or a temporary by instruction
-index. Reading an instruction rejects references to itself or later results.
+`IrValue` names an input by its resolved declaration span or a temporary by
+instruction index. Reading an instruction rejects references to itself or later results.
 The builder stores fixed-size records in a bounded buffer. Each expression
 node produces at most one record, smaller than the node itself. The buffer
 is reused for each function. Consume the block before the next `ir_reset`.
@@ -63,8 +63,11 @@ tree references. Native executables still use the C backend.
 An [optional compiler experiment](../docs/research/scalar-mlir/README.md)
 prints stock MLIR directly from the same block. Run
 `./tools/emit-mlir examples/scalar.nbl` to inspect it. Only that optional
-command also accepts a [single if with two direct returns](../docs/research/scalar-mlir/README.md#can-the-statement-parser-emit-two-returning-arms-directly).
-The scalar text format remains single-block.
+command also accepts [pure return trees](../docs/research/scalar-mlir/README.md#pure-return-trees).
+The body must contain exactly one `if` with an explicit `else`. Each braced
+arm contains either another such conditional or one direct return. All
+conditions and return values obey the same scalar restrictions. The scalar
+text format remains single-block and `emit-ir` rejects blocks with E120.
 
 [The differential test](../tests/ir/check.py) interprets emitted instructions
 using Python integers reduced to signed 64 bits. It compares 17 functions

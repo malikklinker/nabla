@@ -344,6 +344,8 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> ExprId {
                     store64(tree,left + offset_of(ExprNode,payload),symbol_detail(symbols,slot));
                 } else {
                     left = node(tree,ExprVariable,start,end);
+                    // Keep the resolved declaration separate from the diagnostic use span.
+                    store64(tree,left + offset_of(ExprNode,extra),symbol_start(symbols,slot));
                     store64(tree,left + offset_of(ExprNode,payload),local_origin(symbols,slot));
                     store64(symbols,slot + offset_of(SymbolEntry,detail),1);
                     store64(tree,left + offset_of(ExprNode,result),symbol_type(symbols,slot));

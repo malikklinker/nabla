@@ -17,7 +17,7 @@ fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     if (at(0) != 123) {
         let body_ir = lower_ir_body(state,builder);
         mlir_header(symbols,slot);
-        let status = print_mlir_block(body_ir,0,0);
+        let status = print_mlir_block(body_ir,0,0,0);
         emit("}"); put(10);
         return status;
     }
@@ -26,7 +26,7 @@ fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     begin_body(symbols,0);
     stage(1);
     mlir_header(symbols,slot);
-    block(symbols,state.tree,0,0,BlockOutput.Mlir(MlirSection(builder,0)));
+    block(symbols,state.tree,0,0,BlockOutput.Mlir(MlirSection(builder,0,0)));
     emit("}"); put(10);
     end_body(symbols);
     return stage(2);
