@@ -70,13 +70,45 @@ ordinary = subprocess.run([sys.executable, "tools/modules.py", "--check", ir, un
                           capture_output=True)
 assert ordinary.returncode == 1 and not ordinary.stdout and b"expression body" in ordinary.stderr
 
-# Even a malformed final arm must leave no *partial function* in raw output
-# and no bytes at all from the wrapper. Include a missing else followed by
-# another complete if, which could otherwise emit two entry terminators.
+# The former nested negative is now valid. Check both recursive siblings,
+# including a split with no scalar definitions and the block depth boundary.
 unit.write_text("use dep;")
 prefix = "fn bad(x: i64) -> i64 { "
 branch = "if (x) { return x; } "
+split = branch + "else { return 1; }"
+nested = branch + "else { " + split + " }"
+chain = branch + "else { "
+dep.write_text(prefix + nested + " }")
+assert emit().count(b"cf.cond_br") == 2
+dep.write_text("fn both(x: i64) -> i64 { if (x) { " + split +
+               " } else { if (!x) { return x + 1; } else { return !x; } } }" +
+               "fn deep(x: i64) -> i64 { " + chain * 256 + "return x;" + " }" * 257)
+output = emit()
+assert output.count(b"cf.cond_br") == 259 and output.count(b"func.return") == 261
+for function in output.split(b"func.func ")[1:]:
+    names = [line.strip().split()[0] for line in function.splitlines()
+             if b" = " in line or line.startswith(b"^")]
+    assert len(set(names)) == len(names)
+sys.stdout.buffer.write(output)
+ordinary = subprocess.run([sys.executable, "tools/modules.py", "--check", ir, unit],
+                          capture_output=True)
+assert ordinary.returncode == 1 and not ordinary.stdout and b"E120" in ordinary.stderr
+
+# Even a malformed final arm must leave no *partial function* in raw output
+# and no bytes at all from the wrapper. Include a missing else followed by
+# another complete if, which could otherwise emit two entry terminators.
+too_deep = chain * 257 + "return x;" + " }" * 257
 for body in [
+    too_deep,
+    chain + "if (x) { return x; } }",
+    chain + split + " return 1; }",
+    branch + "else if (x) { return 1; } else { return x; }",
+    "if (0) { if (good()) { return x; } else { return 1; } } else { return 2; }",
+    *(chain + chain + arm + " } }" for arm in [
+        "", "return x", "return missing;", "return good();", "return 0 && put(65);",
+        "return load64(x,0);", "let t = x; return t;", "var t = x; return t;",
+        "x = 2; return x;", "while (x) { return 0; } return x;", "defer put(65); return x;",
+    ]),
     "if (good()) { return x; } else { return 0; }",
     "if (0 && put(65)) { return x; } else { return 0; }",
     "if (x) { return load64(x,0); } else { return 0; }",
@@ -89,12 +121,14 @@ for body in [
     *(branch + "else { " + arm + " }" for arm in [
         "", "return good();", "return 1 || put(65);", "return bytes_new(8);",
         "return missing;", "return x", "return 1; return x;", "put(65); return 1;",
-        "x = 2; return x;", "var t = x; return t;", branch + "else { return 1; }",
+        "x = 2; return x;", "var t = x; return t;",
         "return " + "!" * 257 + "x;",
     ]),
 ]:
     dep.write_text(valid + prefix + body + " }")
     failed = subprocess.run(["tools/emit-mlir", frontend, unit], capture_output=True)
     assert failed.returncode == 1 and not failed.stdout and str(dep).encode() in failed.stderr, body
+    if body == too_deep:
+        assert b"block nesting limit" in failed.stderr
     raw = subprocess.run([frontend], input=dep.read_bytes(), capture_output=True)
     assert raw.returncode == 1 and raw.stdout.endswith(b"}\n") and b"@nabla_bad" not in raw.stdout, body
