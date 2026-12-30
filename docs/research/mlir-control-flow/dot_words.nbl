@@ -1,0 +1,20 @@
+fn dot_words(a: i64, b: i64, c: i64, d: i64,
+             e: i64, f: i64, g: i64, h: i64, n: i64) -> i64 {
+    let left = bytes_new(32);
+    let right = bytes_new(32);
+    store64(left, 0, a);
+    store64(left, 8, b);
+    store64(left, 16, c);
+    store64(left, 24, d);
+    store64(right, 0, e);
+    store64(right, 8, f);
+    store64(right, 16, g);
+    store64(right, 24, h);
+    var i = n * (n < 5);
+    var total = 0;
+    while (i > 0) {
+        total = total + load64(left, (i - 1) * 8) * load64(right, (i - 1) * 8);
+        i = i - 1;
+    }
+    return total;
+}
