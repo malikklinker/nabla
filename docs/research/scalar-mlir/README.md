@@ -101,9 +101,10 @@ fn route(flag: i64, left: i64, right: i64) -> i64 {
 }
 ```
 
-**Contract.** The optional MLIR command also accepts a block containing
-exactly one `if` with an explicit `else`. Each arm contains one direct
-return or another [conditional](#pure-return-trees). All expressions
+**Contract.** The optional MLIR command also accepts a block ending
+in one `if` with an explicit `else`. Each arm ends with one direct
+return or another [conditional](#pure-return-trees). Blocks can begin with
+[immutable locals](#scoped-immutable-locals). All expressions
 must satisfy the same pure, total i64 rules as a scalar body. The
 declaration, parameter, module and expression limits stay the same.
 The [ordinary scalar command](../../../spec/scalar-ir.md)
@@ -113,14 +114,14 @@ the common `:=` fallback.
 
 **Lowering.** The normal [block parser](../../../compiler/statements.nbl)
 dispatches conditions and returns to the selected output. It rejects extra
-statements, missing arms, loops, bindings, mutation and cleanup in this
+statements, missing arms, loops, mutable bindings, mutation and cleanup in this
 mode. [Scalar lowering](../../../compiler/ir_lower.nbl)
 rejects calls, including storage intrinsics and effects in a skipped
 operand or an unreachable arm. Eager logical arithmetic would be wrong
 for `0 && put(65)`. The native evaluation skips the write.
 
 Resolution and type checking happen on the original tree. A resolved
-variable can only denote a unique parameter in this function. Constants
+variable in these four examples denotes a parameter. Constants
 are already folded. For example, the parameter named `put` in `mixed`
 is an input. The parser records the resolved declaration start separately
 from the use site. Scalar lowering copies the declaration span into each
@@ -177,10 +178,10 @@ fn choose(x: i64, y: i64, flag: i64) -> i64 {
 }
 ```
 
-Each braced arm contains exactly one return or one complete conditional.
+Each braced arm ends with exactly one return or one complete conditional.
 The shared parser checks both subtrees even for constant conditions.
 Its block depth limit remains 256 below the function body. A bare return
-at the root, an unbraced `else if`, a missing return or a second statement
+at the root, an unbraced `else if`, a missing return or a trailing statement
 is outside this optional subset. No branch rejoins its sibling.
 
 The parser passes two counters by value. Each scalar expression reserves
@@ -189,8 +190,8 @@ advances a separate expression number for branch labels and tests, even
 when a parameter condition emits no scalar instruction. A split keeps
 its own number for both labels. The false subtree starts with the counters
 returned by the entire true subtree. Using only the last leaf's instruction
-count could reuse a name from an earlier block. Only parameters and the
-entry zero are shared across blocks. The existing builder is consumed
+count could reuse a name from an earlier block. In a tree without locals,
+only parameters and the entry zero cross blocks. The builder is consumed
 before each reset and the staged function is published only after success.
 
 Run `python3 -B docs/research/scalar-mlir/trees.py` with the tools above.
@@ -215,6 +216,79 @@ sibling's temporary failed stock dominance verification.
 These checks depend on the generator, reference code and host toolchain.
 They cover the sampled functions and inputs only. An independent next
 check could repeat the same corpus with another stock MLIR release.
+
+## Scoped immutable locals
+
+```nabla
+fn spread(x: i64, y: i64) -> i64 {
+    let d = x - y;
+    let negative = d < 0;
+    if (negative) {
+        let magnitude = 0 - d;
+        return magnitude;
+    } else {
+        let magnitude = d;
+        return magnitude;
+    }
+}
+
+fn square(x: i64) -> i64 {
+    let next = x + 1;
+    return next * next;
+}
+```
+
+Save these functions to `locals.nbl` and run the following with the tools above.
+
+```sh
+set -o pipefail
+./tools/emit-mlir locals.nbl | mlir-opt
+python3 -B docs/research/scalar-mlir/lets.py
+```
+
+**Scope.** The shared [statement parser](../../../compiler/statements.nbl)
+binds a pending name before parsing its initializer. A read there fails.
+Each initializer is checked and emitted once in source order, including in
+an untaken arm. Its result is available to later initializers, conditions
+and returns in that scope and its descendants. The two declarations of
+`magnitude` reuse a spelling in disjoint scopes. A local can hide a runtime
+intrinsic such as `put`. Hiding a live source declaration, using a sibling's
+local or leaving a local unread fails. A straight-line function block needs
+at least one `let` before its return. No statements may follow a terminator.
+
+**Lifetime.** As in [statement capture](../mlir-control-flow/README.md#capture-and-preconditions),
+the key is the resolved declaration's byte offset in the expanded unit.
+The [printer](../../../compiler/mlir_print.nbl) maps each live declaration
+to an original parameter span or an already emitted function-wide SSA
+number. It consumes each builder result before reset. Aliases copy that
+value without emitting operations. Only new instructions take the current
+base offset. Adding that offset to an older definition would redirect the
+use or refer to a value that does not yet exist.
+
+The optional target uses the block parser's cleanup buffer for this stack.
+It rejects cleanup and requires every block to exit, so no native defer
+record is pushed or unwound. Each entry is smaller than the corresponding
+live symbol. Leaving an arm restores the stack mark while retaining the
+advanced counters. Both children inherit only dominating values. The
+function drops its parameters and checks unread locals before publishing
+the staged body. [Standard tests](../../../tests/ir/lets.py) check builder
+reuse, scope errors and late failure through the wrapper and raw frontend.
+
+**Measured** with Debian MLIR 19.1.7 on x86-64 Linux. The [generator](lets.py)
+uses all six parameter orders, all twelve scalar operators, independent
+equal-valued definitions, aliases and nested conditions. Across 73 functions
+per generation, stock generic readback matched a separately constructed
+module before optimization. All 1,442 signed results per generation matched
+the Python evaluator, native execution and CPU JIT, including signed extrema.
+
+Swapping two initializers, reversing later references or redirecting the
+return verified but changed the full result. Reordering two independent
+definitions or substituting an equal-valued definition preserved the result
+and still changed readback. Stock verification rejected a use from the
+sibling arm. These are finite comparisons on trusted inputs. They give
+no general correctness proof, production trust or optimized-code guarantee.
+An independent next check could vary the nesting depth of declarations
+while keeping each leaf's formula fixed.
 
 ## Transition plan
 

@@ -12,12 +12,26 @@ fn scalar_backend(backend: Backend) -> i64 {
     };
 }
 
+fn check_unused(symbols: i64, types: i64) -> i64 {
+    if (load64(symbols,offset_of(SymbolHeader, unused_end))) {
+        diag_range(load64(symbols,offset_of(SymbolHeader, unused_start)),load64(symbols,offset_of(SymbolHeader, unused_end)));
+        if (is_result(types,load64(symbols,offset_of(SymbolHeader, unused_type)))) { fail("unhandled result"); }
+        fail("unused local");
+    }
+    return 0;
+}
+
 fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     let symbols = state.symbols;
+    // Blocks already save and pop the cleanup stack at lexical boundaries.
+    // This target never registers or unwinds defers, so the same bounded
+    // storage can hold its live bindings without another runtime buffer.
+    let section = MlirSection(builder,0,0,state.tables.cleanup);
     if (at(0) != 123) {
         let body_ir = lower_ir_body(state,builder);
-        mlir_header(symbols,slot);
-        let status = print_mlir_block(body_ir,0,0,0);
+        mlir_header(symbols,slot,section);
+        let status = print_mlir_block(body_ir,section,0);
+        bytes_resize(section.bindings,0);
         emit("}"); put(10);
         return status;
     }
@@ -25,10 +39,12 @@ fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     // unit publication to tools/emit-mlir as for expression bodies.
     begin_body(symbols,0);
     stage(1);
-    mlir_header(symbols,slot);
-    block(symbols,state.tree,0,0,BlockOutput.Mlir(MlirSection(builder,0,0)));
+    mlir_header(symbols,slot,section);
+    block(symbols,state.tree,0,0,BlockOutput.Mlir(section));
     emit("}"); put(10);
+    bytes_resize(section.bindings,0);
     end_body(symbols);
+    check_unused(symbols,state.tables.types);
     return stage(2);
 }
 
@@ -174,10 +190,5 @@ fn compile_program(backend: Backend) -> i64 {
     }
     if (!scalar && !found && !library_mode()) { fail("missing main"); }
     instantiate(symbols,state.tree);
-    if (load64(symbols,offset_of(SymbolHeader, unused_end))) {
-        diag_range(load64(symbols,offset_of(SymbolHeader, unused_start)),load64(symbols,offset_of(SymbolHeader, unused_end)));
-        if (is_result(types,load64(symbols,offset_of(SymbolHeader, unused_type)))) { fail("unhandled result"); }
-        fail("unused local");
-    }
-    return 0;
+    return check_unused(symbols,types);
 }
