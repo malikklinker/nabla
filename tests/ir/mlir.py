@@ -54,3 +54,47 @@ for bad in [
     assert expected.returncode == actual.returncode == 1, bad
     assert expected.stdout and not actual.stdout, bad
     assert str(dep).encode() in expected.stderr and expected.stderr == actual.stderr, bad
+
+# A conditional is opt-in even in a mixed, imported unit. Include this output
+# in the comparison between generations without requiring stock MLIR tools.
+conditional = Path("tests/ir/returns.nbl").read_bytes()
+dep.write_bytes(conditional)
+unit.write_text("use dep;\n" + valid)
+output = emit()
+assert output.count(b"cf.cond_br") == 4 and output.count(b"func.return") == 9
+assert b"arith.cmpi ne, %arg_flag, %zero : i64" in output
+assert b"^yes:\n  func.return %arg_left : i64\n^no:\n  func.return %arg_right : i64" in output
+assert b"arith.subi %arg_v0, %arg_put : i64" in output
+sys.stdout.buffer.write(output)
+ordinary = subprocess.run([sys.executable, "tools/modules.py", "--check", ir, unit],
+                          capture_output=True)
+assert ordinary.returncode == 1 and not ordinary.stdout and b"expression body" in ordinary.stderr
+
+# Even a malformed final arm must leave no *partial function* in raw output
+# and no bytes at all from the wrapper. Include a missing else followed by
+# another complete if, which could otherwise emit two entry terminators.
+unit.write_text("use dep;")
+prefix = "fn bad(x: i64) -> i64 { "
+branch = "if (x) { return x; } "
+for body in [
+    "if (good()) { return x; } else { return 0; }",
+    "if (0 && put(65)) { return x; } else { return 0; }",
+    "if (x) { return load64(x,0); } else { return 0; }",
+    "if (x) { defer put(65); return x; } else { return 0; }",
+    "let y = x; if (y) { return x; } else { return 0; }",
+    "while (x) { return x; } return 0;",
+    "if (x) {} else { return 0; }",
+    branch, branch + "return 0;", branch + branch + "else { return 0; }",
+    branch + "else { return 0; } return 1;",
+    *(branch + "else { " + arm + " }" for arm in [
+        "", "return good();", "return 1 || put(65);", "return bytes_new(8);",
+        "return missing;", "return x", "return 1; return x;", "put(65); return 1;",
+        "x = 2; return x;", "var t = x; return t;", branch + "else { return 1; }",
+        "return " + "!" * 257 + "x;",
+    ]),
+]:
+    dep.write_text(valid + prefix + body + " }")
+    failed = subprocess.run(["tools/emit-mlir", frontend, unit], capture_output=True)
+    assert failed.returncode == 1 and not failed.stdout and str(dep).encode() in failed.stderr, body
+    raw = subprocess.run([frontend], input=dep.read_bytes(), capture_output=True)
+    assert raw.returncode == 1 and raw.stdout.endswith(b"}\n") and b"@nabla_bad" not in raw.stdout, body

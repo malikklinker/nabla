@@ -1,0 +1,26 @@
+module returns;
+const Minimum = comptime(9223372036854775807 + 1);
+
+fn route(flag: i64, left: i64, right: i64) -> i64 {
+    if (flag) { return left; } else { return right; }
+}
+
+fn distance(x: i64, y: i64) -> i64 {
+    if (x < y) {
+        return y - x;
+    } else {
+        return x - y;
+    }
+}
+
+fn mixed(put: i64, v0: i64) -> i64 {
+    if ((put + v0 < 0) || !v0) {
+        return (v0 - put) * v0;
+    } else { // %zero and parameters dominate both arms.
+        return Minimum + (put && v0);
+    }
+}
+
+fn folded() -> i64 {
+    if (Minimum) { return 7; } else { return 9; }
+}

@@ -87,7 +87,7 @@ fn function_body(symbols: i64, tree: i64, slot: i64, result: i64, instance: i64)
         require(59);
         emit("; }");
         put(10);
-    } else { block(symbols,tree,result,0); }
+    } else { block(symbols,tree,result,0,BlockOutput.Native); }
     if (buffering) { stage(2); }
     return end_body(symbols);
 }

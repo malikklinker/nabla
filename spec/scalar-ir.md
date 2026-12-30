@@ -48,7 +48,7 @@ this subset. The CLI publishes output only after successful translation.
 the signature reader. [ScalarOp](../compiler/scalar.nbl) is a temporary view
 of a checked expression. Operand IDs expire when the parser resets its arena.
 The constant folder reports typed failures carrying those IDs. The
-[lowerer](../compiler/ir.nbl) builds a complete [instruction block](../compiler/ir_block.nbl)
+[lowerer](../compiler/ir_lower.nbl) builds a complete [instruction block](../compiler/ir_block.nbl)
 before the [printer](../compiler/ir_print.nbl) emits the function header.
 A rejected expression therefore leaves no partial function in raw output.
 
@@ -62,7 +62,9 @@ Source spans require the original input, but the block has no expression
 tree references. Native executables still use the C backend.
 An [optional compiler experiment](../docs/research/scalar-mlir/README.md)
 prints stock MLIR directly from the same block. Run
-`./tools/emit-mlir examples/scalar.nbl` to inspect it.
+`./tools/emit-mlir examples/scalar.nbl` to inspect it. Only that optional
+command also accepts a [single if with two direct returns](../docs/research/scalar-mlir/README.md#can-the-statement-parser-emit-two-returning-arms-directly).
+The scalar text format remains single-block.
 
 [The differential test](../tests/ir/check.py) interprets emitted instructions
 using Python integers reduced to signed 64 bits. It compares 17 functions

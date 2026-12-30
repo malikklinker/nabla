@@ -12,6 +12,26 @@ fn scalar_backend(backend: Backend) -> i64 {
     };
 }
 
+fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
+    let symbols = state.symbols;
+    if (at(0) != 123) {
+        let body_ir = lower_ir_body(state,builder);
+        mlir_header(symbols,slot);
+        let status = print_mlir_block(body_ir,0,0);
+        emit("}"); put(10);
+        return status;
+    }
+    // A later arm can still fail. Stage just this function, leaving whole
+    // unit publication to tools/emit-mlir as for expression bodies.
+    begin_body(symbols,0);
+    stage(1);
+    mlir_header(symbols,slot);
+    block(symbols,state.tree,0,0,BlockOutput.Mlir(MlirSection(builder,0)));
+    emit("}"); put(10);
+    end_body(symbols);
+    return stage(2);
+}
+
 fn read_function(state: CompilerState, backend: Backend) -> i64 {
     let symbols = state.symbols;
     let types = state.tables.types;
@@ -97,7 +117,7 @@ fn read_function(state: CompilerState, backend: Backend) -> i64 {
         let status = match backend {
             Backend.Native => function_body(symbols,state.tree,slot,result,0),
             Backend.Scalar(builder) => print_ir_function(symbols,slot,lower_ir_body(state,builder)),
-            Backend.Mlir(builder) => print_mlir_function(symbols,slot,lower_ir_body(state,builder))
+            Backend.Mlir(builder) => mlir_body(state,slot,builder)
         };
         if (status) { fail("function emission failed"); }
     }

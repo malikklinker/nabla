@@ -1,5 +1,5 @@
 module mlir_print;
-use ir_block;
+use ir_lower;
 
 // Parameter spellings are unique within the signature. Keep them separate
 // from numbered i64 results and the printer's private predicate helpers.
@@ -70,23 +70,46 @@ fn mlir_binary(index: i64, pair: IrBinary) -> i64 {
     };
 }
 
-fn print_mlir_block(body_ir: IrBlock) -> i64 {
-    emit("  %zero = arith.constant 0 : i64"); put(10);
+// The scalar builder restarts at zero for each expression. SSA names
+// (including the private i1 helpers) must be unique across the function.
+fn mlir_local(value: IrValue, base: i64) -> IrValue {
+    return match value {
+        IrValue.Parameter(arg) => IrValue.Parameter(arg),
+        IrValue.Temporary(index) => IrValue.Temporary(base + index)
+    };
+}
+
+fn print_mlir_block(body_ir: IrBlock, base: i64, condition: i64) -> i64 {
     var i = 0;
     while (i < ir_count(body_ir.instructions)) {
         let status = match ir_instruction(body_ir.instructions,i) {
-            IrInstruction.Constant(value) => mlir_constant(i,value),
-            IrInstruction.Not(value) => mlir_not(i,value),
-            IrInstruction.Binary(pair) => mlir_binary(i,pair)
+            IrInstruction.Constant(value) => mlir_constant(base + i,value),
+            IrInstruction.Not(value) => mlir_not(base + i,mlir_local(value,base)),
+            IrInstruction.Binary(pair) => mlir_binary(base + i,
+                IrBinary(pair.op,mlir_local(pair.left,base),mlir_local(pair.right,base)))
         };
         if (status) { return status; }
         put(10);
         i = i + 1;
     }
-    emit("  func.return "); mlir_value(body_ir.result); emit(" : i64"); return put(10);
+    let result = mlir_local(body_ir.result,base);
+    if (condition) {
+        emit("  %test = arith.cmpi ne, "); mlir_value(result); emit(", %zero : i64"); put(10);
+        emit("  cf.cond_br %test, ^yes, ^no"); put(10);
+        emit("^yes:"); return put(10);
+    }
+    emit("  func.return "); mlir_value(result); emit(" : i64"); return put(10);
 }
 
-fn print_mlir_function(symbols: i64, slot: i64, body_ir: IrBlock) -> i64 {
+type MlirSection { builder: IrBuilder, base: i64 }
+
+fn mlir_expression(symbols: i64, tree: i64, section: MlirSection, condition: i64) -> i64 {
+    let root = scalar_root(symbols,tree);
+    if (!condition) { check_escape(symbols,tree,root,0); }
+    return print_mlir_block(lower_scalar(section.builder,tree,root),section.base,condition);
+}
+
+fn mlir_header(symbols: i64, slot: i64) -> i64 {
     // Keep source functions clear of runner-generated _mlir_* wrappers.
     emit("func.func @nabla_"); source_slice(symbol_start(symbols,slot),symbol_end(symbols,slot));
     emit("(");
@@ -99,7 +122,5 @@ fn print_mlir_function(symbols: i64, slot: i64, body_ir: IrBlock) -> i64 {
         i = i + 1;
     }
     emit(") -> i64 {"); put(10);
-    let status = print_mlir_block(body_ir);
-    emit("}"); put(10);
-    return status;
+    emit("  %zero = arith.constant 0 : i64"); return put(10);
 }

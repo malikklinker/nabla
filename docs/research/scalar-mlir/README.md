@@ -21,12 +21,12 @@ after a late error. Using a file avoids imposing the runtime's 64 MiB
 staging limit on a whole unit.
 
 [Program dispatch](../../../compiler/program.nbl) uses the same declaration
-gate, signature reader and [body lowering](../../../compiler/ir.nbl) as
-`emit-ir`. The [printer](../../../compiler/mlir_print.nbl) consumes the
+gate, signature reader and [expression-body lowering](../../../compiler/ir.nbl)
+as `emit-ir`. The [printer](../../../compiler/mlir_print.nbl) consumes the
 live block before the next reset. It emits stock `func` and `arith` operations
-in an implicit module, including direct parameter returns. The internal
-`nabla_` prefix separates source functions such as `f` and `_mlir_f` from
-runner-generated symbols. No executable entry convention is implied.
+for expression bodies in an implicit module, including parameter returns.
+The internal `nabla_` prefix separates source functions such as `f` and
+`_mlir_f` from runner-generated symbols. No executable entry convention is implied.
 The native compiler builds this code but selects only C emission.
 
 **Measured** on x86-64 Linux with Debian LLVM 19.1.7 and GCC 14.2.
@@ -84,6 +84,87 @@ Equivalent rewrites such as removing an unused zero can fail. This gives
 no general source provenance, authority to retain or mutate an `IrBlock`,
 proof of optimization equivalence or production trust.
 
+## Can the statement parser emit two returning arms directly?
+
+Run the [source examples](../../../tests/ir/returns.nbl) and the separate
+[readback and execution check](returns.py) with the tools above.
+
+```sh
+set -eo pipefail
+./tools/emit-mlir tests/ir/returns.nbl | mlir-opt
+python3 -B docs/research/scalar-mlir/returns.py
+```
+
+```nabla
+fn route(flag: i64, left: i64, right: i64) -> i64 {
+    if (flag) { return left; } else { return right; }
+}
+```
+
+**Contract.** The optional MLIR command also accepts a block containing
+exactly one `if` with an explicit `else`. Each arm contains exactly one direct
+return. All three expressions must satisfy the same pure, total i64 rules
+as a scalar body. The declaration, parameter, module and expression limits
+stay the same. The [ordinary scalar command](../../../spec/scalar-ir.md)
+still rejects this file with E120. The optional command retains that
+expression-body diagnostic for unsupported block forms. Its help suggests
+the common `:=` fallback.
+
+**Lowering.** The normal [block parser](../../../compiler/statements.nbl)
+dispatches conditions and returns to the selected output. It rejects extra
+statements, missing arms, nested control flow, bindings, mutation and
+cleanup in this mode. [Scalar lowering](../../../compiler/ir_lower.nbl)
+rejects calls, including storage intrinsics and effects in a skipped
+operand or an unreachable arm. Eager logical arithmetic would be wrong
+for `0 && put(65)`. The native evaluation skips the write.
+
+Resolution and type checking happen on the original tree. A resolved
+variable can only denote a unique parameter in this function. Constants
+are already folded. For example, the parameter named `put` in `mixed`
+is an input. The [printer](../../../compiler/mlir_print.nbl) uses its
+source spelling only within that signature. Locals with reusable names
+would need a different identity rule.
+
+Each scalar block is printed before resetting the tree or builder. The
+count of previous definitions gives subsequent results and helpers fresh
+names. The entry compares the full condition with zero.
+[Stock cf.cond_br](../mlir-control-flow/README.md#llvm-1917-primary-sources)
+takes the first arm on nonzero, the second on zero. Each returns its own
+value. No state crosses a join. This avoids retaining an executable graph
+or depending on the earlier temporary parser hooks. The raw frontend
+stages one conditional function until both arms succeed. The wrapper
+still buffers the entire unit. The [standard tests](../../../tests/ir/mlir.py)
+exercise late failures both ways, including a missing else followed by a
+second `if`.
+
+**Measured** on x86-64 Linux with Debian LLVM 19.1.7 and GCC 14.2.
+Both generations emitted identical functions. Generic readback matched
+an [independently written module](returns.mlir) for all four functions,
+including the branch input, ordered successors, operand positions and
+both return edges. Before adding a caller, this comparison also sees
+the untaken arm of the constant condition. Per generation, 641 full
+signed results matched native execution, stock MLIR CPU execution and
+Python formulas. These cover all 512 triples from eight values, two
+64-pair computations and one zero-argument function. For example,
+`route(2, 4294967296, 0)` returns 4294967296 despite a clear low bit
+in the condition.
+
+Six edits verified, differed in readback and changed CPU results while
+preserving the low byte. They swapped successors, inverted the predicate,
+tested another argument, redirected each parameter return and replaced
+a computed return with a parameter. The scalar correspondence check
+above cannot inspect a block body. Even for `:=`, reversing subtraction
+operands inside a temporary copy of the shared builder passed that
+check. At (4294967296, 0), both scalar subtraction and conditional
+`distance` then returned −4294967296 instead of +4294967296. The source
+formulas distinguish that error independently of either printer.
+
+These are fixture comparisons on one host. They assume trusted input,
+the reference module, harness, compiler and stock tools. They establish
+no general equivalence, optimized-code provenance, ABI or backend choice.
+A next independent test could generate pure expression trees and expected
+values together, then permute parameter declarations and uses consistently.
+
 ## Transition plan
 
 * Keep the [scalar subset](../../../spec/scalar-ir.md), bounded builder,
@@ -96,10 +177,8 @@ proof of optimization equivalence or production trust.
   ownership across reset and check every definition, use and return.
 * Before public enablement, check the shared source lowering independently,
   exercise supported toolchains and limits, and decide symbol, entry and
-  failure conventions. Next, swap two inputs in the shared lowering of
-  `x - y` in a test copy. Both printers should still agree, while a source
-  oracle at (3, 1) should distinguish −2 from 2.
-* Keep effects, branches, loops and buffers out. The [control-flow
+  failure conventions.
+* Keep effects, joins, loops and buffers out. The [control-flow
   experiments](../mlir-control-flow/README.md) supply trace tests and
   counterexamples for future work. They rely on restricted paths, parser
   hooks, counter bounds or fresh private allocations. Their assumptions
@@ -325,7 +404,7 @@ publishing MLIR.
 
 For the initializer, condition and assignments the probe calls the real
 [parser and type checker](../../../compiler/expressions.nbl) and
-[scalar lowerer](../../../compiler/ir.nbl). Only x and y are bound. The
+[scalar lowerer](../../../compiler/ir_lower.nbl). Only x and y are bound. The
 initializer must be a parameter. The other expressions may also negate
 one parameter. Grouping survives parsing and disappears during lowering.
 Before reusing the builder, the probe resolves parameter spans by value
