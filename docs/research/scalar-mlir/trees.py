@@ -20,6 +20,12 @@ class If:
     no: object
 
 
+@dataclass
+class Let:
+    bindings: tuple
+    body: object
+
+
 # Source expressions are names, integers or (operator, *operands). Parameter
 # names stay fixed while their positions change. No compiler output is input.
 NAMES = ("put", "v0", "test")
@@ -46,12 +52,21 @@ def evaluate(expr, env):
 
 
 def select(tree, env):
-    while isinstance(tree, If):
-        tree = tree.yes if evaluate(tree.condition, env) else tree.no
-    return tree
+    env = env.copy()
+    while isinstance(tree, (If, Let)):
+        if isinstance(tree, Let):
+            for key, value in tree.bindings:
+                env[key] = evaluate(value, env)
+            tree = tree.body
+        else:
+            tree = tree.yes if evaluate(tree.condition, env) else tree.no
+    return tree, env
 
 
 def source(node):
+    if isinstance(node, Let):
+        prefix = "".join(f"let {k} = {source(v)}; " for k, v in node.bindings)
+        return prefix + source(node.body)
     if isinstance(node, If):
         return f"if ({source(node.condition)}) {{ {source(node.yes)} }} else {{ {source(node.no)} }}"
     if isinstance(node, tuple):
@@ -66,36 +81,41 @@ def source(node):
 
 def reference(name, params, tree):
     # Use path names for blocks and definitions, and positional arguments.
-    # The only values in scope at the start of a child are parameters and
-    # the entry zero. Reuse the independent text bridge for individual ops.
+    # Each subtree inherits just its ancestors' bindings. Reuse the
+    # independent text bridge for individual ops.
     arguments = {key: f"%a{i}" for i, key in enumerate(params)}
     signature = ", ".join(f"{arg}: i64" for arg in arguments.values())
     out = [f"func.func @nabla_{name}({signature}) -> i64 {{", "%z = arith.constant 0 : i64"]
 
-    def expression(expr, path):
+    def expression(expr, path, scope):
         if isinstance(expr, str):
-            return arguments[expr]
+            return scope[expr]
         dest = "%" + path
         if isinstance(expr, int):
             instruction(out, dest, "const", str(expr), {}, "%z")
         else:
             op, *args = expr
-            uses = [expression(arg, path + str(i)) for i, arg in enumerate(args)]
+            uses = [expression(arg, path + str(i), scope) for i, arg in enumerate(args)]
             instruction(out, dest, OPS[op][0], ", ".join(uses), {u: u for u in uses}, "%z")
         return dest
 
-    def block(node, path):
-        if isinstance(node, If):
-            value = expression(node.condition, path)
+    def block(node, path, scope):
+        if isinstance(node, Let):
+            local = scope.copy()
+            for index, (key, value) in enumerate(node.bindings):
+                local[key] = expression(value, f"{path}L{index}_", local)
+            block(node.body, path + "B", local)
+        elif isinstance(node, If):
+            value = expression(node.condition, path, scope)
             out.append(f"%p{path} = arith.cmpi ne, {value}, %z : i64")
             out.append(f"cf.cond_br %p{path}, ^{path}T, ^{path}F")
             for letter, child in [("T", node.yes), ("F", node.no)]:
                 out.append(f"^{path}{letter}:")
-                block(child, path + letter)
+                block(child, path + letter, scope)
         else:
-            out.append(f"func.return {expression(node[1], path)} : i64")
+            out.append(f"func.return {expression(node[1], path, scope)} : i64")
 
-    block(tree, "b")
+    block(tree, "b", arguments)
     return "\n".join(out + ["}"])
 
 
@@ -122,6 +142,8 @@ def generate(rng, inputs, depth, shape):
 
 
 def leaves(tree):
+    if isinstance(tree, Let):
+        return leaves(tree.body)
     return leaves(tree.yes) + leaves(tree.no) if isinstance(tree, If) else 1
 
 
@@ -139,7 +161,7 @@ def corpus():
         tree = generate(rng, inputs, 2 + i // 3, ("left", "right", "both")[i % 3])
         witnesses = {}
         for env in inputs:
-            node = select(tree, env)
+            node, _ = select(tree, env)
             witnesses.setdefault(id(node), env)
         if len(witnesses) != leaves(tree):
             raise SystemExit("unexercised generated leaf")
@@ -177,15 +199,15 @@ def controls(functions, expected, library, rows):
     print("Detected five verifying edits and a non-dominating sibling use")
 
 
-def check(work):
+def check(work, generate_cases=corpus, check_controls=controls):
     sources, references, rows = [], [], []
-    for name, params, tree, inputs in corpus():
+    for name, params, tree, inputs in generate_cases():
         signature = ", ".join(f"{p}: i64" for p in params)
         sources.append(f"fn {name}({signature}) -> i64 {{ {source(tree)} }}")
         references.append(reference(name, params, tree))
         for env in inputs:
-            node = select(tree, env)
-            rows.append((name, *(env[p] for p in params), evaluate(node[1], env)))
+            node, local = select(tree, env)
+            rows.append((name, *(env[p] for p in params), evaluate(node[1], local)))
     (work / "corpus.nbl").write_text("const Minimum = comptime(9223372036854775807 + 1);")
     unit = work / "trees.nbl"
     unit.write_text("use corpus;\n" + "\n".join(sources))
@@ -213,7 +235,7 @@ def check(work):
         check_rows("native", output, rows)
         check_rows("JIT", jit_module(functions, calls, library), rows)
         print(f"{generation}: {len(sources)} functions, {len(rows)} native, Python and CPU JIT results matched")
-    controls(second, expected, library, rows)
+    check_controls(second, expected, library, rows)
 
 
 if __name__ == "__main__":

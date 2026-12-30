@@ -94,6 +94,15 @@ ordinary = subprocess.run([sys.executable, "tools/modules.py", "--check", ir, un
                           capture_output=True)
 assert ordinary.returncode == 1 and not ordinary.stdout and b"E120" in ordinary.stderr
 
+# Former negatives with immutable bindings are now valid, both at the
+# root and after descending through two successive else arms.
+for body in [chain + chain + "let t = x; return t; } }",
+             "let y = x; if (y) { return x; } else { return 0; }"]:
+    dep.write_text(valid + prefix + body + " }")
+    output = emit()
+    assert b"func.return %arg_x : i64" in output
+    sys.stdout.buffer.write(output)
+
 # Even a malformed final arm must leave no *partial function* in raw output
 # and no bytes at all from the wrapper. Include a missing else followed by
 # another complete if, which could otherwise emit two entry terminators.
@@ -106,14 +115,13 @@ for body in [
     "if (0) { if (good()) { return x; } else { return 1; } } else { return 2; }",
     *(chain + chain + arm + " } }" for arm in [
         "", "return x", "return missing;", "return good();", "return 0 && put(65);",
-        "return load64(x,0);", "let t = x; return t;", "var t = x; return t;",
+        "return load64(x,0);", "var t = x; return t;",
         "x = 2; return x;", "while (x) { return 0; } return x;", "defer put(65); return x;",
     ]),
     "if (good()) { return x; } else { return 0; }",
     "if (0 && put(65)) { return x; } else { return 0; }",
     "if (x) { return load64(x,0); } else { return 0; }",
     "if (x) { defer put(65); return x; } else { return 0; }",
-    "let y = x; if (y) { return x; } else { return 0; }",
     "while (x) { return x; } return 0;",
     "if (x) {} else { return 0; }",
     branch, branch + "return 0;", branch + branch + "else { return 0; }",

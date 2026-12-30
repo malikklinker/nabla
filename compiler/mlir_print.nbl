@@ -70,12 +70,44 @@ fn mlir_binary(index: i64, pair: IrBinary) -> i64 {
     };
 }
 
-// The scalar builder restarts at zero for each expression. SSA names
-// (including the private i1 helpers) must be unique across the function.
-fn mlir_local(value: IrValue, base: i64) -> IrValue {
+// The scalar builder restarts at zero for each expression. Only the
+// function-wide number or original parameter span survives that reset.
+type MlirSection { builder: IrBuilder, base: i64, id: i64, bindings: i64 }
+type MlirBinding { declaration: i64, number: i64, end: i64 }
+
+// One entry per live parameter or let, smaller than its SymbolEntry.
+// A direct alias copies the resolved value, never a chain of references.
+fn mlir_bind(section: MlirSection, declaration: i64, value: IrValue) -> i64 {
+    let stack = section.bindings;
+    let slot = bytes_len(stack);
+    let packed = ir_pack(value);
+    bytes_resize(stack,slot + size_of(MlirBinding));
+    store64(stack,slot + offset_of(MlirBinding,declaration),declaration);
+    store64(stack,slot + offset_of(MlirBinding,number),packed.number);
+    return store64(stack,slot + offset_of(MlirBinding,end),packed.end);
+}
+
+// IrValue.Parameter denotes an input to this expression. Its resolved
+// declaration start is unique in the expanded source, even across siblings.
+fn mlir_input(stack: i64, declaration: i64) -> IrValue {
+    var slot = bytes_len(stack);
+    while (slot) {
+        slot = slot - size_of(MlirBinding);
+        if (load64(stack,slot + offset_of(MlirBinding,declaration)) == declaration) {
+            let number = load64(stack,slot + offset_of(MlirBinding,number));
+            let end = load64(stack,slot + offset_of(MlirBinding,end));
+            if (end) { return IrValue.Parameter(IrSpan(number,end)); }
+            return IrValue.Temporary(number);
+        }
+    }
+    fail("undefined MLIR input");
+    return IrValue.Temporary(0);
+}
+
+fn mlir_local(value: IrValue, section: MlirSection) -> IrValue {
     return match value {
-        IrValue.Parameter(arg) => IrValue.Parameter(arg),
-        IrValue.Temporary(index) => IrValue.Temporary(base + index)
+        IrValue.Parameter(arg) => mlir_input(section.bindings,arg.start),
+        IrValue.Temporary(index) => IrValue.Temporary(section.base + index)
     };
 }
 
@@ -90,20 +122,32 @@ fn mlir_else(id: i64) -> i64 {
     emit("^no"); mlir_suffix(id); emit(":"); return put(10);
 }
 
-fn print_mlir_block(body_ir: IrBlock, base: i64, condition: i64, id: i64) -> i64 {
+fn mlir_instructions(body_ir: IrBlock, section: MlirSection) -> IrValue {
+    let base = section.base;
     var i = 0;
     while (i < ir_count(body_ir.instructions)) {
         let status = match ir_instruction(body_ir.instructions,i) {
             IrInstruction.Constant(value) => mlir_constant(base + i,value),
-            IrInstruction.Not(value) => mlir_not(base + i,mlir_local(value,base)),
+            IrInstruction.Not(value) => mlir_not(base + i,mlir_local(value,section)),
             IrInstruction.Binary(pair) => mlir_binary(base + i,
-                IrBinary(pair.op,mlir_local(pair.left,base),mlir_local(pair.right,base)))
+                IrBinary(pair.op,mlir_local(pair.left,section),mlir_local(pair.right,section)))
         };
-        if (status) { return status; }
+        if (status) { fail("function emission failed"); }
         put(10);
         i = i + 1;
     }
-    let result = mlir_local(body_ir.result,base);
+    return mlir_local(body_ir.result,section);
+}
+
+fn mlir_initializer(tree: i64, root: ExprId, section: MlirSection, declaration: i64) -> i64 {
+    check_type(tree,root,0);
+    let value = mlir_instructions(lower_scalar(section.builder,tree,root),section);
+    return mlir_bind(section,declaration,value);
+}
+
+fn print_mlir_block(body_ir: IrBlock, section: MlirSection, condition: i64) -> i64 {
+    let result = mlir_instructions(body_ir,section);
+    let id = section.id;
     if (condition) {
         emit("  %test"); mlir_suffix(id); emit(" = arith.cmpi ne, ");
         mlir_value(result); emit(", %zero : i64"); put(10);
@@ -114,15 +158,13 @@ fn print_mlir_block(body_ir: IrBlock, base: i64, condition: i64, id: i64) -> i64
     emit("  func.return "); mlir_value(result); emit(" : i64"); return put(10);
 }
 
-type MlirSection { builder: IrBuilder, base: i64, id: i64 }
-
 fn mlir_expression(symbols: i64, tree: i64, section: MlirSection, condition: i64) -> i64 {
     let root = scalar_root(symbols,tree);
     if (!condition) { check_escape(symbols,tree,root,0); }
-    return print_mlir_block(lower_scalar(section.builder,tree,root),section.base,condition,section.id);
+    return print_mlir_block(lower_scalar(section.builder,tree,root),section,condition);
 }
 
-fn mlir_header(symbols: i64, slot: i64) -> i64 {
+fn mlir_header(symbols: i64, slot: i64, section: MlirSection) -> i64 {
     // Keep source functions clear of runner-generated _mlir_* wrappers.
     emit("func.func @nabla_"); source_slice(symbol_start(symbols,slot),symbol_end(symbols,slot));
     emit("(");
@@ -130,7 +172,9 @@ fn mlir_header(symbols: i64, slot: i64) -> i64 {
     while (i < symbol_kind(symbols,slot)) {
         let arg = slot + (i + 1) * size_of(SymbolEntry);
         if (i) { emit(", "); }
-        mlir_value(IrValue.Parameter(IrSpan(symbol_start(symbols,arg),symbol_end(symbols,arg))));
+        let span_arg = IrSpan(symbol_start(symbols,arg),symbol_end(symbols,arg));
+        mlir_bind(section,span_arg.start,IrValue.Parameter(span_arg));
+        mlir_value(IrValue.Parameter(span_arg));
         emit(": i64");
         i = i + 1;
     }
