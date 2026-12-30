@@ -113,9 +113,9 @@ expression-body diagnostic for unsupported block forms. Its help suggests
 the common `:=` fallback.
 
 **Lowering.** The normal [block parser](../../../compiler/statements.nbl)
-dispatches conditions and returns to the selected output. It rejects extra
-statements, missing arms, loops, mutable bindings, mutation and cleanup in this
-mode. [Scalar lowering](../../../compiler/ir_lower.nbl)
+dispatches conditions and returns to the selected output. For branches
+that continue, see [local updates and joins](#local-updates-and-joins).
+Loops and cleanup remain outside the subset. [Scalar lowering](../../../compiler/ir_lower.nbl)
 rejects calls, including storage intrinsics and effects in a skipped
 operand or an unreachable arm. Eager logical arithmetic would be wrong
 for `0 && put(65)`. The native evaluation skips the write.
@@ -137,8 +137,7 @@ value. No state crosses a join. This avoids retaining an executable graph
 or depending on the earlier temporary parser hooks. The raw frontend
 stages one conditional function until both arms succeed. The wrapper
 still buffers the entire unit. The [standard tests](../../../tests/ir/mlir.py)
-exercise late failures both ways, including a missing else followed by a
-second `if`.
+exercise late failures both ways and a second `if` after an omitted `else`.
 
 **Measured** on x86-64 Linux with Debian LLVM 19.1.7 and GCC 14.2.
 Both generations emitted identical functions. Generic readback matched
@@ -178,11 +177,12 @@ fn choose(x: i64, y: i64, flag: i64) -> i64 {
 }
 ```
 
-Each braced arm ends with exactly one return or one complete conditional.
+In a return tree each braced arm ends with a return or a complete conditional.
 The shared parser checks both subtrees even for constant conditions.
 Its block depth limit remains 256 below the function body. A bare return
-at the root, an unbraced `else if`, a missing return or a trailing statement
-is outside this optional subset. No branch rejoins its sibling.
+at the root, an unbraced `else if`, a missing return or a statement
+after a guaranteed exit is outside this optional subset. No branch in this
+example rejoins its sibling.
 
 The parser passes two counters by value. Each scalar expression reserves
 its instruction count for temporaries and their private helpers. It also
@@ -254,7 +254,7 @@ and returns in that scope and its descendants. The two declarations of
 `magnitude` reuse a spelling in disjoint scopes. A local can hide a runtime
 intrinsic such as `put`. Hiding a live source declaration, using a sibling's
 local or leaving a local unread fails. A straight-line function block needs
-at least one `let` before its return. No statements may follow a terminator.
+at least one statement before its return. No statements may follow a terminator.
 
 **Lifetime.** As in [statement capture](../mlir-control-flow/README.md#capture-and-preconditions),
 the key is the resolved declaration's byte offset in the expanded unit.
@@ -266,8 +266,8 @@ base offset. Adding that offset to an older definition would redirect the
 use or refer to a value that does not yet exist.
 
 The optional target uses the block parser's cleanup buffer for this stack.
-It rejects cleanup and requires every block to exit, so no native defer
-record is pushed or unwound. Each entry is smaller than the corresponding
+It rejects cleanup and bypasses native unwinding on fallthrough, so no
+native defer record is pushed or unwound. Each entry is smaller than its
 live symbol. Leaving an arm restores the stack mark while retaining the
 advanced counters. Both children inherit only dominating values. The
 function drops its parameters and checks unread locals before publishing
@@ -290,6 +290,61 @@ no general correctness proof, production trust or optimized-code guarantee.
 An independent next check could vary the nesting depth of declarations
 while keeping each leaf's formula fixed.
 
+## Local updates and joins
+
+Run the [two source functions](../../../tests/ir/joins.nbl) through the
+same optional entry point and the [CPU and readback checks](joins.py).
+
+```sh
+set -o pipefail
+./tools/emit-mlir tests/ir/joins.nbl | mlir-opt --mlir-print-op-generic
+python3 -B docs/research/scalar-mlir/joins.py
+```
+
+The existing parser checks each initializer and assignment. A `var` or
+parameter can be reassigned. A `let` or module constant cannot. A write
+alone does not count as a read. Lowering resolves both sides by declaration
+offset and finishes the right side before replacing the destination.
+An earlier alias retains its old value. In `update(8, 3, 1)`, `a` becomes
+5, then `b` becomes −2, and the result is 15. Using the old `a` in the
+second subtraction would produce 18.
+
+**Two lifetimes.** Lexical scope drops arm-local bindings at the closing
+brace. It leaves outer writes visible to the outgoing edge. Before the
+first arm, the printer saves the current values of parameters and live
+`var` declarations on a separate stack. After that arm it restores them
+in reverse order for the false path. The restore leaves read flags and
+fresh SSA numbers alone. An omitted `else` behaves like an empty block.
+Siblings and later scopes can reuse local spellings.
+
+Every continuing arm emits `cf.br` with the outer assignable values in
+declaration order, including unchanged values. The join binds fresh i64
+arguments in the same order. Immutable inputs already dominate the join.
+One returning arm leaves one predecessor. Two returning arms need no join.
+This follows the [branch experiment](../mlir-control-flow/README.md)
+without capturing an executable graph or depending on parser hooks.
+
+**Bounds.** Generic declarations are rejected before body processing, so
+the optional path can use the empty specialization queue for snapshots.
+It must be empty again before leaving the function. The 1 MiB buffer fits
+65,536 saved 16-byte operands across active first arms. Even 250 parameters
+at depth 256 fit. New mutable locals also consume this space. Wide joins
+can reach the existing 64 MiB staging bound. Either overflow fails with
+E002. The wrapper publishes nothing on failure. Revisit these storage
+choices before allowing specialization or cleanup. Calls, storage,
+effects and loops remain excluded.
+
+**Measured** on x86-64 Linux with Debian MLIR 19.1.7. Both generations
+matched the [independent reference](joins.mlir) in complete generic readback
+before optimization, including aliases, nested joins and an early return.
+Swapping the two equal-valued false-edge definitions of `update` or
+repeating one of them changes the readback while preserving the result. Stale inputs on
+either edge and a swapped unequal pair change full signed results.
+For each generation, 1,024 signed i64 results matched closed-form Python
+arithmetic, native execution and stock CPU execution. These checks cover
+finite cases. A further check could compare values on
+each executed edge after stock control-flow simplification.
+
 ## Transition plan
 
 * Keep the [scalar subset](../../../spec/scalar-ir.md), bounded builder,
@@ -303,7 +358,7 @@ while keeping each leaf's formula fixed.
 * Before public enablement, check the shared source lowering independently,
   exercise supported toolchains and limits, and decide symbol, entry and
   failure conventions.
-* Keep effects, joins, loops and buffers out. The [control-flow
+* Keep effects, loops and buffers out. The [control-flow
   experiments](../mlir-control-flow/README.md) supply trace tests and
   counterexamples for future work. They rely on restricted paths, parser
   hooks, counter bounds or fresh private allocations. Their assumptions

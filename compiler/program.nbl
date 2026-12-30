@@ -23,10 +23,10 @@ fn check_unused(symbols: i64, types: i64) -> i64 {
 
 fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     let symbols = state.symbols;
-    // Blocks already save and pop the cleanup stack at lexical boundaries.
-    // This target never registers or unwinds defers, so the same bounded
-    // storage can hold its live bindings without another runtime buffer.
-    let section = MlirSection(builder,0,0,state.tables.cleanup);
+    // No defer/unwind or generic declarations on this target. Reuse the
+    // cleanup stack for lexical bindings and the empty specialization queue
+    // for value snapshots. Both must be empty again between functions.
+    let section = MlirSection(builder,0,0,state.tables.cleanup,state.tables.instances);
     if (at(0) != 123) {
         let body_ir = lower_ir_body(state,builder);
         mlir_header(symbols,slot,section);
@@ -43,6 +43,7 @@ fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     block(symbols,state.tree,0,0,BlockOutput.Mlir(section));
     emit("}"); put(10);
     bytes_resize(section.bindings,0);
+    if (bytes_len(section.snapshots)) { fail("unbalanced MLIR snapshot"); }
     end_body(symbols);
     check_unused(symbols,state.tables.types);
     return stage(2);

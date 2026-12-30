@@ -1,0 +1,30 @@
+fn update(x: i64, y: i64, flag: i64) -> i64 {
+    var a = x;
+    var b = y;
+    let saved = a;
+    if (flag) {
+        a = a - b;
+        b = b - a;
+    } else {
+        a = x - y;
+        b = x - y;
+    }
+    return a - b + saved;
+}
+
+fn nested(x: i64, y: i64, flag: i64) -> i64 {
+    var put = x;
+    if (flag) {
+        var side = y;
+        if (x) { side = side - put; } else { put = side; }
+        put = put + side;
+    } else {
+        let side = put;
+        if (y) { return side - y; }
+        x = side + 1;
+        put = x - y;
+    }
+    let side = put;
+    if (y) { x = x + side; }
+    return x - put * 2;
+}

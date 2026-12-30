@@ -94,18 +94,20 @@ ordinary = subprocess.run([sys.executable, "tools/modules.py", "--check", ir, un
                           capture_output=True)
 assert ordinary.returncode == 1 and not ordinary.stdout and b"E120" in ordinary.stderr
 
-# Former negatives with immutable bindings are now valid, both at the
-# root and after descending through two successive else arms.
+# Former negatives now supported, including a single continuing arm,
+# parameter assignment and a second split after an omitted else.
 for body in [chain + chain + "let t = x; return t; } }",
-             "let y = x; if (y) { return x; } else { return 0; }"]:
+             "let y = x; if (y) { return x; } else { return 0; }",
+             branch + "return 0;", branch + branch + "else { return 0; }",
+             *(chain * depth + arm + " }" * depth for depth in (1, 2)
+               for arm in ("var t = x; return t;", "x = 2; return x;"))]:
     dep.write_text(valid + prefix + body + " }")
     output = emit()
     assert b"func.return %arg_x : i64" in output
     sys.stdout.buffer.write(output)
 
 # Even a malformed final arm must leave no *partial function* in raw output
-# and no bytes at all from the wrapper. Include a missing else followed by
-# another complete if, which could otherwise emit two entry terminators.
+# and no bytes at all from the wrapper.
 too_deep = chain * 257 + "return x;" + " }" * 257
 for body in [
     too_deep,
@@ -115,8 +117,7 @@ for body in [
     "if (0) { if (good()) { return x; } else { return 1; } } else { return 2; }",
     *(chain + chain + arm + " } }" for arm in [
         "", "return x", "return missing;", "return good();", "return 0 && put(65);",
-        "return load64(x,0);", "var t = x; return t;",
-        "x = 2; return x;", "while (x) { return 0; } return x;", "defer put(65); return x;",
+        "return load64(x,0);", "var t = x; t = good(); return t;", "while (x) { return 0; } return x;", "defer put(65); return x;",
     ]),
     "if (good()) { return x; } else { return 0; }",
     "if (0 && put(65)) { return x; } else { return 0; }",
@@ -124,12 +125,12 @@ for body in [
     "if (x) { defer put(65); return x; } else { return 0; }",
     "while (x) { return x; } return 0;",
     "if (x) {} else { return 0; }",
-    branch, branch + "return 0;", branch + branch + "else { return 0; }",
+    branch,
     branch + "else { return 0; } return 1;",
     *(branch + "else { " + arm + " }" for arm in [
         "", "return good();", "return 1 || put(65);", "return bytes_new(8);",
         "return missing;", "return x", "return 1; return x;", "put(65); return 1;",
-        "x = 2; return x;", "var t = x; return t;",
+        "x = 0 && good(); return x;", "var t = x; t = t + put(65); return t;",
         "return " + "!" * 257 + "x;",
     ]),
 ]:
@@ -140,3 +141,34 @@ for body in [
         assert b"block nesting limit" in failed.stderr
     raw = subprocess.run([frontend], input=dep.read_bytes(), capture_output=True)
     assert raw.returncode == 1 and raw.stdout.endswith(b"}\n") and b"@nabla_bad" not in raw.stdout, body
+
+# Both sides of a join carry only outer assignable declarations. Check
+# sequential writes, preserved aliases, and a single-predecessor join.
+dep.write_bytes(Path("tests/ir/joins.nbl").read_bytes())
+output = emit()
+assert output.count(b"cf.br") == 9 and output.count(b"\n^join") == 5
+assert b"arith.subi %arg_y, %v0 : i64" in output
+assert b"cf.br ^join3(%arg_x, %arg_y, %arg_flag, %v0, %v1 :" in output
+assert b"cf.br ^join3(%arg_x, %arg_y, %arg_flag, %v2, %v3 :" in output
+assert b"arith.subi %v7, %v8 : i64\n  %v10 = arith.addi %v9, %arg_x : i64" in output
+sys.stdout.buffer.write(output)
+ordinary = subprocess.run([sys.executable, "tools/modules.py", "--check", ir, unit],
+                          capture_output=True)
+assert ordinary.returncode == 1 and not ordinary.stdout and b"E120" in ordinary.stderr
+
+# No assignable inputs, empty arms, a zero-instruction assignment,
+# and a comment between an intrinsic-hiding destination and '='.
+dep.write_text("""
+fn empty() -> i64 { if (0) {} else {} return 0; }
+fn swap(x: i64, y: i64) -> i64 {
+    var put = x;
+    if (y) { let copy = put; put // old value saved
+        = y; y = copy; }
+    return put - y;
+}
+""")
+output = emit()
+assert output.count(b"cf.br ^join\n") == 2 and b"^join:\n" in output
+assert b"cf.br ^join1(%arg_x, %arg_x, %arg_y :" in output
+assert b"cf.br ^join1(%arg_x, %arg_y, %arg_x :" in output
+sys.stdout.buffer.write(output)
