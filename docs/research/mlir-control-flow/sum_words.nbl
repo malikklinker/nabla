@@ -1,0 +1,14 @@
+fn sum_words(a: i64, b: i64, c: i64, d: i64, n: i64) -> i64 {
+    let h = bytes_new(32);
+    store64(h, 0, a);
+    store64(h, 8, b);
+    store64(h, 16, c);
+    store64(h, 24, d);
+    var i = n * (n < 5);
+    var total = 0;
+    while (i > 0) {
+        total = total + load64(h, (i - 1) * 8);
+        i = i - 1;
+    }
+    return total;
+}
