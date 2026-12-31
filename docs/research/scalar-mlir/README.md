@@ -91,7 +91,10 @@ initializers, assignments, conditions and returns. For example,
 
 ```nabla
 fn diff(a: i64, b: i64) -> i64 := a - b;
-fn shift(x: i64) -> i64 := diff(x, 1);
+fn shift(x: i64) -> i64 {
+    let next = diff(x, 1);
+    return next;
+}
 fn walk(x: i64, n: i64) -> i64 {
     while (n > 0) { x = diff(x, shift(n)); n = shift(n); }
     return x;
@@ -101,13 +104,23 @@ fn walk(x: i64, n: i64) -> i64 {
 **Eligibility.** The loader flattens dependencies first into one scope.
 The existing resolver and signature checks select the declaration, enforce
 arity (0 through 250) and check argument types. Only the MLIR path marks
-a monomorphic signature's unused body field after successfully lowering
-a `:=` definition with no hosted arena effect. The unit already excludes
-generics and nominal types. Eligible bodies contain only pure, total i64
-operations and calls to previously checked bodies. Declaration order
-therefore rules out cycles, including self-calls while the signature is
-visible but still unmarked. No block earns the mark. In the example,
-`walk` can call `shift`, but a later function cannot call `walk`.
+a completed monomorphic i64 signature with no hosted arena effect. Both
+`:=` and a subset of the existing block forms qualify. The scalar lowerer
+checks each expression, including skipped operands. Calls can only refer
+to earlier marked declarations. The current signature stays unmarked
+throughout its body, so a recursive call fails even under `0 &&`.
+
+The [block parser](../../../compiler/statements.nbl) tracks whether every
+statement is a `let`, a return or a braced conditional. Both arms count,
+including constant-false and early-return arms. A nested block may fall
+through to a later return. The existing exit check must cover every path
+through the whole function. A bare root return remains outside the subset.
+The [declaration gate](../../../compiler/program.nbl) marks the signature
+only after scope checks, snapshot balance, unused-local checks and staged
+output succeed. No loop, `var` or assignment qualifies, even a write to a
+parameter. In the example, `walk` can call `shift`, but a later function
+cannot call `walk`. A syntactic return after a loop cannot establish that
+control will reach it.
 
 **Evaluation.** The [lowerer](../../../compiler/ir_lower.nbl) visits each
 argument once from left to right before defining the call result. A
@@ -140,6 +153,22 @@ but changed −17 to −7 and 3. Swapping two distinct equal-valued operands
 at `test3(2, 5)` also verified and preserved −17. Raw readback detected
 all three. These finite comparisons give no general equivalence, stack
 or cost bound, or post-optimization mapping of call sites.
+
+**Block callees.** Run `python3 -B docs/research/scalar-mlir/block_calls.py`.
+The [check](block_calls.py) imports a chain mixing both body forms, reuses
+a local spelling in sibling scopes and after a join, and calls a nested
+conditional from a logical RHS. On Debian MLIR 19.1.7, both generations
+matched the expected raw generic module and 192 signed results each
+against Python, native execution and stock CPU execution before and after
+canonicalization and CSE. Instrumenting the emitted helper entry separately
+matched 64 gate traces per generation, including skipped invocations.
+
+Redirecting `diff` to `Diff` or reversing its arguments changed `pick(2,1)`
+from 2 to 4 or 0. The edits preserved results at `(2,0)` and `(2,2)`,
+respectively. Swapping two equal subtraction results in `equal` preserved
+zero. All three edits verified and differed in raw readback. This checks
+specific call and control-flow edges, without inferring general purity,
+termination or resource bounds.
 
 ## Short-circuit calls
 

@@ -70,9 +70,12 @@ and [checked calls](../docs/research/scalar-mlir/README.md#checked-scalar-calls)
 Blocks can contain initialized `let` and `var` bindings, assignments to
 `var` or by-value parameters, braced `if` with optional braced `else`,
 braced `while` and returns. Pure i64 expressions may call earlier checked
-`:=` functions, including imports. Block callees and all calls within
-the right operand of `&&` or `||` remain unsupported. Each assignment
-reads the values before its update.
+monomorphic functions, including imports. A callee must have no hosted
+arena effect and use either `:=` or a block containing only `let`, braced
+conditionals and returns. All paths through that block must return.
+A loop, `var` or assignment anywhere in the body excludes the callee.
+Calls on the right of `&&` or `||` execute only on the selected edge.
+Each assignment reads the values before its update.
 A loop tests the current values before each iteration and starts a fresh
 body scope on each true test. Normal lexical scope and unread-local checks
 apply. The checker requires a return even if a loop runs zero times.

@@ -121,3 +121,61 @@ assert b"cf.br ^join2(%v1, %v2, %v8 :" in output and b"cf.br ^join2(%v1, %v2, %v
 assert b"cf.br ^loop1(%v10, %v14, %v12 :" in output
 assert b"func.call @nabla_mix(%v3, %v2) : (i64, i64) -> i64\n  func.return %v15 :" in output
 sys.stdout.buffer.write(output)
+
+# A valid standalone block need not be callable. Even a dead arm, a
+# parameter write, or an unmodified var disqualifies the whole declaration.
+for body in [
+    "var t=x; return t;",
+    "x=x; return x;",
+    "if (0) { if (x) { x=1; return x; } } return x;",
+    "if (1) { return x; } else { var t=x; return t; }",
+    "if (x) {} else { if (0) { while (0) {} } } return x;",
+]:
+    source = prefix + "fn guarded(x:i64)->i64 {" + body + "}\n"
+    published = subprocess.check_output([frontend], input=source.encode())
+    dep.write_text(source + "fn bad()->i64 := 1 || guarded(0);")
+    raw = subprocess.run([frontend], input=dep.read_bytes(), capture_output=True)
+    assert raw.returncode == 1 and raw.stdout == published, body
+    failed = subprocess.run(command, capture_output=True)
+    assert failed.returncode == 1 and not failed.stdout and b"E120" in failed.stderr, body
+
+# Do not mark the declaration while checking the other arm, or publish it
+# before the final read, return and resource checks have succeeded.
+published = subprocess.check_output([frontend], input=prefix.encode())
+for arm, code in [
+    ("return 0 && helper(x);", b"E120"),
+    ("return 1 || put(x);", b"E120"),
+    ("let t=x; return x;", b"E062"),
+    ("", b"E061"),
+    ("return " + "!" * 257 + "x;", b"E001"),
+]:
+    dep.write_text(prefix + "fn helper(x:i64)->i64 { if (1) { return zero(); } else { "
+                   + arm + " } } fn bad()->i64 := helper(0);")
+    raw = subprocess.run([frontend], input=dep.read_bytes(), capture_output=True)
+    assert raw.returncode == 1 and raw.stdout == published, arm
+    failed = subprocess.run(command, capture_output=True)
+    assert failed.returncode == 1 and not failed.stdout and code in failed.stderr, arm
+
+dep.write_text("// @nabla-arena-v1\nfn arena_alloc(x:i64)->i64 { let t=x; return t; }"
+               "fn bad()->i64:=arena_alloc(1);")
+failed = subprocess.run(command, capture_output=True)
+assert failed.returncode == 1 and not failed.stdout and b"E120" in failed.stderr
+
+# Resolve imported helpers through both body forms. Even a constant left
+# operand keeps the nested block call and its arguments on the RHS edge.
+dep.write_text(prefix + """fn pick(x:i64)->i64 {
+    if (x) { let t = diff(x,1); return t; }
+    let t = zero(); return t;
+}
+fn wrap(y:i64)->i64 { let t = pick(y); return t; }
+""")
+unit.write_text("use helpers; fn main()->i64 := 0 && wrap(zero());")
+output = subprocess.check_output(command)
+main = output.split(b"func.func @nabla_main()")[1]
+assert main.index(b"\n^rhs") < main.index(b"call @nabla_zero") < main.index(b"call @nabla_wrap") < main.index(b"\n^logic")
+assert output.count(b"func.call @nabla_pick(") == 1
+sys.stdout.buffer.write(output)
+for expr in ("0 && pick()", "comptime(wrap(0))"):
+    unit.write_text(f"use helpers; fn main()->i64 := {expr};")
+    failed = subprocess.run(command, capture_output=True)
+    assert failed.returncode == 1 and not failed.stdout, expr

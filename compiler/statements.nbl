@@ -5,7 +5,9 @@ use mlir_print;
 // Both targets use the same block parser. Only the MLIR target restricts
 // statements to pure scalar bindings, assignments, if, while and returns.
 enum BlockOutput { Native, Mlir(MlirSection) }
-type BlockResult { exits: i64, next: BlockOutput }
+// A nested block may fall through. Track its statement subset separately
+// from exits, including both arms even when only one reaches the join.
+type BlockResult { exits: i64, next: BlockOutput, mlir_candidate: i64 }
 
 fn is_mlir(output: BlockOutput) -> i64 {
     return match output { BlockOutput.Native => 0, BlockOutput.Mlir(section) => 1 };
@@ -162,6 +164,7 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
     if (!mlir) { emit("{"); put(10); }
     let beginning = cursor();
     var exits_all = 0;
+    var candidate = mlir;
     var next = output;
     while (at(0) != 125) {
         let conditional = starts("if") && !word(at(2));
@@ -204,6 +207,7 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
                 if (!mlir) { emit(")"); }
                 let branch = bytes_len(log);
                 let first = block(symbols,tree,result,depth + 1,next_expression(test));
+                if (loop || !first.mlir_candidate) { candidate = 0; }
                 let yes = first.exits;
                 // Restore the false edge's values, but keep the fresh names
                 // allocated through the test and the entire first block.
@@ -223,6 +227,7 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
                         advance(4);
                         if (!mlir) { emit("else "); }
                         let second = block(symbols,tree,result,depth + 1,next);
+                        if (!second.mlir_candidate) { candidate = 0; }
                         no = second.exits;
                         next = second.next;
                         if (no) { bytes_resize(log,split); }
@@ -242,6 +247,9 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
                     if (yes && no) { exits_all = 1; }
                 }
             } else {
+                // Only let and return qualify. This also excludes writes
+                // to parameters, which need no preceding var declaration.
+                if (candidate && !let_statement() && !return_statement()) { candidate = 0; }
                 if (simple_statement(symbols,tree,result,next)) { exits_all = 1; }
                 if (mlir) { next = next_expression(next); }
                 require(59);
@@ -256,5 +264,5 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
     check_reads(symbols,scope);
     bytes_resize(symbols,scope);
     if (!mlir) { emit("}"); put(10); }
-    return BlockResult(exits_all,next);
+    return BlockResult(exits_all,next,candidate);
 }
