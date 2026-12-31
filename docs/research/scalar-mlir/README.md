@@ -84,6 +84,66 @@ Equivalent rewrites such as removing an unused zero can fail. This gives
 no general source provenance, authority to retain or mutate an `IrBlock`,
 proof of optimization equivalence or production trust.
 
+## Checked scalar calls
+
+`tools/emit-mlir` also accepts direct calls in expressions, including
+initializers, assignments, conditions and returns. For example,
+
+```nabla
+fn diff(a: i64, b: i64) -> i64 := a - b;
+fn shift(x: i64) -> i64 := diff(x, 1);
+fn walk(x: i64, n: i64) -> i64 {
+    while (n > 0) { x = diff(x, shift(n)); n = shift(n); }
+    return x;
+}
+```
+
+**Eligibility.** The loader flattens dependencies first into one scope.
+The existing resolver and signature checks select the declaration, enforce
+arity (0 through 250) and check argument types. Only the MLIR path marks
+a monomorphic signature's unused body field after successfully lowering
+a `:=` definition with no hosted arena effect. The unit already excludes
+generics and nominal types. Eligible bodies contain only pure, total i64
+operations and calls to previously checked bodies. Declaration order
+therefore rules out cycles, including self-calls while the signature is
+visible but still unmarked. No block earns the mark. In the example,
+`walk` can call `shift`, but a later function cannot call `walk`.
+
+**Evaluation.** The [lowerer](../../../compiler/ir_lower.nbl) visits each
+argument once from left to right before defining the call result. Calls
+are disabled throughout the right subtree of `&&` and `||`, even for
+`1 && shift(2)`. The existing eager lowering would execute a skipped
+call in `0 && shift(2)`. Even a finite sequence of functions calling the
+previous function twice can make that extra work exponential. Logical
+left operands can call checked functions. Constant evaluation and
+ordinary `emit-ir` still reject calls.
+
+**Storage.** The MLIR-only record carries the resolved declaration start
+and a slice of ordered operands in the same [builder](../../../compiler/ir_block.nbl).
+The front reserves one 40-byte instruction slot per 64-byte expression
+node. At the end, each call reserves 16 bytes per argument before visiting
+nested arguments. Each argument root has only one parent, so these two
+areas fit the existing 1 MiB buffer even at the tree limit. The printer
+reads operands before reset and uses the same parameter and temporary
+mapping as arithmetic. It emits `func.call @nabla_NAME` with one i64
+result. No graph, additional runtime buffer or external declaration is
+needed. The usual wrapper publishes only complete successful units.
+
+**Checks.** Run `./nabla test` for the [boundary checks](../../../tests/ir/calls.py)
+and `python3 -B docs/research/scalar-mlir/calls.py` for stock verification
+and execution. The [generator](calls.py) builds imported functions, nested
+calls and positional references for arities 0, 1, 2, 3, 5, 17 and 250.
+With Debian MLIR 19.1.7 and GCC 14.2 on x86-64, both generations matched
+complete raw generic readback and 320 signed results each against Python,
+native execution and the stock CPU runner before and after canonicalization
+and CSE. Wrong-target and reversed-operand edits at `test2(2, 5)` verified
+but changed −17 to −7 and 3. Swapping two distinct equal-valued operands
+at `test3(2, 5)` also verified and preserved −17. Raw readback detected
+all three. These finite comparisons give no general equivalence, stack
+or cost bound, or post-optimization mapping of call sites. A separate
+next check could test explicit short-circuit branches with a skipped
+call and a taken call before extending eligibility.
+
 ## Can the statement parser emit two returning arms directly?
 
 Run the [source examples](../../../tests/ir/returns.nbl) and the separate
@@ -116,9 +176,10 @@ the common `:=` fallback.
 dispatches conditions and returns to the selected output. For branches
 that continue, see [local updates and joins](#local-updates-and-joins).
 For loops see [pure while loops](#pure-while-loops). Cleanup remains excluded. [Scalar lowering](../../../compiler/ir_lower.nbl)
-rejects calls, including storage intrinsics and effects in a skipped
-operand or an unreachable arm. Eager logical arithmetic would be wrong
-for `0 && put(65)`. The native evaluation skips the write.
+allows only [checked calls](#checked-scalar-calls). It rejects storage
+intrinsics and effects even in skipped operands and unreachable arms.
+Eager logical arithmetic would be wrong for `0 && put(65)`. The native
+evaluation skips the write.
 
 Resolution and type checking happen on the original tree. A resolved
 variable in these four examples denotes a parameter. Constants

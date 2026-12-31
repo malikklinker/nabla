@@ -26,6 +26,9 @@ const ExprArm = 12;
 const ExprTry = 13;
 const ExprCallback = 14;
 const ExprFolded = 15;
+// Only in the optional frontend. Payload is the resolved declaration
+// start, extra is its arity. Child/sibling links retain source order.
+const ExprMlirCall = 16;
 
 fn node(tree: i64, tag: i64, start: i64, end: i64) -> ExprId {
     let id = bytes_len(tree);

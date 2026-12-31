@@ -5,7 +5,7 @@ use ir_lower;
 
 // The caller owns the builder and consumes the block synchronously. Ending
 // the body releases signature scratch, leaving the parameters and source live.
-fn lower_ir_body(state: CompilerState, builder: IrBuilder) -> IrBlock {
+fn lower_ir_body(state: CompilerState, builder: IrBuilder, calls: i64) -> IrBlock {
     let symbols = state.symbols;
     let tree = state.tree;
     if (!starts(":=")) { fail("scalar IR requires an expression body"); }
@@ -13,7 +13,7 @@ fn lower_ir_body(state: CompilerState, builder: IrBuilder) -> IrBlock {
     begin_body(symbols,0);
     let root = scalar_root(symbols,tree);
     require(59);
-    let body_ir = lower_scalar(builder,tree,root);
+    let body_ir = lower_expression(builder,tree,root,calls);
     end_body(symbols);
     return body_ir;
 }
