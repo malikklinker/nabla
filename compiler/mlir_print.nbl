@@ -152,21 +152,37 @@ fn mlir_snapshot(section: MlirSection, restore: i64) -> i64 {
     return 0;
 }
 
+// A block argument occupies one function-wide number per live mutable
+// declaration. The same mapping can be recovered after a loop body has
+// popped its locals, without saving a second copy of the environment.
+fn mlir_rebind(section: MlirSection) -> i64 {
+    let stack = section.bindings;
+    var slot = 0;
+    var index = section.base;
+    while (slot < bytes_len(stack)) {
+        if (load64(stack,slot + offset_of(MlirBinding,mutable))) {
+            mlir_store(stack,slot + offset_of(MlirBinding,value),IrValue.Temporary(index));
+            index = index + 1;
+        }
+        slot = slot + size_of(MlirBinding);
+    }
+    return 0;
+}
+
 // Use one declaration order for both outgoing edges and incoming
 // arguments, even if two positions happen to carry the same value.
-fn mlir_transfer(section: MlirSection, id: i64, receive: i64) -> i64 {
+fn mlir_transfer(section: MlirSection, id: i64, receive: i64, loop: i64) -> i64 {
     let stack = section.bindings;
     if (!receive) { emit("  cf.br "); }
-    emit("^join"); mlir_suffix(id);
+    if (loop) { emit("^loop"); } else { emit("^join"); }
+    mlir_suffix(id);
+    if (receive) { mlir_rebind(section); }
     var count = 0;
     var slot = 0;
     while (slot < bytes_len(stack)) {
         if (load64(stack,slot + offset_of(MlirBinding,mutable))) {
             if (count) { emit(", "); } else { emit("("); }
             let address = slot + offset_of(MlirBinding,value);
-            if (receive) {
-                mlir_store(stack,address,IrValue.Temporary(section.base + count));
-            }
             mlir_value(mlir_read(stack,address));
             if (receive) { emit(": i64"); }
             count = count + 1;
@@ -186,17 +202,19 @@ fn mlir_transfer(section: MlirSection, id: i64, receive: i64) -> i64 {
     return count;
 }
 
-fn mlir_else(section: MlirSection, exits: i64) -> i64 {
-    if (!exits) { mlir_transfer(section,section.id,0); }
-    mlir_snapshot(section,1);
+// Use the pre-test section here. Only a continuing body branches back.
+// The final false test dominates the loop exit, even on zero trips.
+fn mlir_else(section: MlirSection, exits: i64, loop: i64) -> i64 {
+    if (!exits) { mlir_transfer(section,section.id,0,loop); }
+    if (loop) { mlir_rebind(section); } else { mlir_snapshot(section,1); }
     emit("^no"); mlir_suffix(section.id); emit(":"); put(10);
     return section.id;
 }
 
 fn mlir_join(section: MlirSection, id: i64, yes: i64, no: i64) -> MlirSection {
     if (yes && no) { return section; }
-    if (!no) { mlir_transfer(section,id,0); }
-    let count = mlir_transfer(section,id,1);
+    if (!no) { mlir_transfer(section,id,0,0); }
+    let count = mlir_transfer(section,id,1,0);
     return MlirSection(section.builder,section.base + count,section.id,section.bindings,section.snapshots);
 }
 
@@ -233,7 +251,6 @@ fn print_mlir_block(body_ir: IrBlock, section: MlirSection, condition: i64) -> i
     let result = mlir_instructions(body_ir,section);
     let id = section.id;
     if (condition) {
-        mlir_snapshot(section,0);
         emit("  %test"); mlir_suffix(id); emit(" = arith.cmpi ne, ");
         mlir_value(result); emit(", %zero : i64"); put(10);
         emit("  cf.cond_br %test"); mlir_suffix(id);
@@ -247,6 +264,20 @@ fn mlir_expression(symbols: i64, tree: i64, section: MlirSection, condition: i64
     let root = scalar_root(symbols,tree);
     if (!condition) { check_escape(symbols,tree,root,0); }
     return print_mlir_block(lower_scalar(section.builder,tree,root),section,condition);
+}
+
+// Reserve the header arguments before lowering a loop predicate. For an
+// if, check the predicate before allocating the snapshot for its first arm.
+fn mlir_test(symbols: i64, tree: i64, section: MlirSection, loop: i64) -> MlirSection {
+    var test = section;
+    if (loop) {
+        mlir_transfer(section,section.id,0,1);
+        let count = mlir_transfer(section,section.id,1,1);
+        test = MlirSection(section.builder,section.base + count,section.id,section.bindings,section.snapshots);
+    }
+    if (mlir_expression(symbols,tree,test,1)) { fail("function emission failed"); }
+    if (!loop) { mlir_snapshot(section,0); }
+    return test;
 }
 
 fn mlir_header(symbols: i64, slot: i64, section: MlirSection) -> i64 {

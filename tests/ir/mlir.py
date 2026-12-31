@@ -98,6 +98,7 @@ assert ordinary.returncode == 1 and not ordinary.stdout and b"E120" in ordinary.
 # parameter assignment and a second split after an omitted else.
 for body in [chain + chain + "let t = x; return t; } }",
              "let y = x; if (y) { return x; } else { return 0; }",
+             chain + chain + "while (x) { return 0; } return x; } }",
              branch + "return 0;", branch + branch + "else { return 0; }",
              *(chain * depth + arm + " }" * depth for depth in (1, 2)
                for arm in ("var t = x; return t;", "x = 2; return x;"))]:
@@ -105,6 +106,11 @@ for body in [chain + chain + "let t = x; return t; } }",
     output = emit()
     assert b"func.return %arg_x : i64" in output
     sys.stdout.buffer.write(output)
+
+dep.write_text(prefix + "while (x) { return x; } return 0; }")
+output = emit()
+assert output.count(b"cf.br ^loop") == 1 and b"^yes:\n  func.return %v0 : i64" in output
+sys.stdout.buffer.write(output)
 
 # Even a malformed final arm must leave no *partial function* in raw output
 # and no bytes at all from the wrapper.
@@ -117,13 +123,13 @@ for body in [
     "if (0) { if (good()) { return x; } else { return 1; } } else { return 2; }",
     *(chain + chain + arm + " } }" for arm in [
         "", "return x", "return missing;", "return good();", "return 0 && put(65);",
-        "return load64(x,0);", "var t = x; t = good(); return t;", "while (x) { return 0; } return x;", "defer put(65); return x;",
+        "return load64(x,0);", "var t = x; t = good(); return t;", "while (x) { return good(); } return x;", "defer put(65); return x;",
     ]),
     "if (good()) { return x; } else { return 0; }",
     "if (0 && put(65)) { return x; } else { return 0; }",
     "if (x) { return load64(x,0); } else { return 0; }",
     "if (x) { defer put(65); return x; } else { return 0; }",
-    "while (x) { return x; } return 0;",
+    "while (x) { return x; } return good();",
     "if (x) {} else { return 0; }",
     branch,
     branch + "else { return 0; } return 1;",

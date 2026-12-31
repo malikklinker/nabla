@@ -17,6 +17,7 @@ source tests/ir/diamond/check.sh
         mv "$tmp/program" "$compiler.mlir"
         python3 tests/ir/mlir.py "$compiler.ir" "$compiler.mlir" "$tmp" > "$compiler.mlir.out"
         python3 tests/ir/lets.py "$compiler.ir" "$compiler.mlir" "$tmp" "$compiler" >> "$compiler.mlir.out"
+        python3 tests/ir/loops.py "$compiler.ir" "$compiler.mlir" "$tmp" "$compiler" >> "$compiler.mlir.out"
         python3 tests/ir/check.py "$compiler.ir" "$tmp" "$compiler.probe"
         translate "$compiler" "$tmp/ir-native.nbl"
         "$tmp/program" </dev/null > "$tmp/ir.actual"

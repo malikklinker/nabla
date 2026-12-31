@@ -115,7 +115,7 @@ the common `:=` fallback.
 **Lowering.** The normal [block parser](../../../compiler/statements.nbl)
 dispatches conditions and returns to the selected output. For branches
 that continue, see [local updates and joins](#local-updates-and-joins).
-Loops and cleanup remain outside the subset. [Scalar lowering](../../../compiler/ir_lower.nbl)
+For loops see [pure while loops](#pure-while-loops). Cleanup remains excluded. [Scalar lowering](../../../compiler/ir_lower.nbl)
 rejects calls, including storage intrinsics and effects in a skipped
 operand or an unreachable arm. Eager logical arithmetic would be wrong
 for `0 && put(65)`. The native evaluation skips the write.
@@ -332,7 +332,7 @@ at depth 256 fit. New mutable locals also consume this space. Wide joins
 can reach the existing 64 MiB staging bound. Either overflow fails with
 E002. The wrapper publishes nothing on failure. Revisit these storage
 choices before allowing specialization or cleanup. Calls, storage,
-effects and loops remain excluded.
+effects and cleanup remain excluded.
 
 **Measured** on x86-64 Linux with Debian MLIR 19.1.7. Both generations
 matched the [independent reference](joins.mlir) in complete generic readback
@@ -344,6 +344,71 @@ For each generation, 1,024 signed i64 results matched closed-form Python
 arithmetic, native execution and stock CPU execution. These checks cover
 finite cases. A further check could compare values on
 each executed edge after stock control-flow simplification.
+
+## Pure while loops
+
+From the repository root with the optional tools above, run
+
+```sh
+set -o pipefail
+./tools/emit-mlir tests/ir/loops.nbl | mlir-opt --mlir-print-op-generic
+timeout 300 python3 -B docs/research/scalar-mlir/loops.py
+```
+
+**Contract.** The shared parser accepts braced `while` in the optional
+subset, including nested loops, conditional updates and early returns.
+Conditions, initializers, assignments and returns use the same pure, total
+i64 expressions. The parser checks even a zero-trip body. For example,
+`while (0) { x = put(x); }` fails. A loop can run zero times even if
+its body returns on every path, so it cannot discharge the enclosing
+function's return check. There is no trip bound or termination check.
+
+**Lowering.** As in the [nested loop experiment](../mlir-control-flow/README.md#can-readback-separate-the-visits-of-two-nested-loops),
+the initial edge and every continuing back-edge pass values in parallel.
+Here each lexically live parameter and `var` gets one header argument in
+declaration order, even when unchanged. Immutable aliases keep their
+dominating definitions. The header tests the current i64 expression
+against zero. The body evaluates assignments in order. For example, in
+[scan](../mlir-control-flow/scan.nbl), with inputs (1, 1), adding the
+old accumulator to the total would return 1 instead of 2. A return
+ends its path without a back-edge.
+
+The parser drops body locals before sending the back-edge. It then
+recovers the header arguments by numbering the same mutable prefix from
+the saved header base. Those values dominate the false successor,
+including on the first test. Later instructions and labels continue
+from the counters after the entire body. A nested loop can carry an
+outer iteration's locals without extending their scope.
+
+**Storage.** This reuses the existing binding stack and adds no loop
+snapshots. Cleanup and specialization remain excluded. The
+[standard checks](../../../tests/ir/loops.py) enter a loop at depth 256
+with all 65,536 conditional snapshot slots occupied. One additional
+saved operand fails with E002. An invalid predicate still fails before
+that allocation. Wide transfers can still reach the 64 MiB function
+staging limit. The wrapper publishes no bytes after a late failure.
+
+**Measured** on x86-64 Linux with Debian MLIR 19.1.7. Both generations
+matched the [independent generic readback reference](loops.mlir) for
+`walk`. The [harness](loops.py) compared 120 sequences of header values
+and returns against Python by inserting observers into a copy, including
+the final false test. Uninstrumented stock CPU execution, native execution
+and Python agreed on 696 signed results per generation across `walk` and
+six generated nested functions, including zero and one trip, wraparound,
+early return and distinct counter strides.
+
+Nine edited modules still verified but differed in generic readback.
+At (2, 0, 1), replacing the initial sum with the original x, swapping
+the two updated values on the back-edge or swapping them at exit
+preserved the entire observed sequence. Allowing a zero counter added a
+visit without changing the return. Stale counter and predicate edits
+were verified only because they can diverge. Using a body definition
+at exit failed dominance verification.
+
+These are finite checks on trusted sources and one host toolchain.
+Only `walk` has an independent full CFG comparison. No equivalence proof,
+optimized correspondence, retained IR or production ABI follows. A next
+check could map the same header observations after stock simplification.
 
 ## Transition plan
 
@@ -358,7 +423,7 @@ each executed edge after stock control-flow simplification.
 * Before public enablement, check the shared source lowering independently,
   exercise supported toolchains and limits, and decide symbol, entry and
   failure conventions.
-* Keep effects, loops and buffers out. The [control-flow
+* Keep effects and buffers out. The [control-flow
   experiments](../mlir-control-flow/README.md) supply trace tests and
   counterexamples for future work. They rely on restricted paths, parser
   hooks, counter bounds or fresh private allocations. Their assumptions
