@@ -39,6 +39,31 @@ assert b"func.return %v16382 : i64" in output
 assert output.endswith(b"%v0 = func.call @nabla_zero() : () -> i64\n  func.return %v0 : i64\n}\n")
 sys.stdout.buffer.write(output)
 
+# Former negatives now need a real branch, even for a constant left.
+for body in ("mix(1, 0 && (1 + !zero()))", "1 || (zero() && 1)", "1 && zero()"):
+    dep.write_text(prefix + f"fn lazy() -> i64 := {body};")
+    output = subprocess.check_output(command)
+    lazy = output.split(b"@nabla_lazy()")[1]
+    assert lazy.count(b"cf.cond_br") == lazy.count(b"\n^logic") == 1
+    assert lazy.index(b"\n^rhs") < lazy.index(b"func.call @nabla_zero") < lazy.index(b"\n^logic")
+    if " || " in body:
+        assert b"arith.andi" in lazy
+    sys.stdout.buffer.write(output)
+
+# Fill the tree with calls whose leaf arguments are guards.
+full = "zero() && zero()"
+for _ in range(12):
+    full = f"diff({full},{full})"
+dep.write_text(prefix + f"fn full() -> i64 := {full};")
+output = subprocess.check_output(command)
+assert output.count(b"cf.cond_br") == 4096 and b"func.return %v16382 : i64" in output
+sys.stdout.buffer.write(output)
+
+# The eligibility scan must not diagnose a later deep operand ahead of put.
+dep.write_text(prefix + "fn bad() -> i64 := put(0) && " + "1+" * 260 + "1;")
+failed = subprocess.run(command, capture_output=True)
+assert failed.returncode == 1 and not failed.stdout and b"E120" in failed.stderr
+
 # The frontend may stream the complete prefix. The wrapper publishes none.
 published = subprocess.check_output([frontend], input=prefix.encode())
 for tail in [
@@ -48,9 +73,11 @@ for tail in [
     "fn bad() -> i64 := zero(1);",
     "fn bad() -> i64 := mix(zero(), put(1));",
     "fn bad() -> i64 := mix(1, load64(0, 0));",
-    "fn bad() -> i64 := mix(1, 0 && (1 + !zero()));",
-    "fn bad() -> i64 := 1 || (zero() && 1);",
-    "fn bad() -> i64 := 1 && zero();",
+    "fn bad() -> i64 := mix(1, 0 && (1 + !put(65)));",
+    "fn bad() -> i64 := 1 || (zero() && bad());",
+    "fn bad() -> i64 := 1 && zero(1);",
+    "fn bad() -> i64 := (1 && zero()) || load64(0,0);",
+    "fn bad() -> i64 { var x = 1 && zero(); if (x || zero()) { x = x && zero(); } return x || put(1); }",
     "fn bad() -> i64 := comptime(zero());",
     "fn bad() -> i64 { if (zero()) { return zero(); } else { return bad(); } }",
     "fn bad() -> i64 { defer zero(); return zero(); }",

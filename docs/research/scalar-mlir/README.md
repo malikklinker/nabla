@@ -23,8 +23,8 @@ staging limit on a whole unit.
 [Program dispatch](../../../compiler/program.nbl) uses the same declaration
 gate, signature reader and [expression-body lowering](../../../compiler/ir.nbl)
 as `emit-ir`. The [printer](../../../compiler/mlir_print.nbl) consumes the
-live block before the next reset. It emits stock `func` and `arith` operations
-for expression bodies in an implicit module, including parameter returns.
+live block before the next reset. It emits stock `func`, `arith` and,
+where needed, `cf` operations in an implicit module.
 The internal `nabla_` prefix separates source functions such as `f` and
 `_mlir_f` from runner-generated symbols. No executable entry convention is implied.
 The native compiler builds this code but selects only C emission.
@@ -110,13 +110,12 @@ visible but still unmarked. No block earns the mark. In the example,
 `walk` can call `shift`, but a later function cannot call `walk`.
 
 **Evaluation.** The [lowerer](../../../compiler/ir_lower.nbl) visits each
-argument once from left to right before defining the call result. Calls
-are disabled throughout the right subtree of `&&` and `||`, even for
-`1 && shift(2)`. The existing eager lowering would execute a skipped
-call in `0 && shift(2)`. Even a finite sequence of functions calling the
-previous function twice can make that extra work exponential. Logical
-left operands can call checked functions. Constant evaluation and
-ordinary `emit-ir` still reject calls.
+argument once from left to right before defining the call result. A
+logical left operand always runs. A call-free right operand retains the
+same eager arithmetic because the supported operations are pure and
+total. If the right subtree contains a checked call, the printer uses
+[explicit branches](#short-circuit-calls) instead. Constant evaluation
+and ordinary `emit-ir` still reject calls.
 
 **Storage.** The MLIR-only record carries the resolved declaration start
 and a slice of ordered operands in the same [builder](../../../compiler/ir_block.nbl).
@@ -140,9 +139,56 @@ and CSE. Wrong-target and reversed-operand edits at `test2(2, 5)` verified
 but changed −17 to −7 and 3. Swapping two distinct equal-valued operands
 at `test3(2, 5)` also verified and preserved −17. Raw readback detected
 all three. These finite comparisons give no general equivalence, stack
-or cost bound, or post-optimization mapping of call sites. A separate
-next check could test explicit short-circuit branches with a skipped
-call and a taken call before extending eligibility.
+or cost bound, or post-optimization mapping of call sites.
+
+## Short-circuit calls
+
+`tools/emit-mlir` accepts `x && shift(y)` and `x || shift(y)` under the
+[same callee restrictions](#checked-scalar-calls). Speculating
+`0 && shift(y)` would run a skipped call. Even an acyclic helper chain
+can double the work at each level.
+
+**Lowering.** A depth-bounded scan of the checked right subtree looks
+for `ExprMlirCall`, including under groups, negation and other operators.
+The normal walk still checks both operands in order, even under a
+constant condition. A guard reserves the logical operation's existing
+slot before building the right operand. The slot holds the left operand,
+the right result number and the end of the right instruction range.
+A nested guard can itself be that result, so using the last instruction
+would be wrong. This is private to the optional printer and lasts only
+until the next builder reset.
+
+The printer compares the entire left i64 against zero. A `cf.cond_br`
+enters the right range on true for AND and false for OR. The other edge
+forwards that deciding i1 directly to the join. Only the taken range
+evaluates the arguments and call. Its final block passes the right
+nonzero test to the same join. The join widens its argument to i64
+zero or one. Guard labels use the function-wide result number, separate
+from statement labels. Neither path changes the lexical environment.
+
+**Checks.** Run from the root with the MLIR 19 tools on PATH.
+
+```sh
+timeout 300 python3 -B docs/research/scalar-mlir/lazy.py
+```
+
+The [generator](lazy.py) exercises nested arguments, mixed chains, scoped
+assignments, loop and branch conditions, returns and two skipped calls
+each reaching 2^36 leaf calls if evaluated. On x86-64 Linux with Debian
+MLIR 19.1.7 and GCC 14.2, both generations matched 384 signed results
+each against independent Python formulas, native
+execution and stock CPU execution before and after canonicalization
+and CSE. Separately instrumented copies of the native source and raw
+MLIR matched 1,112 leaf helper entries per generation by target and
+ordered arguments. The optional frontend never accepts the added IO.
+
+Raw generic readback for the two helpers, both branch polarities and
+a nested two-argument call detected five verifying edits preserving the
+sample result. Swapping the two equal-valued join results preserved even
+the trace. A return using a right-only value failed stock dominance
+verification. These are finite observations. They establish neither
+a general equivalence nor a mapping of optimized calls. A next check
+could track call sites through stock simplification of a constant guard.
 
 ## Can the statement parser emit two returning arms directly?
 

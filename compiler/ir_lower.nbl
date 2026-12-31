@@ -10,8 +10,22 @@ fn ir_unsupported(entry: ExprNode) -> IrValue {
     return IrValue.Temporary(0);
 }
 
-// Do not speculate even checked calls. Once disabled, calls stay
-// disabled throughout the right subtree, including inside groups.
+// Inspect only this subtree, never the next argument or sibling.
+// This selects a printing path. Both children still undergo lowering.
+fn mlir_has_call(tree: i64, id: ExprId, depth: i64) -> i64 {
+    // Leave diagnostics, including excessive depth, to the ordered walk.
+    if (depth > MaxExprDepth) { return 0; }
+    return match scalar_op(tree,id) {
+        ScalarOp.Immediate(value) => 0,
+        ScalarOp.Input(arg) => 0,
+        ScalarOp.Group(inner) => mlir_has_call(tree,inner,depth + 1),
+        ScalarOp.Not(operand) => mlir_has_call(tree,operand,depth + 1),
+        ScalarOp.Binary(binary) => mlir_has_call(tree,binary.left,depth + 1) ||
+                                   mlir_has_call(tree,binary.right,depth + 1),
+        ScalarOp.Dynamic => load64(tree,id + offset_of(ExprNode,tag)) == ExprMlirCall
+    };
+}
+
 fn short_circuit(op: BinaryOp) -> i64 {
     return match op {
         BinaryOp.And => 1, BinaryOp.Or => 1,
@@ -40,6 +54,15 @@ fn build_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64, calls
         if (arg) { fail("extra MLIR argument"); }
         return mlir_call_result(builder,MlirCall(entry.payload,start,entry.extra));
     }
+    if (calls && load64(tree,id + offset_of(ExprNode,tag)) == ExprBinary) {
+        let pair = read_binary(tree,read_node(tree,id));
+        if (short_circuit(pair.op) && mlir_has_call(tree,pair.right,depth + 1)) {
+            let left = build_expression(builder,tree,pair.left,depth + 1,calls);
+            let guard = mlir_guard(builder,pair.op,left);
+            let right = build_expression(builder,tree,pair.right,depth + 1,calls);
+            return mlir_finish_guard(builder,guard,right);
+        }
+    }
     return match scalar_op(tree,id) {
         ScalarOp.Immediate(value) => ir_constant(builder,value),
         ScalarOp.Input(arg) => IrValue.Parameter(IrSpan(arg.extra,word_end(arg.extra))),
@@ -47,8 +70,7 @@ fn build_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64, calls
         ScalarOp.Not(operand) => ir_not(builder,build_expression(builder,tree,operand,depth + 1,calls)),
         ScalarOp.Binary(binary) => ir_binary(builder,binary.op,
             build_expression(builder,tree,binary.left,depth + 1,calls),
-            build_expression(builder,tree,binary.right,depth + 1,
-                calls && !short_circuit(binary.op))),
+            build_expression(builder,tree,binary.right,depth + 1,calls)),
         ScalarOp.Dynamic => ir_unsupported(read_node(tree,id))
     };
 }
