@@ -61,10 +61,10 @@ fn main() -> i64 {
         event_fields(symbol_start(symbols,slot),symbol_end(symbols,slot),0);''')
     before("statements", "if (native) { name(); }", '''
         stage(0); emit("set"); event_fields(cursor(),after_name(),symbol_start(symbols,slot));''')
-    before("statements", "exit_value(symbols,tree,result,0);",
+    before("statements", "let returned = match output",
            'stage(0); emit("return"); event_fields(cursor(),cursor(),0);')
     before("statements", "begin_region(symbols,tree,result);", 'fail("unsupported region");')
-    before("statements", "if (loop) { enter_loop", '''
+    before("statements", "if (loop) {\n                    enter_loop", '''
         stage(0);
         if (loop) { emit("while"); event_fields(cursor(),cursor() + 5,0); }
         else { emit("if"); event_fields(cursor(),cursor() + 2,0); }''')

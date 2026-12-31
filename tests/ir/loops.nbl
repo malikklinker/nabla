@@ -1,0 +1,37 @@
+fn rotate(x: i64, y: i64, flag: i64) -> i64 {
+    let start = x;
+    while (flag) {
+        let before = x;
+        x = y;
+        y = before;
+        flag = 0;
+    }
+    return start - x + y;
+}
+
+fn accumulate(n: i64, x: i64) -> i64 {
+    var total = 0;
+    if (n < 17) {
+        while (n > 0) {
+            var i = n;
+            while (i > 0) {
+                let before = total;
+                if (i == 2) {
+                    if (x < 0) { return before; }
+                    total = total + x;
+                }
+                total = total - i;
+                i = i - 1;
+            }
+            n = n - 1;
+        }
+    }
+    let i = total;
+    return i + n;
+}
+
+fn empty() -> i64 {
+    while (0) {}
+    while (1) { return 42; }
+    return 0;
+}

@@ -3,7 +3,7 @@ use regions;
 use mlir_print;
 
 // Both targets use the same block parser. Only the MLIR target restricts
-// statements to pure scalar bindings, assignments, conditionals and returns.
+// statements to pure scalar bindings, assignments, if, while and returns.
 enum BlockOutput { Native, Mlir(MlirSection) }
 type BlockResult { exits: i64, next: BlockOutput }
 
@@ -66,19 +66,9 @@ fn expression_statement(symbols: i64, tree: i64) -> i64 {
     return 0;
 }
 
-fn native_block_expression(symbols: i64, tree: i64, result: i64, condition: i64) -> i64 {
-    if (condition) { return expression(symbols,tree,0); }
-    exit_value(symbols,tree,result,0);
-    return 0;
-}
-
-fn block_expression(symbols: i64, tree: i64, result: i64, output: BlockOutput, condition: i64) -> i64 {
-    let status = match output {
-        BlockOutput.Native => native_block_expression(symbols,tree,result,condition),
-        BlockOutput.Mlir(section) => mlir_expression(symbols,tree,section,condition)
-    };
-    if (status) { fail("function emission failed"); }
-    return 0;
+fn native_test(symbols: i64, tree: i64) -> BlockOutput {
+    expression(symbols,tree,0);
+    return BlockOutput.Native;
 }
 
 fn return_statement() -> i64 := starts("return") && !word(at(6));
@@ -99,7 +89,11 @@ fn simple_statement(symbols: i64, tree: i64, result: i64, output: BlockOutput) -
     }
     if (return_statement()) {
         advance(6);
-        block_expression(symbols,tree,result,output,0);
+        let returned = match output {
+            BlockOutput.Native => exit_value(symbols,tree,result,0),
+            BlockOutput.Mlir(section) => mlir_expression(symbols,tree,section,0)
+        };
+        if (returned) { fail("function emission failed"); }
         return 1;
     }
     let immutable = let_statement();
@@ -173,7 +167,7 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
         let conditional = starts("if") && !word(at(2));
         let loop = starts("while") && !word(at(5));
         let region_block = starts("region") && !word(at(6)) && letter(at(next_token(6)));
-        if (mlir && (exits_all || loop || region_block ||
+        if (mlir && (exits_all || region_block ||
             (!depth && cursor() == beginning && return_statement()))) {
             diag_range(opening,opening + 1);
             fail("scalar IR requires an expression body");
@@ -193,18 +187,31 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
             put(10);
         } else {
             if (loop || conditional) {
-                if (loop) { enter_loop(symbols); emit("while("); advance(5); }
-                else {
+                if (loop) {
+                    enter_loop(symbols);
+                    if (!mlir) { emit("while("); }
+                    advance(5);
+                } else {
                     if (!mlir) { emit("if("); }
                     advance(2);
                 }
                 require(40);
-                block_expression(symbols,tree,result,next,1);
+                let test = match next {
+                    BlockOutput.Native => native_test(symbols,tree),
+                    BlockOutput.Mlir(section) => BlockOutput.Mlir(mlir_test(symbols,tree,section,loop))
+                };
                 require(41);
                 if (!mlir) { emit(")"); }
                 let branch = bytes_len(log);
-                let first = block(symbols,tree,result,depth + 1,next_expression(next));
+                let first = block(symbols,tree,result,depth + 1,next_expression(test));
                 let yes = first.exits;
+                // Restore the false edge's values, but keep the fresh names
+                // allocated through the test and the entire first block.
+                let id = match next {
+                    BlockOutput.Native => 0,
+                    BlockOutput.Mlir(section) => mlir_else(section,yes,loop)
+                };
+                next = first.next;
                 if (loop) { bytes_resize(log,branch); }
                 else {
                     let outer = bytes_len(symbols);
@@ -212,13 +219,6 @@ fn block(symbols: i64, tree: i64, result: i64, depth: i64, output: BlockOutput) 
                     let split = bytes_len(log);
                     toggle_arm(log,branch,split);
                     var no = 0;
-                    // Even an omitted else needs the false edge and the
-                    // incoming values. Keep advancing names past both arms.
-                    let id = match next {
-                        BlockOutput.Native => 0,
-                        BlockOutput.Mlir(section) => mlir_else(section,yes)
-                    };
-                    next = first.next;
                     if (starts("else") && !word(at(4))) {
                         advance(4);
                         if (!mlir) { emit("else "); }

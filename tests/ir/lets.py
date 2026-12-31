@@ -113,8 +113,12 @@ reject("var side = side; return side;", "E012")
 reject("side = x; return x;", "E010")
 reject("var side = x; if (x) { var t = side; side = t; } t = x; return side;", "E010")
 reject("var side = x; if (x) { var side = x; } return side;", "E011")
+dep.write_text(prefix + split + "let side = x; while (side) { return x; } return side; } }")
+output = subprocess.check_output(command)
+assert b"arith.cmpi ne, %arg_x, %zero" in output
+sys.stdout.buffer.write(output)
 for tail in ("put(side); return side;",
-             "defer put(side); return side;", "while (side) { return x; } return side;",
+             "defer put(side); return side;", "while (side) { return put(x); } return side;",
              "return side; let extra = x;"):
     reject("let side = x; " + tail, "E120")
 reject("let side = x return side;", "E001")
