@@ -253,8 +253,14 @@ fn parse(symbols: i64, tree: i64, minimum: i64, depth: i64) -> ExprId {
                 store64(tree,left + offset_of(ExprNode,payload),end);
                 store64(tree,left + offset_of(ExprNode,result),symbol_type(symbols,slot));
                 if (slot && !nominal && !instance && !callback) {
-                    let effect = load64(log,symbol_detail(symbols,slot) + offset_of(Signature,saved));
+                    let sig = symbol_detail(symbols,slot);
+                    let effect = load64(log,sig + offset_of(Signature,saved));
                     store64(tree,left + offset_of(ExprNode,extra),0 - effect);
+                    if (!signature_formal(log,sig) && signature_body(log,sig) == MlirCheckedBody) {
+                        store64(tree,left + offset_of(ExprNode,tag),ExprMlirCall);
+                        store64(tree,left + offset_of(ExprNode,payload),symbol_start(symbols,slot));
+                        store64(tree,left + offset_of(ExprNode,extra),kind);
+                    }
                 }
                 if (slot && slot == load64(symbols,offset_of(SymbolHeader,combine_alias))) {
                     store64(tree,left + offset_of(ExprNode,extra),symbol_start(symbols,slot));

@@ -38,8 +38,8 @@ fn mlir_truth(index: i64, operand: IrValue) -> i64 {
     emit(", %zero : i64"); return put(10);
 }
 
-// ir_expression has already rejected calls on either side. Both operands
-// are pure and total, but their low bits alone do not determine truth.
+// The eager right operand is pure, total and call-free. The left
+// operand always runs. Low bits alone do not determine truth.
 fn mlir_logical(index: i64, pair: IrBinary, conjunction: i64) -> i64 {
     emit("  %l"); mlir_truth(index,pair.left);
     emit("  %r"); mlir_truth(index,pair.right);
@@ -218,16 +218,43 @@ fn mlir_join(section: MlirSection, id: i64, yes: i64, no: i64) -> MlirSection {
     return MlirSection(section.builder,section.base + count,section.id,section.bindings,section.snapshots);
 }
 
+fn mlir_call(builder: IrBuilder, section: MlirSection, index: i64) -> i64 {
+    let call = mlir_read_call(builder,index);
+    emit("  %v"); decimal(section.base + index); emit(" = func.call @nabla_");
+    source_slice(call.declaration,word_end(call.declaration));
+    emit("(");
+    var i = 0;
+    while (i < call.count) {
+        if (i) { emit(", "); }
+        let arg = ir_read_at(builder,index,call.arguments + i * size_of(IrOperand));
+        mlir_value(mlir_local(arg,section));
+        i = i + 1;
+    }
+    emit(") : (");
+    i = 0;
+    while (i < call.count) {
+        if (i) { emit(", "); }
+        emit("i64");
+        i = i + 1;
+    }
+    return emit(") -> i64");
+}
+
 fn mlir_instructions(body_ir: IrBlock, section: MlirSection) -> IrValue {
     let base = section.base;
     var i = 0;
     while (i < ir_count(body_ir.instructions)) {
-        let status = match ir_instruction(body_ir.instructions,i) {
-            IrInstruction.Constant(value) => mlir_constant(base + i,value),
-            IrInstruction.Not(value) => mlir_not(base + i,mlir_local(value,section)),
-            IrInstruction.Binary(pair) => mlir_binary(base + i,
-                IrBinary(pair.op,mlir_local(pair.left,section),mlir_local(pair.right,section)))
-        };
+        var status = 0;
+        if (mlir_is_call(body_ir.instructions,i)) {
+            status = mlir_call(body_ir.instructions,section,i);
+        } else {
+            status = match ir_instruction(body_ir.instructions,i) {
+                IrInstruction.Constant(value) => mlir_constant(base + i,value),
+                IrInstruction.Not(value) => mlir_not(base + i,mlir_local(value,section)),
+                IrInstruction.Binary(pair) => mlir_binary(base + i,
+                    IrBinary(pair.op,mlir_local(pair.left,section),mlir_local(pair.right,section)))
+            };
+        }
         if (status) { fail("function emission failed"); }
         put(10);
         i = i + 1;
@@ -237,13 +264,13 @@ fn mlir_instructions(body_ir: IrBlock, section: MlirSection) -> IrValue {
 
 fn mlir_initializer(tree: i64, root: ExprId, section: MlirSection, declaration: i64, mutable: i64) -> i64 {
     check_type(tree,root,0);
-    let value = mlir_instructions(lower_scalar(section.builder,tree,root),section);
+    let value = mlir_instructions(lower_expression(section.builder,tree,root,1),section);
     return mlir_bind(section,declaration,mutable,value);
 }
 
 fn mlir_assign(tree: i64, root: ExprId, section: MlirSection, declaration: i64) -> i64 {
     // Every use in the RHS still sees the old value.
-    let value = mlir_instructions(lower_scalar(section.builder,tree,root),section);
+    let value = mlir_instructions(lower_expression(section.builder,tree,root,1),section);
     return mlir_store(section.bindings,mlir_address(section.bindings,declaration),value);
 }
 
@@ -263,7 +290,7 @@ fn print_mlir_block(body_ir: IrBlock, section: MlirSection, condition: i64) -> i
 fn mlir_expression(symbols: i64, tree: i64, section: MlirSection, condition: i64) -> i64 {
     let root = scalar_root(symbols,tree);
     if (!condition) { check_escape(symbols,tree,root,0); }
-    return print_mlir_block(lower_scalar(section.builder,tree,root),section,condition);
+    return print_mlir_block(lower_expression(section.builder,tree,root,1),section,condition);
 }
 
 // Reserve the header arguments before lowering a loop predicate. For an

@@ -32,7 +32,11 @@ fn ir_reserve(builder: IrBuilder, code: i64) -> i64 {
     let index = ir_count(builder);
     let address = ir_address(index);
     if (address > 1048576 - size_of(IrRecord)) { fail("IR arena exhausted"); }
-    bytes_resize(builder.storage,address + size_of(IrRecord));
+    // MLIR may already have reserved the instruction area before a
+    // trailing argument list. Never truncate that list as results appear.
+    if (address + size_of(IrRecord) > bytes_len(builder.storage)) {
+        bytes_resize(builder.storage,address + size_of(IrRecord));
+    }
     store64(builder.storage,address + offset_of(IrRecord,code),code);
     store64(builder.storage,0,index + 1);
     return index;
@@ -45,20 +49,26 @@ fn ir_pack(value: IrValue) -> IrOperand {
     };
 }
 
-fn ir_store(builder: IrBuilder, index: i64, field: i64, value: IrValue) -> i64 {
+fn ir_store_at(builder: IrBuilder, address: i64, value: IrValue) -> i64 {
     let operand = ir_pack(value);
-    let address = ir_address(index) + field;
     store64(builder.storage,address + offset_of(IrOperand,number),operand.number);
     return store64(builder.storage,address + offset_of(IrOperand,end),operand.end);
 }
 
-fn ir_read(builder: IrBuilder, index: i64, field: i64) -> IrValue {
-    let address = ir_address(index) + field;
+fn ir_store(builder: IrBuilder, index: i64, field: i64, value: IrValue) -> i64 {
+    return ir_store_at(builder,ir_address(index) + field,value);
+}
+
+fn ir_read_at(builder: IrBuilder, index: i64, address: i64) -> IrValue {
     let number = load64(builder.storage,address + offset_of(IrOperand,number));
     let end = load64(builder.storage,address + offset_of(IrOperand,end));
     if (end) { return IrValue.Parameter(IrSpan(number,end)); }
     if (number < 0 || number >= index) { fail("undefined IR temporary"); }
     return IrValue.Temporary(number);
+}
+
+fn ir_read(builder: IrBuilder, index: i64, field: i64) -> IrValue {
+    return ir_read_at(builder,index,ir_address(index) + field);
 }
 
 fn ir_constant(builder: IrBuilder, value: i64) -> IrValue {
@@ -91,4 +101,47 @@ fn ir_instruction(builder: IrBuilder, index: i64) -> IrInstruction {
     if (code == IrNot) { return IrInstruction.Not(left); }
     let right = ir_read(builder,index,offset_of(IrRecord,right));
     return IrInstruction.Binary(IrBinary(decode_op(code),left,right));
+}
+
+// Private extension for the MLIR printer. Ordinary scalar blocks still
+// contain only IrInstruction. Reserve at most one record per tree node
+// and one operand per argument edge (40 + 16 < 64 bytes per node).
+// The tail grows in call order, the records in result definition order.
+const MlirCallCode = 0 - 1;
+type MlirCall { declaration: i64, arguments: i64, count: i64 }
+
+fn mlir_prepare(builder: IrBuilder, tree: i64) -> i64 {
+    var pos = size_of(TreeHeader);
+    var nodes = 0;
+    while (pos < bytes_len(tree)) {
+        nodes = nodes + 1;
+        pos = pos + size_of(ExprNode);
+    }
+    return bytes_resize(builder.storage,ir_address(nodes));
+}
+
+fn mlir_arguments(builder: IrBuilder, count: i64) -> i64 {
+    let start = bytes_len(builder.storage);
+    bytes_resize(builder.storage,start + count * size_of(IrOperand));
+    return start;
+}
+
+fn mlir_call_result(builder: IrBuilder, call: MlirCall) -> IrValue {
+    let index = ir_reserve(builder,MlirCallCode);
+    let address = ir_address(index) + offset_of(IrRecord,left);
+    store64(builder.storage,address + offset_of(MlirCall,declaration),call.declaration);
+    store64(builder.storage,address + offset_of(MlirCall,arguments),call.arguments);
+    store64(builder.storage,address + offset_of(MlirCall,count),call.count);
+    return IrValue.Temporary(index);
+}
+
+fn mlir_is_call(builder: IrBuilder, index: i64) -> i64 {
+    return load64(builder.storage,ir_address(index) + offset_of(IrRecord,code)) == MlirCallCode;
+}
+
+fn mlir_read_call(builder: IrBuilder, index: i64) -> MlirCall {
+    let address = ir_address(index) + offset_of(IrRecord,left);
+    return MlirCall(load64(builder.storage,address + offset_of(MlirCall,declaration)),
+                    load64(builder.storage,address + offset_of(MlirCall,arguments)),
+                    load64(builder.storage,address + offset_of(MlirCall,count)));
 }

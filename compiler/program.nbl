@@ -28,9 +28,15 @@ fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     // for value snapshots. Both must be empty again between functions.
     let section = MlirSection(builder,0,0,state.tables.cleanup,state.tables.instances);
     if (at(0) != 123) {
-        let body_ir = lower_ir_body(state,builder);
+        let body_ir = lower_ir_body(state,builder,1);
         mlir_header(symbols,slot,section);
         let status = print_mlir_block(body_ir,section,0);
+        // Declarations precede uses. Only a fully checked expression body
+        // can become a target, never a self-reference or a block with loops.
+        let signature = symbol_detail(symbols,slot);
+        if (!status && !load64(state.tables.signatures,signature + offset_of(Signature,saved))) {
+            store64(state.tables.signatures,signature + offset_of(Signature,body),MlirCheckedBody);
+        }
         bytes_resize(section.bindings,0);
         emit("}"); put(10);
         return status;
@@ -133,7 +139,7 @@ fn read_function(state: CompilerState, backend: Backend) -> i64 {
     } else {
         let status = match backend {
             Backend.Native => function_body(symbols,state.tree,slot,result,0),
-            Backend.Scalar(builder) => print_ir_function(symbols,slot,lower_ir_body(state,builder)),
+            Backend.Scalar(builder) => print_ir_function(symbols,slot,lower_ir_body(state,builder,0)),
             Backend.Mlir(builder) => mlir_body(state,slot,builder)
         };
         if (status) { fail("function emission failed"); }

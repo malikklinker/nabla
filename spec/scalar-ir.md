@@ -64,12 +64,15 @@ An [optional compiler experiment](../docs/research/scalar-mlir/README.md)
 prints stock MLIR directly from the same block. Run
 `./tools/emit-mlir examples/scalar.nbl` to inspect it. Only that optional
 command also accepts [return trees](../docs/research/scalar-mlir/README.md#pure-return-trees),
-[local updates and joins](../docs/research/scalar-mlir/README.md#local-updates-and-joins)
-and [while loops](../docs/research/scalar-mlir/README.md#pure-while-loops).
+[local updates and joins](../docs/research/scalar-mlir/README.md#local-updates-and-joins),
+[while loops](../docs/research/scalar-mlir/README.md#pure-while-loops)
+and [checked calls](../docs/research/scalar-mlir/README.md#checked-scalar-calls).
 Blocks can contain initialized `let` and `var` bindings, assignments to
 `var` or by-value parameters, braced `if` with optional braced `else`,
-braced `while` and returns. All expressions obey the same pure i64
-restrictions. Each right side sees the values before its assignment.
+braced `while` and returns. Pure i64 expressions may call earlier checked
+`:=` functions, including imports. Block callees and all calls within
+the right operand of `&&` or `||` remain unsupported. Each assignment
+reads the values before its update.
 A loop tests the current values before each iteration and starts a fresh
 body scope on each true test. Normal lexical scope and unread-local checks
 apply. The checker requires a return even if a loop runs zero times.

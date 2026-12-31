@@ -3,25 +3,52 @@ use cleanup;
 use ir_block;
 
 // Eager logical operations are valid only for pure, total operands.
-// Reject calls, including calls in skipped branches, before publishing IR.
+// Reject unsupported nodes before publishing any part of the function.
 fn ir_unsupported(entry: ExprNode) -> IrValue {
     diag_range(entry.start,entry.end);
     fail("scalar IR requires a pure i64 expression");
     return IrValue.Temporary(0);
 }
 
-// Nabla evaluates arguments left to right. Each definition is therefore
-// emitted after both operands, even for a deeply nested expression.
-fn ir_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64) -> IrValue {
+// Do not speculate even checked calls. Once disabled, calls stay
+// disabled throughout the right subtree, including inside groups.
+fn short_circuit(op: BinaryOp) -> i64 {
+    return match op {
+        BinaryOp.And => 1, BinaryOp.Or => 1,
+        BinaryOp.Add => 0, BinaryOp.Subtract => 0, BinaryOp.Multiply => 0,
+        BinaryOp.Equal => 0, BinaryOp.Different => 0, BinaryOp.Less => 0,
+        BinaryOp.LessEqual => 0, BinaryOp.Greater => 0, BinaryOp.GreaterEqual => 0
+    };
+}
+
+// Reserve the entire argument slice before visiting children left to
+// right. Nested calls append their own slices and define results first.
+fn build_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64, calls: i64) -> IrValue {
     if (depth > MaxExprDepth) { fail("expression nesting limit"); }
+    if (calls && load64(tree,id + offset_of(ExprNode,tag)) == ExprMlirCall) {
+        let entry = read_node(tree,id);
+        let start = mlir_arguments(builder,entry.extra);
+        var arg = entry.child;
+        var i = 0;
+        while (i < entry.extra) {
+            if (!arg) { fail("missing MLIR argument"); }
+            let value = build_expression(builder,tree,arg,depth + 1,calls);
+            ir_store_at(builder,start + i * size_of(IrOperand),value);
+            arg = load64(tree,arg + offset_of(ExprNode,sibling));
+            i = i + 1;
+        }
+        if (arg) { fail("extra MLIR argument"); }
+        return mlir_call_result(builder,MlirCall(entry.payload,start,entry.extra));
+    }
     return match scalar_op(tree,id) {
         ScalarOp.Immediate(value) => ir_constant(builder,value),
         ScalarOp.Input(arg) => IrValue.Parameter(IrSpan(arg.extra,word_end(arg.extra))),
-        ScalarOp.Group(inner) => ir_expression(builder,tree,inner,depth + 1),
-        ScalarOp.Not(operand) => ir_not(builder,ir_expression(builder,tree,operand,depth + 1)),
+        ScalarOp.Group(inner) => build_expression(builder,tree,inner,depth + 1,calls),
+        ScalarOp.Not(operand) => ir_not(builder,build_expression(builder,tree,operand,depth + 1,calls)),
         ScalarOp.Binary(binary) => ir_binary(builder,binary.op,
-            ir_expression(builder,tree,binary.left,depth + 1),
-            ir_expression(builder,tree,binary.right,depth + 1)),
+            build_expression(builder,tree,binary.left,depth + 1,calls),
+            build_expression(builder,tree,binary.right,depth + 1,
+                calls && !short_circuit(binary.op))),
         ScalarOp.Dynamic => ir_unsupported(read_node(tree,id))
     };
 }
@@ -33,7 +60,12 @@ fn scalar_root(symbols: i64, tree: i64) -> ExprId {
     return root;
 }
 
-fn lower_scalar(builder: IrBuilder, tree: i64, root: ExprId) -> IrBlock {
+fn ir_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64) -> IrValue {
+    return build_expression(builder,tree,id,depth,0);
+}
+
+fn lower_expression(builder: IrBuilder, tree: i64, root: ExprId, calls: i64) -> IrBlock {
     ir_reset(builder);
-    return IrBlock(builder,ir_expression(builder,tree,root,0));
+    if (calls) { mlir_prepare(builder,tree); }
+    return IrBlock(builder,build_expression(builder,tree,root,0,calls));
 }
