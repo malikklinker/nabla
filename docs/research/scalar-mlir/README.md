@@ -407,8 +407,127 @@ at exit failed dominance verification.
 
 These are finite checks on trusted sources and one host toolchain.
 Only `walk` has an independent full CFG comparison. No equivalence proof,
-optimized correspondence, retained IR or production ABI follows. A next
-check could map the same header observations after stock simplification.
+optimized correspondence, retained IR or production ABI follows.
+
+## Which observations survive stock optimization?
+
+Run from the repository root with the same optional MLIR 19 tools on PATH.
+
+```sh
+timeout 300 python3 -B docs/research/scalar-mlir/optimized.py
+```
+
+[The experiment](optimized.py) combines [the join cases](../../../tests/ir/joins.nbl),
+`walk`, [the loop cases](../../../tests/ir/loops.nbl) and
+[two distinguishing functions](sites.nbl) in one checked source unit.
+`pair` has successive loops, a branch inside the first and a symmetric
+return. `vanish` writes a value that the return ignores. The first
+generation uses [first.sh](first.sh) and `tools/emit-mlir FRONTEND FILE`.
+The second uses `tools/emit-mlir FILE` and `./nabla run`. Both emit the
+same MLIR bytes, so the stock experiments run once on that common input.
+
+**Measured on x86-64 Linux, Debian MLIR 19.1.7 and GCC 14.2.** Each row
+starts from the emission. CSE alone uses `--cse`. The last two rows use
+`--canonicalize=region-simplify=MODE --cse --canonicalize=region-simplify=MODE`
+in one `mlir-opt` invocation, with MODE shown in the table.
+
+| Pipeline | Mapped sites / 19 | Mapped slots / 64 | Matched visits / 2,480 | Plain CPU results / 625 |
+| --- | ---: | ---: | ---: | ---: |
+| Parse and verify | 19 | 64 | 2,480 | 625 |
+| CSE | 19 | 64 | 2,480 | 625 |
+| normal | 16 | 50 | 2,430 | 625 |
+| aggressive | 13 | 34 | 2,066 | 625 |
+
+A site can retain only some slots. Visits count observations at those
+sites, including zero-width tests. Omitted visits have **no trace result**.
+The counts describe what this map can recover, not every value that could
+be reconstructed by an analysis.
+
+### Three different checks
+
+1. **Raw structure.** Before optimization, generic stock readback checks
+   `update`, `nested` and `walk` against [joins.mlir](joins.mlir) and
+   [loops.mlir](loops.mlir), including operand positions. The other five
+   functions have no independent full structural reference.
+2. **Mapped observations.** The Python recurrence specifies visits and
+   values without reading MLIR. A header occurs before every condition,
+   including a final false test. A join occurs after a continuing arm.
+   An early return ends that path immediately. A positive site tag precedes
+   the ordered state, then a zero tag and full result close each call.
+   [The mapper](sites.py) probes copies **after** the selected passes.
+   The CPU executes the actual branch operands and block arguments.
+3. **Sampled behavior.** Independently of probes, both native generations
+   and each plain MLIR pipeline match the signed i64 results from Python,
+   including wraparound, zero and one trip, nested loops and early returns.
+   The caller is added after optimization. Stock `--convert-to-llvm`,
+   `--reconcile-unrealized-casts` and `mlir-cpu-runner` execute the batches.
+   Internal mutable state is an extra diagnostic, not an observable
+   requirement on every legal implementation of these pure functions.
+
+### How the map works
+
+`FULL` is the explicit fixture map from function and raw printer label to
+source parameters and live mutable locals in declaration order. For example,
+`accumulate.loop4` is the inner test of `n, x, total, i`. Its `join7` follows
+the single continuing arm of the early-return test. Its `join6` follows the
+conditional addition. `NORMAL` and `AGGRESSIVE` specify the expected projections
+before execution. An empty tuple records a test. `None` declines a site.
+To add a case, supply checked source, finite inputs, an independent recurrence
+and these maps. A missing requested site fails the run.
+
+For a second optimization run the harness attaches MLIR name locations to
+raw block argument definitions, such as `loc("accumulate.loop4.total")`.
+The two argument-free headers in `empty` use their conditional terminators.
+The stock printer exposes surviving locations with `--mlir-print-debuginfo`
+and `--mlir-print-local-scope`. Dropping locations must give identical
+generic readback to the plain run at that stage. Only uniquely mapped slots
+in the specified function and block are read, in source order. A duplicate
+location is rejected. Untagged forwarding blocks generate no events.
+These are harness annotations on emitted text. They supply neither compiler
+source spans nor proof of origin.
+
+**One explicit edge map.** In both canonicalization runs, `pair.join`
+disappears into `pair.loop3`. Two incoming edges from the initial conditional
+carry the four join values into the header. The third comes from the loop
+body. In the probe copy, check that particular successor shape and tuple
+layout, route just the first two edges through a reporting block, and forward
+all arguments unchanged. Keep the header observer on every visit. Recording
+the join on every header visit instead adds two spurious events for
+`pair(1, 0, 2, 1)` while still returning 11.
+
+**Limits.** Both modes eliminate the two constant tests of `empty` and the
+dead join of `vanish`. Aggressive simplification also removes the argument
+sites for `nested.join8`, `accumulate.join7` and `pair.join4` (the latter
+becomes selects and arithmetic). Only `total` remains at `accumulate.join6`.
+The harness leaves missing slots out, even when a dominating value might
+supply one. Inserting a call to report `x` at the `vanish` join **before**
+aggressive optimization retains the branch and both arms. At `(7, 0)` and
+`(7, 1)` it prints 6 and 8 respectively. The plain optimized function simply
+returns `n`. A request for that full join after optimization fails.
+Late probes can still affect subsequent LLVM lowering and execution.
+
+### Distinguishing controls and handoff
+
+- Passing all four `pair` arguments unchanged through a new latch block
+  changes raw structure. All 240 projected traces and returns agree in
+  each pipeline. Both canonicalization runs remove the forwarder.
+- For `pair(1, 0, 2, 1)`, the first selected arm produces `(4, 3)`.
+  Passing stale `x` yields `(3, 3)` and changes the result to 10. Swapping
+  the pair on that edge or on the first loop's backedge changes the normal
+  trace while preserving 11. All three edits pass stock verification.
+- At `update(8, 3, 0)` two distinct subtractions both yield 5. Swapping
+  their uses changes raw readback, preserves the trace and return, and
+  yields identical generic readback after CSE.
+
+**Recommendation.** Keep an independent positional check at emission and
+compare plain behavior across optimization. Use mapped observations to
+localize discrepancies only where a correspondence is available. A future
+check could independently validate an edge-to-value map for the selects
+replacing `pair.join4`, including a wrong condition and reversed operands.
+This bounded experiment assumes trusted terminating inputs, the fixture
+maps, MLIR 19 printer syntax and the host tools. It establishes no general
+equivalence, termination, stable metadata contract or production trust
+boundary. No compiler, ABI or default suite change is required.
 
 ## Transition plan
 
