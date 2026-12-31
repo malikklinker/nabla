@@ -135,13 +135,44 @@ fn mlir_call_result(builder: IrBuilder, call: MlirCall) -> IrValue {
     return IrValue.Temporary(index);
 }
 
-fn mlir_is_call(builder: IrBuilder, index: i64) -> i64 {
-    return load64(builder.storage,ir_address(index) + offset_of(IrRecord,code)) == MlirCallCode;
-}
-
 fn mlir_read_call(builder: IrBuilder, index: i64) -> MlirCall {
     let address = ir_address(index) + offset_of(IrRecord,left);
     return MlirCall(load64(builder.storage,address + offset_of(MlirCall,declaration)),
                     load64(builder.storage,address + offset_of(MlirCall,arguments)),
                     load64(builder.storage,address + offset_of(MlirCall,count)));
+}
+
+// A guarded logical uses its one result slot *before* the RHS. The
+// printer consumes [index + 1, limit) before defining that result at
+// the join. A call-bearing RHS always produces a temporary, possibly
+// another guard whose result slot precedes the end of that interval.
+const MlirAndCode = 0 - 2;
+const MlirOrCode = 0 - 3;
+type MlirGuard { result: i64, limit: i64 }
+
+fn mlir_guard(builder: IrBuilder, op: BinaryOp, left: IrValue) -> i64 {
+    var code = MlirOrCode;
+    if (encode_op(op) == encode_op(BinaryOp.And)) { code = MlirAndCode; }
+    let index = ir_reserve(builder,code);
+    ir_store(builder,index,offset_of(IrRecord,left),left);
+    return index;
+}
+
+fn mlir_finish_guard(builder: IrBuilder, index: i64, right: IrValue) -> IrValue {
+    let address = ir_address(index) + offset_of(IrRecord,right);
+    let operand = ir_pack(right);
+    if (operand.end || operand.number <= index) { fail("missing MLIR right operand"); }
+    store64(builder.storage,address + offset_of(MlirGuard,result),operand.number);
+    store64(builder.storage,address + offset_of(MlirGuard,limit),ir_count(builder));
+    return IrValue.Temporary(index);
+}
+
+fn mlir_code(builder: IrBuilder, index: i64) -> i64 {
+    return load64(builder.storage,ir_address(index) + offset_of(IrRecord,code));
+}
+
+fn mlir_read_guard(builder: IrBuilder, index: i64) -> MlirGuard {
+    let address = ir_address(index) + offset_of(IrRecord,right);
+    return MlirGuard(load64(builder.storage,address + offset_of(MlirGuard,result)),
+                     load64(builder.storage,address + offset_of(MlirGuard,limit)));
 }

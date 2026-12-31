@@ -240,25 +240,59 @@ fn mlir_call(builder: IrBuilder, section: MlirSection, index: i64) -> i64 {
     return emit(") -> i64");
 }
 
-fn mlir_instructions(body_ir: IrBlock, section: MlirSection) -> IrValue {
+// Forward the deciding bit on the skipped edge. Only the other edge
+// enters the RHS, including argument evaluation and any nested splits.
+fn mlir_split(index: i64, left: IrValue, conjunction: i64) -> i64 {
+    emit("  %l"); mlir_truth(index,left);
+    emit("  cf.cond_br %l"); decimal(index);
+    if (conjunction) { emit(", ^rhs"); decimal(index); }
+    emit(", ^logic"); decimal(index); emit("(%l"); decimal(index); emit(" : i1)");
+    if (!conjunction) { emit(", ^rhs"); decimal(index); }
+    put(10); emit("^rhs"); decimal(index); emit(":"); return put(10);
+}
+
+fn mlir_merge(index: i64, right: IrValue) -> i64 {
+    emit("  %r"); mlir_truth(index,right);
+    emit("  cf.br ^logic"); decimal(index); emit("(%r"); decimal(index); emit(" : i1)"); put(10);
+    emit("^logic"); decimal(index); emit("(%bit"); decimal(index); emit(": i1):");
+    return mlir_widen(index);
+}
+
+fn mlir_range(section: MlirSection, start: i64, limit: i64) -> i64 {
+    let builder = section.builder;
     let base = section.base;
-    var i = 0;
-    while (i < ir_count(body_ir.instructions)) {
+    var i = start;
+    while (i < limit) {
         var status = 0;
-        if (mlir_is_call(body_ir.instructions,i)) {
-            status = mlir_call(body_ir.instructions,section,i);
+        let code = mlir_code(builder,i);
+        if (code == MlirAndCode || code == MlirOrCode) {
+            let guard = mlir_read_guard(builder,i);
+            let left = ir_read(builder,i,offset_of(IrRecord,left));
+            mlir_split(base + i,mlir_local(left,section),code == MlirAndCode);
+            mlir_range(section,i + 1,guard.limit);
+            status = mlir_merge(base + i,IrValue.Temporary(base + guard.result));
+            i = guard.limit;
         } else {
-            status = match ir_instruction(body_ir.instructions,i) {
-                IrInstruction.Constant(value) => mlir_constant(base + i,value),
-                IrInstruction.Not(value) => mlir_not(base + i,mlir_local(value,section)),
-                IrInstruction.Binary(pair) => mlir_binary(base + i,
-                    IrBinary(pair.op,mlir_local(pair.left,section),mlir_local(pair.right,section)))
-            };
+            if (code == MlirCallCode) {
+                status = mlir_call(builder,section,i);
+            } else {
+                status = match ir_instruction(builder,i) {
+                    IrInstruction.Constant(value) => mlir_constant(base + i,value),
+                    IrInstruction.Not(value) => mlir_not(base + i,mlir_local(value,section)),
+                    IrInstruction.Binary(pair) => mlir_binary(base + i,
+                        IrBinary(pair.op,mlir_local(pair.left,section),mlir_local(pair.right,section)))
+                };
+            }
+            i = i + 1;
         }
         if (status) { fail("function emission failed"); }
         put(10);
-        i = i + 1;
     }
+    return 0;
+}
+
+fn mlir_instructions(body_ir: IrBlock, section: MlirSection) -> IrValue {
+    mlir_range(section,0,ir_count(body_ir.instructions));
     return mlir_local(body_ir.result,section);
 }
 
