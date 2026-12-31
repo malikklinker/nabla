@@ -112,9 +112,9 @@ output = emit()
 assert output.count(b"cf.br ^loop") == 1 and b"^yes:\n  func.return %v0 : i64" in output
 sys.stdout.buffer.write(output)
 
-# An earlier expression body is now callable, including in nested arms.
+# Earlier expression and immutable block bodies are callable even in nested arms.
 # Keep the matching negatives below with an ineligible block callee.
-for body in [
+call_sites = [
     "if (0) { if (good()) { return x; } else { return 1; } } else { return 2; }",
     *(chain + chain + arm + " } }" for arm in [
         "return good();", "var t = x; t = good(); return t;",
@@ -123,13 +123,16 @@ for body in [
     "if (good()) { return x; } else { return 0; }",
     "while (x) { return x; } return good();",
     branch + "else { return good(); }",
-]:
-    dep.write_text(valid + prefix + body + " }")
-    output = emit()
-    assert output.count(b"func.call @nabla_good() : () -> i64") == 1
-    sys.stdout.buffer.write(output)
+]
+immutable = "fn good() -> i64 { let n = 1; return n; }\n"
+for helper in (valid, immutable):
+    for body in call_sites:
+        dep.write_text(helper + prefix + body + " }")
+        output = emit()
+        assert output.count(b"func.call @nabla_good() : () -> i64") == 1
+        sys.stdout.buffer.write(output)
 
-valid = "fn good() -> i64 { let n = 1; return n; }\n"
+valid = "fn good() -> i64 { var n = 1; return n; }\n"
 # Even a malformed final arm must leave no *partial function* in raw output
 # and no bytes at all from the wrapper.
 too_deep = chain * 257 + "return x;" + " }" * 257

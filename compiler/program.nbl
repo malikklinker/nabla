@@ -21,6 +21,17 @@ fn check_unused(symbols: i64, types: i64) -> i64 {
     return 0;
 }
 
+// read_function already excludes generics and non-scalar signatures here.
+// Leave the current declaration unmarked until checking and output finish.
+fn mlir_checked(symbols: i64, slot: i64) -> i64 {
+    let signatures = signature_table(symbols);
+    let signature = symbol_detail(symbols,slot);
+    if (!load64(signatures,signature + offset_of(Signature,saved))) {
+        store64(signatures,signature + offset_of(Signature,body),MlirCheckedBody);
+    }
+    return 0;
+}
+
 fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     let symbols = state.symbols;
     // No defer/unwind or generic declarations on this target. Reuse the
@@ -31,28 +42,25 @@ fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
         let body_ir = lower_ir_body(state,builder,1);
         mlir_header(symbols,slot,section);
         let status = print_mlir_block(body_ir,section,0);
-        // Declarations precede uses. Only a fully checked expression body
-        // can become a target, never a self-reference or a block with loops.
-        let signature = symbol_detail(symbols,slot);
-        if (!status && !load64(state.tables.signatures,signature + offset_of(Signature,saved))) {
-            store64(state.tables.signatures,signature + offset_of(Signature,body),MlirCheckedBody);
-        }
         bytes_resize(section.bindings,0);
         emit("}"); put(10);
-        return status;
+        if (status) { return status; }
+        return mlir_checked(symbols,slot);
     }
     // A later arm can still fail. Stage just this function, leaving whole
     // unit publication to tools/emit-mlir as for expression bodies.
     begin_body(symbols,0);
     stage(1);
     mlir_header(symbols,slot,section);
-    block(symbols,state.tree,0,0,BlockOutput.Mlir(section));
+    let body = block(symbols,state.tree,0,0,BlockOutput.Mlir(section));
     emit("}"); put(10);
     bytes_resize(section.bindings,0);
     if (bytes_len(section.snapshots)) { fail("unbalanced MLIR snapshot"); }
     end_body(symbols);
     check_unused(symbols,state.tables.types);
-    return stage(2);
+    let status = stage(2);
+    if (status || !body.exits || !body.mlir_candidate) { return status; }
+    return mlir_checked(symbols,slot);
 }
 
 fn read_function(state: CompilerState, backend: Backend) -> i64 {

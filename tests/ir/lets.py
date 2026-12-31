@@ -102,7 +102,11 @@ reject("let side = outer; let side = 0; return side;", "E011")
 reject("let side = outer; return x;", "E062")
 for name in ("outer", "x", "N", "good"):
     reject(f"let {name} = 0; return {name};", "E011")
-for expr in ("good()", "0 && put(65)", "1 || put(65)", "load64(x, 0)", "bytes_new(8)"):
+dep.write_text(prefix + split + "let side = outer - (good()); return side; } }")
+output = subprocess.check_output(command)
+assert output.count(b"func.call @nabla_good()") == 1
+sys.stdout.buffer.write(output)
+for expr in ("0 && put(65)", "1 || put(65)", "load64(x, 0)", "bytes_new(8)"):
     reject(f"let side = outer - ({expr}); return side;", "E120")
 dep.write_text(prefix + split + "let side = x; var t = side; return t; } }")
 sys.stdout.buffer.write(subprocess.check_output(command))

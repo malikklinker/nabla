@@ -4,7 +4,7 @@ module signatures;
 // A zero formal is monomorphic, a negative spelling requires Binary.
 // A negative body denotes an immediate callback. Saved bindings are
 // SymbolEntry records copied into the same buffer after the parameters.
-// Only the MLIR frontend marks a completed monomorphic expression body.
+// Only the MLIR frontend marks a completed eligible monomorphic body.
 // Zero (including the function currently being parsed) is never eligible.
 const MlirCheckedBody = 1;
 type Signature { formal: i64, body: i64, error_enum: i64, saved: i64 }
