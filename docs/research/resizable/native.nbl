@@ -1,0 +1,60 @@
+use series;
+
+// This client never requests a pin. Treat an unexpected Busy as a
+// failed request instead of silently dropping an input sample.
+fn accept_edit(old: Series, edit: Edit) -> ArenaError!Series {
+    if (match edit { Edit.Applied(next) => 0, Edit.Busy => 1 }) { fail ArenaError.Exhausted; }
+    return match edit { Edit.Applied(next) => next, Edit.Busy => old };
+}
+
+// Keep nonzero input samples. The first three bytes choose payload words,
+// initial reserve and the number of words requested per growth (0 = stop).
+fn collect_samples(pool: Arena, reserve: i64, chunk: i64) -> ArenaError!i64 {
+    region scratch using pool {
+        var s = try series_new(scratch);
+        let initial = try series_edit(s, reserve, 0, 0);
+        s = try accept_edit(s, initial);
+        while (at(0) >= 0) {
+            let sample = at(0);
+            step();
+            if (sample != 0) {
+                let n = try series_len(s);
+                var target = 0;
+                if (n == try series_capacity(s)) { target = n + chunk; }
+                let edit = try series_edit(s, target, n + 1, sample);
+                s = try accept_edit(s, edit);
+            }
+        }
+        let count = try series_len(s);
+        let view = try series_view(s, 0, count);
+        var i = 0;
+        var energy = 0;
+        while (i < count) {
+            let value = try lens_read(view, i);
+            energy = energy + value * value;
+            i = i + 1;
+        }
+        decimal(count); put(32); decimal(try series_capacity(s)); put(32);
+        return energy;
+    }
+}
+
+fn run_samples() -> ArenaError!i64 {
+    if (at(2) < 0) { fail ArenaError.InvalidLayout; }
+    let pool = try arena_new(24 + 8 * at(0));
+    let reserve = at(1);
+    let chunk = at(2);
+    step(); step(); step();
+    return try collect_samples(pool, reserve, chunk);
+}
+
+fn main() -> i64 {
+    return match run_samples() {
+        Ok(total) => decimal(total) + put(10),
+        Err(e) => match e {
+            ArenaError.Exhausted => emit("full") + put(10),
+            ArenaError.Bounds => 2, ArenaError.InvalidLayout => 3,
+            ArenaError.Stale => 4, ArenaError.InvalidByte => 5, ArenaError.Retired => 6
+        }
+    };
+}

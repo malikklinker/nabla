@@ -1,0 +1,120 @@
+use series;
+
+// Test driver for sequences supplied on stdin. Each operand is a signed
+// big-endian word. Only the trusted harness supplies input to this driver.
+fn operand() -> i64 {
+    var n = 0;
+    var i = 0;
+    while (i < 8) {
+        n = n * 256 + at(0);
+        step();
+        i = i + 1;
+    }
+    return n;
+}
+
+fn mark(tag: i64, n: i64) -> i64 {
+    put(tag);
+    return n;
+}
+
+fn error(e: ArenaError) -> i64 := match e {
+    ArenaError.InvalidLayout => put(73), ArenaError.Bounds => put(66),
+    ArenaError.Stale => put(83), ArenaError.Exhausted => put(70),
+    ArenaError.InvalidByte => put(88), ArenaError.Retired => put(82)
+};
+
+fn rejected(s: Series, e: ArenaError) -> Series {
+    error(e);
+    return s;
+}
+
+fn applied(s: Series, edit: Edit) -> Series {
+    if (match edit { Edit.Applied(next) => 0, Edit.Busy => 1 }) { put(80); }
+    return match edit { Edit.Applied(next) => next, Edit.Busy => s };
+}
+
+fn missed(old: Lens, e: ArenaError) -> Lens {
+    error(e);
+    return old;
+}
+
+fn opened(old: Lens, result: Opening) -> Lens {
+    if (match result { Opening.Granted(v) => 0, Opening.Occupied => 1 }) { put(80); }
+    return match result { Opening.Granted(v) => v, Opening.Occupied => old };
+}
+
+fn snapshot(s: Series) -> ArenaError!i64 {
+    let n = try series_len(s);
+    let view = try series_view(s, 0, n);
+    put(32); decimal(try series_capacity(s)); put(32); decimal(n);
+    var i = 0;
+    while (i < n) {
+        put(32); decimal(try lens_read(view, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn replay() -> ArenaError!i64 {
+    let pool = try arena_new(40 + operand());
+    region scratch using pool {
+        var a = try series_new(scratch);
+        var b = try series_new(scratch);
+        var saved = a;
+        var view = try series_view(a, 0, 0);
+        var pin = view;
+        var prior = pin;
+        while (at(0) >= 0) {
+            let op = at(0);
+            step();
+            put(op);
+            if (op == 69) { // E edit with observable argument order
+                let edit = series_edit(a, mark(97, operand()), mark(98, operand()), mark(99, operand()));
+                a = match edit { Ok(v) => applied(a, v), Err(e) => rejected(a, e) };
+            }
+            if (op == 87) { // W write
+                if (match series_set(a, operand(), operand()) { Ok(v) => decimal(v), Err(e) => error(e) }) { return 1; }
+            }
+            if (op == 86) { // V tracked view or refresh
+                view = match series_view(a, operand(), operand()) {
+                    Ok(v) => v, Err(e) => missed(view, e)
+                };
+            }
+            if (op == 84) { // T read tracked
+                if (match lens_read(view, operand()) { Ok(v) => decimal(v), Err(e) => error(e) }) { return 1; }
+            }
+            if (op == 80) { // P pin
+                pin = match series_pin(a, operand(), operand()) {
+                    Ok(v) => opened(pin, v), Err(e) => missed(pin, e)
+                };
+            }
+            if (op == 76) { // L read pin
+                if (match lens_read(pin, operand()) { Ok(v) => decimal(v), Err(e) => error(e) }) { return 1; }
+            }
+            if (op == 68) { // D end and retain the old pin
+                prior = pin;
+                if (match lens_end(pin) { Ok(v) => decimal(v), Err(e) => error(e) }) { return 1; }
+            }
+            if (op == 79) { // O try to end the prior pin again
+                if (match lens_end(prior) { Ok(v) => decimal(v), Err(e) => error(e) }) { return 1; }
+            }
+            if (op == 67) { saved = a; } // C copy descriptor
+            if (op == 65) { // A write through copy
+                if (match series_set(saved, operand(), operand()) { Ok(v) => decimal(v), Err(e) => error(e) }) { return 1; }
+            }
+            if (op == 83) { // S swap selected series
+                let swap = a;
+                a = b;
+                b = swap;
+            }
+            put(32); decimal(arena_used(pool));
+            try snapshot(a);
+            try snapshot(b);
+            put(10);
+        }
+    }
+    return 0;
+}
+
+fn main() -> i64 := match replay() { Ok(v) => v, Err(e) => error(e) + 1 };

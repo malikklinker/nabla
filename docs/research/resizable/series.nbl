@@ -1,0 +1,102 @@
+module series;
+use words;
+
+// Experimental single-threaded protocol. Each series has its own fixed
+// control block. Word 0 is the revision, word 1 the signed pin serial.
+// Only a positive serial denotes a live pin. Both words start at zero.
+opaque type Series { scope: Region, control: Words, data: Words, size: i64, revision: i64 }
+opaque type Lens { series: Series, view: Window, serial: i64 }
+enum Edit { Applied(Series), Busy }
+enum Opening { Granted(Lens), Occupied }
+
+fn series_new(scope: Region) -> ArenaError!Series {
+    let control = try fixed_new(scope, 2);
+    return Series(scope, control, try fixed_new(scope, 0), 0, 0);
+}
+
+fn series_check(s: Series) -> ArenaError!i64 {
+    let header = try fixed_window(s.control, 0, 2);
+    if (try fixed_read(header, 0) != s.revision) { fail ArenaError.Stale; }
+    return try fixed_read(header, 1);
+}
+
+fn series_len(s: Series) -> ArenaError!i64 {
+    try series_check(s);
+    return s.size;
+}
+
+fn series_capacity(s: Series) -> ArenaError!i64 {
+    try series_check(s);
+    return fixed_length(s.data);
+}
+
+fn series_set(s: Series, index: i64, value: i64) -> ArenaError!i64 {
+    let n = try series_len(s);
+    if (index < 0 || index >= n) { fail ArenaError.Bounds; }
+    return try fixed_write(s.data, index, value);
+}
+
+// A tracked lens has serial zero. A pinned lens also checks the pin
+// identity so ending and reopening at the same revision cannot revive it.
+fn series_view(s: Series, start: i64, count: i64) -> ArenaError!Lens {
+    let n = try series_len(s);
+    if (start < 0 || count < 0 || count > n - start) { fail ArenaError.Bounds; }
+    return Lens(s, try fixed_window(s.data, start, count), 0);
+}
+
+fn series_pin(s: Series, start: i64, count: i64) -> ArenaError!Opening {
+    let lens = try series_view(s, start, count);
+    let last = try series_check(s);
+    if (last > 0) { return Opening.Occupied; }
+    if (last == 0 - 9223372036854775807) { fail ArenaError.Retired; }
+    let serial = 1 - last;
+    try fixed_write(s.control, 1, serial);
+    return Opening.Granted(Lens(s, lens.view, serial));
+}
+
+fn lens_read(lens: Lens, index: i64) -> ArenaError!i64 {
+    let active = try series_check(lens.series);
+    if (lens.serial != 0 && active != lens.serial) { fail ArenaError.Stale; }
+    return try fixed_read(lens.view, index);
+}
+
+fn lens_end(lens: Lens) -> ArenaError!i64 {
+    let active = try series_check(lens.series);
+    if (lens.serial == 0 || active != lens.serial) { fail ArenaError.Stale; }
+    return try fixed_write(lens.series.control, 1, 0 - active);
+}
+
+// Reserve at least 'target' words and set the logical length in one edit.
+// Pass the current length for reserve alone, zero target for within-capacity
+// resize, or the requested length as target for exact growth.
+fn series_edit(s: Series, target: i64, n: i64, fill: i64) -> ArenaError!Edit {
+    let active = try series_check(s);
+    if (target < 0 || n < 0 || target > 1152921504606846975 ||
+        n > 1152921504606846975) { fail ArenaError.InvalidLayout; }
+    let capacity = fixed_length(s.data);
+    if (n > capacity && n > target) { fail ArenaError.Exhausted; }
+    if (target <= capacity && n == s.size) { return Edit.Applied(s); }
+    if (active > 0) { return Edit.Busy; }
+    if (s.revision == 9223372036854775807) { fail ArenaError.Retired; }
+
+    // Reserve before writing. In this live region, with no intervening
+    // callbacks or reset, all subsequent indices fit by construction.
+    var data = s.data;
+    if (target > capacity) {
+        data = try fixed_new(s.scope, target);
+        let old = try fixed_window(s.data, 0, s.size);
+        var i = 0;
+        while (i < s.size && i < n) {
+            try fixed_write(data, i, try fixed_read(old, i));
+            i = i + 1;
+        }
+    }
+    var j = s.size;
+    while (j < n) {
+        try fixed_write(data, j, fill);
+        j = j + 1;
+    }
+    let next = s.revision + 1;
+    try fixed_write(s.control, 0, next);
+    return Edit.Applied(Series(s.scope, s.control, data, n, next));
+}
