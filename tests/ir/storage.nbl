@@ -1,0 +1,39 @@
+fn difference(x: i64, y: i64) -> i64 := x - y;
+fn fresh(size: i64) -> i64 := bytes_new(size);
+fn read_word(h: i64, offset: i64) -> i64 := load64(h, offset);
+fn write_word(h: i64, offset: i64, v: i64) -> i64 := store64(h, offset, v);
+
+fn alias_write(h: i64, other: i64, v: i64) -> i64 {
+    let alias = h;
+    store64(alias, 1, v);
+    return load64(other, 1);
+}
+
+fn ordered(h: i64, v: i64) -> i64 :=
+    difference(store64(h, 1, v), load64(h, 1));
+
+fn allocate_pair() -> i64 := difference(bytes_new(8), bytes_new(16));
+
+fn gate(flag: i64, h: i64, v: i64) -> i64 :=
+    flag && (load64(h, 1) || difference(store64(h, 1, v), bytes_new(0)));
+
+fn fail_order(h: i64) -> i64 :=
+    store64(h, load64(h, 99), bytes_new(0 - 1));
+
+fn countdown(h: i64) -> i64 {
+    while (load64(h, 1)) {
+        store64(h, 1, load64(h, 1) - 1);
+    }
+    return load64(h, 1);
+}
+
+fn discard(size: i64, h: i64) -> i64 {
+    bytes_new(size);
+    load64(h, 0);
+    return 0;
+}
+
+fn arguments(v: i64) -> i64 {
+    store64(bytes_new(16), store64(1, 0, v), load64(1, 0) + 1);
+    return load64(1, 0);
+}

@@ -65,15 +65,18 @@ prints stock MLIR directly from the same block. Run
 `./tools/emit-mlir examples/scalar.nbl` to inspect it. Only that optional
 command also accepts [return trees](../docs/research/scalar-mlir/README.md#pure-return-trees),
 [local updates and joins](../docs/research/scalar-mlir/README.md#local-updates-and-joins),
-[while loops](../docs/research/scalar-mlir/README.md#pure-while-loops)
-and [checked calls](../docs/research/scalar-mlir/README.md#checked-scalar-calls).
+[while loops](../docs/research/scalar-mlir/README.md#pure-while-loops),
+[checked calls](../docs/research/scalar-mlir/README.md#checked-scalar-calls)
+and [hosted word storage](../docs/research/scalar-mlir/README.md#hosted-word-storage).
 Blocks can contain initialized `let` and `var` bindings, assignments to
 `var` or by-value parameters, braced `if` with optional braced `else`,
 braced `while` and returns. Pure i64 expressions may call earlier checked
 monomorphic functions, including imports. A callee must have no hosted
 arena effect and use either `:=` or a block containing only `let`, braced
 conditionals and returns. All paths through that block must return.
-A loop, `var` or assignment anywhere in the body excludes the callee.
+Direct `bytes_new`, `load64` and `store64` expressions and call statements
+use the [hosted runtime](storage.md). Any such call, loop, `var` or
+assignment anywhere in the body excludes the callee.
 Calls on the right of `&&` or `||` execute only on the selected edge.
 Each assignment reads the values before its update.
 A loop tests the current values before each iteration and starts a fresh

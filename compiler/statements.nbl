@@ -3,7 +3,7 @@ use regions;
 use mlir_print;
 
 // Both targets use the same block parser. Only the MLIR target restricts
-// statements to pure scalar bindings, assignments, if, while and returns.
+// statements to scalar bindings, assignments, if, while, returns and hosted storage calls.
 enum BlockOutput { Native, Mlir(MlirSection) }
 // A nested block may fall through. Track its statement subset separately
 // from exits, including both arms even when only one reaches the join.
@@ -110,8 +110,10 @@ fn simple_statement(symbols: i64, tree: i64, result: i64, output: BlockOutput) -
     }
     let resolved = resolve(symbols);
     if (resolved.kind <= 251) {
-        if (is_mlir(output)) { fail("scalar IR requires an expression body"); }
-        return expression_statement(symbols,tree);
+        return match output {
+            BlockOutput.Native => expression_statement(symbols,tree),
+            BlockOutput.Mlir(section) => mlir_statement(symbols,tree,section)
+        };
     }
     let slot = resolved.slot;
     if (resolved.kind != 254) {

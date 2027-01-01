@@ -37,6 +37,7 @@ fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     // No defer/unwind or generic declarations on this target. Reuse the
     // cleanup stack for lexical bindings and the empty specialization queue
     // for value snapshots. Both must be empty again between functions.
+    let before = mlir_storage_calls(builder);
     let section = MlirSection(builder,0,0,state.tables.cleanup,state.tables.instances);
     if (at(0) != 123) {
         let body_ir = lower_ir_body(state,builder,1);
@@ -44,7 +45,7 @@ fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
         let status = print_mlir_block(body_ir,section,0);
         bytes_resize(section.bindings,0);
         emit("}"); put(10);
-        if (status) { return status; }
+        if (status || mlir_storage_calls(builder) != before) { return status; }
         return mlir_checked(symbols,slot);
     }
     // A later arm can still fail. Stage just this function, leaving whole
@@ -59,7 +60,7 @@ fn mlir_body(state: CompilerState, slot: i64, builder: IrBuilder) -> i64 {
     end_body(symbols);
     check_unused(symbols,state.tables.types);
     let status = stage(2);
-    if (status || !body.exits || !body.mlir_candidate) { return status; }
+    if (status || !body.exits || !body.mlir_candidate || mlir_storage_calls(builder) != before) { return status; }
     return mlir_checked(symbols,slot);
 }
 
@@ -205,5 +206,10 @@ fn compile_program(backend: Backend) -> i64 {
     }
     if (!scalar && !found && !library_mode()) { fail("missing main"); }
     instantiate(symbols,state.tree);
-    return check_unused(symbols,types);
+    check_unused(symbols,types);
+    return match backend {
+        Backend.Native => 0,
+        Backend.Scalar(builder) => 0,
+        Backend.Mlir(builder) => mlir_declarations(builder)
+    };
 }

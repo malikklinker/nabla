@@ -19,6 +19,7 @@ source tests/ir/diamond/check.sh
         python3 tests/ir/calls.py "$compiler.ir" "$compiler.mlir" "$tmp" >> "$compiler.mlir.out"
         python3 tests/ir/lets.py "$compiler.ir" "$compiler.mlir" "$tmp" "$compiler" >> "$compiler.mlir.out"
         python3 tests/ir/loops.py "$compiler.ir" "$compiler.mlir" "$tmp" "$compiler" >> "$compiler.mlir.out"
+        python3 tests/ir/storage.py "$compiler.ir" "$compiler.mlir" "$tmp" "$compiler" >> "$compiler.mlir.out"
         python3 tests/ir/check.py "$compiler.ir" "$tmp" "$compiler.probe"
         translate "$compiler" "$tmp/ir-native.nbl"
         "$tmp/program" </dev/null > "$tmp/ir.actual"

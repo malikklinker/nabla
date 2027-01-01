@@ -18,15 +18,20 @@ type IrRecord { code: i64, left: IrOperand, right: IrOperand }
 const IrConstant = 0;
 const IrNot = 1;
 
-fn new_ir_builder() -> IrBuilder := IrBuilder(bytes_new(size_of(i64)));
-fn ir_count(builder: IrBuilder) -> i64 := load64(builder.storage,0);
+// The MLIR storage count is cumulative across expression resets. Comparing
+// it at function boundaries includes nested and conditionally executed calls.
+// Both headers leave room for the same 26,214 complete instruction records.
+type IrHeader { count: i64, storage_calls: i64 }
+fn new_ir_builder() -> IrBuilder := IrBuilder(bytes_new(size_of(IrHeader)));
+fn ir_count(builder: IrBuilder) -> i64 := load64(builder.storage,offset_of(IrHeader,count));
+fn mlir_storage_calls(builder: IrBuilder) -> i64 := load64(builder.storage,offset_of(IrHeader,storage_calls));
 
 fn ir_reset(builder: IrBuilder) -> i64 {
-    bytes_resize(builder.storage,size_of(i64));
-    return store64(builder.storage,0,0);
+    bytes_resize(builder.storage,size_of(IrHeader));
+    return store64(builder.storage,offset_of(IrHeader,count),0);
 }
 
-fn ir_address(index: i64) -> i64 := size_of(i64) + index * size_of(IrRecord);
+fn ir_address(index: i64) -> i64 := size_of(IrHeader) + index * size_of(IrRecord);
 
 fn ir_reserve(builder: IrBuilder, code: i64) -> i64 {
     let index = ir_count(builder);
@@ -38,7 +43,7 @@ fn ir_reserve(builder: IrBuilder, code: i64) -> i64 {
         bytes_resize(builder.storage,address + size_of(IrRecord));
     }
     store64(builder.storage,address + offset_of(IrRecord,code),code);
-    store64(builder.storage,0,index + 1);
+    store64(builder.storage,offset_of(IrHeader,count),index + 1);
     return index;
 }
 
@@ -108,7 +113,7 @@ fn ir_instruction(builder: IrBuilder, index: i64) -> IrInstruction {
 // and one operand per argument edge (40 + 16 < 64 bytes per node).
 // The tail grows in call order, the records in result definition order.
 const MlirCallCode = 0 - 1;
-type MlirCall { declaration: i64, arguments: i64, count: i64 }
+type MlirCall { declaration: i64, arguments: i64, count: i64, hosted: i64 }
 
 fn mlir_prepare(builder: IrBuilder, tree: i64) -> i64 {
     var pos = size_of(TreeHeader);
@@ -132,6 +137,10 @@ fn mlir_call_result(builder: IrBuilder, call: MlirCall) -> IrValue {
     store64(builder.storage,address + offset_of(MlirCall,declaration),call.declaration);
     store64(builder.storage,address + offset_of(MlirCall,arguments),call.arguments);
     store64(builder.storage,address + offset_of(MlirCall,count),call.count);
+    store64(builder.storage,address + offset_of(MlirCall,hosted),call.hosted);
+    if (call.hosted) {
+        store64(builder.storage,offset_of(IrHeader,storage_calls),mlir_storage_calls(builder) + 1);
+    }
     return IrValue.Temporary(index);
 }
 
@@ -139,7 +148,8 @@ fn mlir_read_call(builder: IrBuilder, index: i64) -> MlirCall {
     let address = ir_address(index) + offset_of(IrRecord,left);
     return MlirCall(load64(builder.storage,address + offset_of(MlirCall,declaration)),
                     load64(builder.storage,address + offset_of(MlirCall,arguments)),
-                    load64(builder.storage,address + offset_of(MlirCall,count)));
+                    load64(builder.storage,address + offset_of(MlirCall,count)),
+                    load64(builder.storage,address + offset_of(MlirCall,hosted)));
 }
 
 // A guarded logical uses its one result slot *before* the RHS. The

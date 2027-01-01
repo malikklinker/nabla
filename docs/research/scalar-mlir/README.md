@@ -104,9 +104,10 @@ fn walk(x: i64, n: i64) -> i64 {
 **Eligibility.** The loader flattens dependencies first into one scope.
 The existing resolver and signature checks select the declaration, enforce
 arity (0 through 250) and check argument types. Only the MLIR path marks
-a completed monomorphic i64 signature with no hosted arena effect. Both
+a completed monomorphic i64 signature with no hosted arena effect or
+[storage call](#hosted-word-storage). Both
 `:=` and a subset of the existing block forms qualify. The scalar lowerer
-checks each expression, including skipped operands. Calls can only refer
+checks each expression, including skipped operands. User calls can only refer
 to earlier marked declarations. The current signature stays unmarked
 throughout its body, so a recursive call fails even under `0 &&`.
 
@@ -130,7 +131,7 @@ total. If the right subtree contains a checked call, the printer uses
 [explicit branches](#short-circuit-calls) instead. Constant evaluation
 and ordinary `emit-ir` still reject calls.
 
-**Storage.** The MLIR-only record carries the resolved declaration start
+**Call records.** The MLIR-only record carries the resolved declaration start
 and a slice of ordered operands in the same [builder](../../../compiler/ir_block.nbl).
 The front reserves one 40-byte instruction slot per 64-byte expression
 node. At the end, each call reserves 16 bytes per argument before visiting
@@ -178,7 +179,8 @@ termination or resource bounds.
 can double the work at each level.
 
 **Lowering.** A depth-bounded scan of the checked right subtree looks
-for `ExprMlirCall`, including under groups, negation and other operators.
+for `ExprMlirCall` or a supported hosted call, including under groups,
+negation and other operators.
 The normal walk still checks both operands in order, even under a
 constant condition. A guard reserves the logical operation's existing
 slot before building the right operand. The slot holds the left operand,
@@ -219,6 +221,64 @@ verification. These are finite observations. They establish neither
 a general equivalence nor a mapping of optimized calls. A next check
 could track call sites through stock simplification of a constant guard.
 
+## Hosted word storage
+
+The optional MLIR frontend accepts direct `bytes_new`, `load64` and
+`store64` in scalar expressions and as standalone call statements.
+The existing resolver, arity and i64 checks apply before lowering.
+A local hiding an intrinsic is a value. A similar spelling such as
+`load64x` still needs a checked source declaration. Other storage
+intrinsics, arbitrary discarded expressions and cleanup remain excluded.
+Ordinary `emit-ir` still rejects storage calls with E120.
+
+The [lowerer](../../../compiler/ir_lower.nbl) recognizes the exact token of
+a checked call and reuses the ordered argument slices and logical guards.
+The [printer](../../../compiler/mlir_print.nbl) emits `func.call` to
+`@n_bytes_new`, `@n_load64` and `@n_store64`. Units using storage get
+one set of private external declarations at the end, with no purity
+attributes. Link the whole unit and its host to **one** instance of
+[the runtime](../../../bootstrap/runtime.h). Its [existing contract](../../../spec/storage.md)
+governs stable i64 handles, bounds, byte order, failures and exhaustion.
+For example, allocating a private stack buffer for each call to
+`sum_words` would lose the first handle's contents after return and
+allow a ninth allocation. Even an unused load can abort. Hoisting
+`load64(99, 0)` out of `0 && load64(99, 0)` would introduce a failure.
+
+The builder counts emitted storage calls across expression resets. A
+change anywhere in a body, including a skipped operand or either arm,
+prevents marking that function as a checked callee. The extra header
+word fits the existing buffer without reducing its instruction capacity.
+No state is retained from individual expression trees. The publication
+boundary remains `tools/emit-mlir`. A failing raw stream may lack the
+final declarations.
+
+Run `./nabla test` for [source and rejection checks](../../../tests/ir/storage.py).
+For stock CPU execution, put MLIR and LLVM 19 tools on PATH, including
+`mlir-opt`, `mlir-translate` and `llc`, and run from the root.
+
+```sh
+./tools/emit-mlir tests/ir/storage.nbl | mlir-opt
+python3 -B docs/research/scalar-mlir/storage.py
+```
+
+The [harness](storage.py) combines the [typed cases](../../../tests/ir/storage.nbl)
+with the original [sum](../mlir-control-flow/sum_words.nbl) and
+[dot](../mlir-control-flow/dot_words.nbl). It compares status and both
+streams with independent Python expectations in fresh processes.
+Each process can make several calls, alternating between the host and
+the emitted functions. On x86-64 Linux with Debian LLVM 19.1.7, both
+generations matched 32 scenarios each in native execution, stock CPU
+lowering and CPU lowering after canonicalization and CSE. The ninth
+sum and fifth dot fail with E002. Three verifying edits change the target,
+order or handle. Two preserve the immediate result and become observable
+only on a subsequent host allocation or read.
+
+These checks assume the hosted C calling convention and trusted tools.
+They establish no general equivalence, GPU support or performance result.
+Structured numerical storage and its ownership, shape, aliasing and
+failure rules remain open. A next independent check could trace the
+dynamic argument order of nested stores across loop backedges.
+
 ## Can the statement parser emit two returning arms directly?
 
 Run the [source examples](../../../tests/ir/returns.nbl) and the separate
@@ -240,7 +300,7 @@ fn route(flag: i64, left: i64, right: i64) -> i64 {
 in one `if` with an explicit `else`. Each arm ends with one direct
 return or another [conditional](#pure-return-trees). Blocks can begin with
 [immutable locals](#scoped-immutable-locals). All expressions
-must satisfy the same pure, total i64 rules as a scalar body. The
+in this example satisfy the pure, total i64 rules of a scalar body. The
 declaration, parameter, module and expression limits stay the same.
 The [ordinary scalar command](../../../spec/scalar-ir.md)
 still rejects this file with E120. The optional command retains that
@@ -251,8 +311,8 @@ the common `:=` fallback.
 dispatches conditions and returns to the selected output. For branches
 that continue, see [local updates and joins](#local-updates-and-joins).
 For loops see [pure while loops](#pure-while-loops). Cleanup remains excluded. [Scalar lowering](../../../compiler/ir_lower.nbl)
-allows only [checked calls](#checked-scalar-calls). It rejects storage
-intrinsics and effects even in skipped operands and unreachable arms.
+allows [checked calls](#checked-scalar-calls) and [hosted word storage](#hosted-word-storage).
+It rejects other intrinsics even in skipped operands and unreachable arms.
 Eager logical arithmetic would be wrong for `0 && put(65)`. The native
 evaluation skips the write.
 
@@ -467,8 +527,8 @@ It must be empty again before leaving the function. The 1 MiB buffer fits
 at depth 256 fit. New mutable locals also consume this space. Wide joins
 can reach the existing 64 MiB staging bound. Either overflow fails with
 E002. The wrapper publishes nothing on failure. Revisit these storage
-choices before allowing specialization or cleanup. Calls, storage,
-effects and cleanup remain excluded.
+choices before allowing specialization or cleanup. These join fixtures
+use only pure scalar arithmetic.
 
 **Measured** on x86-64 Linux with Debian MLIR 19.1.7. Both generations
 matched the [independent reference](joins.mlir) in complete generic readback
@@ -678,8 +738,8 @@ boundary. No compiler, ABI or default suite change is required.
 * Before public enablement, check the shared source lowering independently,
   exercise supported toolchains and limits, and decide symbol, entry and
   failure conventions.
-* Keep effects and buffers out. The [control-flow
-  experiments](../mlir-control-flow/README.md) supply trace tests and
+* Keep other effects and structured memory separate from hosted handles.
+  The [control-flow experiments](../mlir-control-flow/README.md) supply trace tests and
   counterexamples for future work. They rely on restricted paths, parser
   hooks, counter bounds or fresh private allocations. Their assumptions
   do not generalize to arbitrary calls, statements or storage.
