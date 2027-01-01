@@ -1,0 +1,44 @@
+// Observers only for the traced copy of the native function.
+fn record(kind: i64, index: i64, value: i64) -> i64 {
+    decimal(kind); put(32); decimal(index); put(32); decimal(value); return put(32);
+}
+
+fn traced_new(scope: Region, n: i64) -> ArenaError!Words {
+    let data = try fixed_new(scope, n);
+    record(1, n, n * 8);
+    return data;
+}
+
+type TracedWindow { view: Window, start: i64 }
+
+fn traced_length(trace: TracedWindow) -> i64 := window_length(trace.view);
+
+fn traced_window(data: Words, start: i64, count: i64) -> ArenaError!TracedWindow {
+    let view = try fixed_window(data, start, count);
+    record(2, start, count);
+    return TracedWindow(view, start);
+}
+
+fn traced_write(data: Words, i: i64, value: i64) -> ArenaError!i64 {
+    try fixed_write(data, i, value);
+    return record(3, i, value);
+}
+
+fn traced_read(trace: TracedWindow, j: i64) -> ArenaError!i64 {
+    let value = try fixed_read(trace.view, j);
+    record(4, trace.start + j, value);
+    return value;
+}
+
+fn error_code(e: ArenaError) -> i64 := match e {
+    ArenaError.InvalidLayout => 1, ArenaError.Exhausted => 2, ArenaError.Bounds => 3,
+    ArenaError.Stale => 4, ArenaError.InvalidByte => 5, ArenaError.Retired => 6
+};
+
+fn success(value: i64) -> i64 {
+    decimal(0); put(32); decimal(value); return put(10);
+}
+
+fn failure(e: ArenaError) -> i64 {
+    decimal(error_code(e)); put(32); decimal(0); return put(10);
+}
