@@ -13,7 +13,9 @@ env = dict(os.environ, NABLA_LIBRARY="1", NABLA_DIAGNOSTICS="1")
 dep.write_bytes(Path("tests/ir/storage.nbl").read_bytes())
 output = subprocess.check_output(command)
 for name, signature in [(b"bytes_new", b"i64"), (b"load64", b"i64, i64"),
-                        (b"store64", b"i64, i64, i64")]:
+                        (b"store64", b"i64, i64, i64"), (b"bytes_len", b"i64"),
+                        (b"bytes_resize", b"i64, i64"), (b"bytes_get", b"i64, i64"),
+                        (b"bytes_set", b"i64, i64, i64")]:
     assert output.count(b"func.func private @n_" + name + b"(" + signature + b") -> i64") == 1
     assert b"func.call @n_" + name + b"(" in output
 assert b"memref" not in output
@@ -24,7 +26,13 @@ assert gate.rindex(b"\n^rhs") < gate.index(b"@n_store64") < gate.index(b"@n_byte
 assert gate.index(b"@n_bytes_new") < gate.index(b"@nabla_difference") < gate.index(b"\n^logic")
 sys.stdout.buffer.write(output)
 
-for call in ("bytes_new(1)", "load64(1,0)", "store64(1,0,1)"):
+# Existing word-only units retain their original three declarations.
+dep.write_text("fn old()->i64 := load64(bytes_new(8),0);")
+old = subprocess.check_output(command)
+assert old.count(b"func.func private") == 3 and b"@n_bytes_len" not in old
+
+for call in ("bytes_new(1)", "load64(1,0)", "store64(1,0,1)", "bytes_len(1)",
+             "bytes_resize(1,8)", "bytes_get(1,0)", "bytes_set(1,0,1)"):
     for body in (f":= {call};", f"{{ {call}; return 0; }}"):
         source = f"fn f()->i64 {body}".encode()
         result = subprocess.run([ir], input=source, env=env, capture_output=True)
@@ -39,8 +47,12 @@ for body in [
     "{ if (load64(x,0)) { return 1; } return 2; }",
     "{ if (1) { return 1; } else { return load64(x,0); } }",
     "{ store64(x,0,x); return x; }",
+    ":= 1 || bytes_len(1);", ":= id(0 && bytes_get(x,0));",
+    "{ store64(1,0,2); bytes_resize(1,8); return 0; }",
+    "{ let v=0 && bytes_resize(x,0); return v; }",
+    "{ if (1) { return x; } else { return bytes_set(x,0,0); } }",
 ]:
-    dep.write_text(prefix + "fn effect(x:i64)->i64 " + body +
+    dep.write_text(prefix + "fn prior(x:i64)->i64 " + body + "fn effect(x:i64)->i64 " + body +
                    "fn load64x(load64:i64)->i64 := load64; fn ok()->i64 := load64x(1);")
     output = subprocess.check_output(command)
     assert b"func.call @nabla_load64x(" in output
@@ -55,11 +67,13 @@ diagnostics = [
     "{ store64(1,0); return 0; }", "{ bytes_new(0,1); return 0; }",
     "{ load64(1); return 0; }", "{ let load64=1; return load64(1,0); }",
     "{ store64(1,0,2); return missing; }",
+    ":= bytes_len();", ":= 1 || bytes_resize(1);", "{ bytes_get(1,0,1); return 0; }",
+    "{ bytes_set(1,0); return 0; }", "{ let bytes_get=1; return bytes_get(1,0); }",
 ]
 unsupported = [
     "{ store64(1,0,2) + 1; return 0; }", "{ id(1); return 0; }",
-    "{ store64(1,0,2); bytes_resize(1,8); return 0; }",
-    ":= 1 || bytes_len(1);", ":= load64(1, put(0));",
+    "{ bytes_resize(1,8) + 1; return 0; }", ":= 1 || bytes_len(put(1));",
+    ":= load64(1, put(0));",
 ]
 for tail in diagnostics + unsupported:
     source = (prefix + "fn bad()->i64 " + tail).encode()

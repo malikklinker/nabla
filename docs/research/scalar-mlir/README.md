@@ -223,20 +223,23 @@ could track call sites through stock simplification of a constant guard.
 
 ## Hosted word storage
 
-The optional MLIR frontend accepts direct `bytes_new`, `load64` and
-`store64` in scalar expressions and as standalone call statements.
+The optional MLIR frontend accepts direct `bytes_new`, `bytes_len`,
+`bytes_resize`, `bytes_get`, `bytes_set`, `load64` and `store64` in scalar
+expressions and as standalone call statements.
 The existing resolver, arity and i64 checks apply before lowering.
 A local hiding an intrinsic is a value. A similar spelling such as
-`load64x` still needs a checked source declaration. Other storage
-intrinsics, arbitrary discarded expressions and cleanup remain excluded.
+`load64x` still needs a checked source declaration. Arbitrary discarded
+expressions, cleanup and calls to effectful user functions remain excluded.
 Ordinary `emit-ir` still rejects storage calls with E120.
 
 The [lowerer](../../../compiler/ir_lower.nbl) recognizes the exact token of
 a checked call and reuses the ordered argument slices and logical guards.
-The [printer](../../../compiler/mlir_print.nbl) emits `func.call` to
-`@n_bytes_new`, `@n_load64` and `@n_store64`. Units using storage get
-one set of private external declarations at the end, with no purity
-attributes. Link the whole unit and its host to **one** instance of
+The [printer](../../../compiler/mlir_print.nbl) emits `func.call` to the
+existing `@n_` symbols. Storage units keep the original three private
+external declarations for allocation and word access. Only units that
+use length, resize or byte access get the four additional declarations.
+None has purity or speculation attributes. Link the whole unit and its
+host to **one** instance of
 [the runtime](../../../bootstrap/runtime.h). Its [existing contract](../../../spec/storage.md)
 governs stable i64 handles, bounds, byte order, failures and exhaustion.
 For example, allocating a private stack buffer for each call to
@@ -244,17 +247,27 @@ For example, allocating a private stack buffer for each call to
 allow a ninth allocation. Even an unused load can abort. Hoisting
 `load64(99, 0)` out of `0 && load64(99, 0)` would introduce a failure.
 
-The builder counts emitted storage calls across expression resets. A
-change anywhere in a body, including a skipped operand or either arm,
-prevents marking that function as a checked callee. The extra header
-word fits the existing buffer without reducing its instruction capacity.
+A resize through any copy of a handle affects all aliases. After shrinking
+a nine-byte buffer to four and growing it back to nine, an unaligned
+`load64(h, 1)` sees the three surviving bytes followed by five zeroes.
+Reusing a previous load or moving it before the growth can change the
+value or introduce E002. Argument effects run left to right before the
+runtime checks the handle, then the size or index, then the byte value.
+Allocation checks size before slot exhaustion.
+
+The builder counts emitted storage calls across expression resets. The
+magnitude grows on every call, including a skipped operand or either arm.
+A change anywhere in a body prevents marking it as a checked callee.
+A negative count requests the additional declarations without growing the
+header or reducing instruction capacity.
 No state is retained from individual expression trees. The publication
 boundary remains `tools/emit-mlir`. A failing raw stream may lack the
 final declarations.
 
 Run `./nabla test` for [source and rejection checks](../../../tests/ir/storage.py).
 For stock CPU execution, put MLIR and LLVM 19 tools on PATH, including
-`mlir-opt`, `mlir-translate` and `llc`, and run from the root.
+`mlir-opt`, `mlir-translate` and `llc`. The failure order check also uses
+GNU `stdbuf`. Run from the root.
 
 ```sh
 ./tools/emit-mlir tests/ir/storage.nbl | mlir-opt
@@ -267,11 +280,15 @@ with the original [sum](../mlir-control-flow/sum_words.nbl) and
 streams with independent Python expectations in fresh processes.
 Each process can make several calls, alternating between the host and
 the emitted functions. On x86-64 Linux with Debian LLVM 19.1.7, both
-generations matched 32 scenarios each in native execution, stock CPU
-lowering and CPU lowering after canonicalization and CSE. The ninth
-sum and fifth dot fail with E002. Three verifying edits change the target,
-order or handle. Two preserve the immediate result and become observable
-only on a subsequent host allocation or read.
+generations matched 60 scenarios each in native execution, stock CPU
+lowering and CPU lowering after canonicalization and CSE. A Python
+bytearray models overlapping words across truncation and regrowth.
+The ninth sum and fifth dot fail with E002. For 33 failures with prior
+output, separate runs with unbuffered stdout checked the merged stream
+order. Four verifying edits change the target, order or handle. Three
+preserve the immediate result. For example, replacing `bytes_get(h, 0)`
+on a fresh nine-byte buffer with `bytes_resize(h, 0)` also returns zero.
+The next host length query distinguishes nine from zero.
 
 These checks assume the hosted C calling convention and trusted tools.
 They establish no general equivalence, GPU support or performance result.
@@ -311,7 +328,7 @@ the common `:=` fallback.
 dispatches conditions and returns to the selected output. For branches
 that continue, see [local updates and joins](#local-updates-and-joins).
 For loops see [pure while loops](#pure-while-loops). Cleanup remains excluded. [Scalar lowering](../../../compiler/ir_lower.nbl)
-allows [checked calls](#checked-scalar-calls) and [hosted word storage](#hosted-word-storage).
+allows [checked calls](#checked-scalar-calls) and [hosted byte and word storage](#hosted-word-storage).
 It rejects other intrinsics even in skipped operands and unreachable arms.
 Eager logical arithmetic would be wrong for `0 && put(65)`. The native
 evaluation skips the write.

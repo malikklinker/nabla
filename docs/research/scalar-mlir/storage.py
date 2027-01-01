@@ -19,6 +19,8 @@ DOT = (2, -3, 1, 4)
 BAD = "invalid handle"
 BOUNDS = "word out of bounds"
 FULL = "too many buffers"
+INDEX = "index out of bounds"
+LIMIT = 1048576
 
 
 def cases():
@@ -30,6 +32,8 @@ def cases():
            ("ordered", 1, -4, 4), ("load64", 1, 1, -4)]
     # A same-signature call to bytes_len(1) would also return 2 here.
     yield [("bytes_new", 2, 1), ("fresh", 1, 2), ("bytes_new", 0, 3)]
+    # A read redirected to resize also returns zero, but changes the length.
+    yield [FIRST, ("read_byte", 1, 0, 0), ("bytes_len", 1, 9)]
     yield [("arguments", MAX, MIN), ("load64", 1, 0, MIN), ("fresh", 0, 2)]
     yield [("allocate_pair", -1), ("bytes_len", 1, 8), ("bytes_len", 2, 16),
            ("bytes_new", 1, 3)]
@@ -53,6 +57,47 @@ def cases():
         yield [("fresh", size, "invalid size")]
     yield [("fresh", 0, i) for i in range(1, 9)] + [("fresh", -1, "invalid size")]
 
+    yield [("byte_arguments", 255, 255), ("bytes_get", 1, 0, 255), ("fresh", 0, 2)]
+    yield [("byte_gate", 0, 99, -1, 0), ("fresh", 0, 1), ("byte_gate", MIN, 1, 123, 0),
+           ("byte_gate", 1, 1, 256, 1), ("length", 1, 1), ("read_byte", 1, 0, 123)]
+    yield [("byte_gate", 1, 99, 0, BAD)]
+    yield [("fresh", 0, 1), ("byte_failure", 1, INDEX)]
+    yield [NEW, ("byte_failure", 1, "invalid size")]
+    yield [NEW, ("discard_byte", 1, 7, 0), ("discard_byte", 1, 8, INDEX)]
+    yield [FIRST, ("fresh", 2, 2), ("bytes_set", 2, 0, 42, 0),
+           ("resize_alias", 1, 2, 0, 2), ("read_byte", 2, 0, 42),
+           ("resize_alias", 1, 1, LIMIT, LIMIT), ("write_byte", 1, LIMIT - 1, 255, 0),
+           ("bytes_get", 1, LIMIT - 1, 255), ("read_byte", 1, LIMIT, INDEX)]
+    yield [("fresh", 0, i) for i in range(1, 9)] + [
+        ("resize", 8, 1, 0), ("length", 8, 1), ("fresh", 0, FULL)]
+
+    # Independently model unaligned overlapping reads, truncation and regrowth.
+    data = bytearray(9)
+    data[1:] = (-2).to_bytes(8, "little", signed=True)
+    steps = [FIRST, ("write_word", 1, 1, -2, 0), ("read_byte", 1, 1, data[1])]
+    data[2] = 128
+    steps.append(("write_byte", 1, 2, data[2], 0))
+    for size in (9, 4, 9, 0, 9):
+        data = data[:size].ljust(size, b"\0")
+        steps.extend([("resize_alias", 1, 1, size, size), ("bytes_len", 1, size)])
+        if size == 9:
+            for offset in (0, 1):
+                value = int.from_bytes(data[offset:offset+8], "little", signed=True)
+                steps.append(("read_word", 1, offset, value))
+    yield steps
+    yield [FIRST, ("bytes_resize", 1, 8, 0), ("read_word", 1, 1, BOUNDS)]
+    yield [("length", 0, BAD)]
+    yield [NEW, ("resize", 2, -1, BAD)]
+    yield [NEW, ("read_byte", MIN, MAX, BAD)]
+    yield [NEW, ("write_byte", 2, -1, 256, BAD)]
+    for i in (-1, 8, MAX):
+        yield [NEW, ("read_byte", 1, i, INDEX)]
+        yield [NEW, ("write_byte", 1, i, 256, INDEX)]
+    for size in (-1, LIMIT + 1, MAX):
+        yield [NEW, ("resize", 1, size, "invalid size")]
+    for value in (MIN, -1, 256, MAX):
+        yield [NEW, ("write_byte", 1, 0, value, "invalid byte")]
+
     # Original #82 and #83 sources. Check later reads even for zero trips.
     for n in (-1, 0, 1, 2, 3, 4, 5):
         k = n if 1 <= n <= 4 else 0
@@ -66,7 +111,7 @@ def cases():
 
 
 def drivers(work, rows):
-    # The C observer calls the three existing runtime functions directly
+    # The C observer calls the existing runtime functions directly
     # between calls to the lowered source, all linked to one runtime.h.
     host = ['#include "bootstrap/runtime.h"']
     native = ["use storage;", "fn main()->i64 {"]
@@ -78,7 +123,7 @@ def drivers(work, rows):
         for name, *args, _ in steps:
             text = ", ".join(map(literal, args))
             native.append(f"decimal({name}({text})); put(10);")
-            if name in ("bytes_new", "bytes_len", "load64", "store64"):
+            if name in ("bytes_new", "bytes_len", "bytes_set", "bytes_get", "bytes_resize", "load64", "store64"):
                 symbol = "n_" + name
             else:
                 symbol = "nabla_" + name
@@ -123,8 +168,8 @@ def controls(work, raw, rows):
     store, load = [i for i, line in enumerate(lines) if "func.call @n_" in line]
     lines[store - 1:load + 1] = lines[load - 1:load + 1] + lines[store - 1:store + 1]
     edits = [
-        (2, {2: 2}, raw.replace("@n_bytes_new(%arg_size)", "@n_bytes_len(%arg_size)") +
-         "func.func private @n_bytes_len(i64) -> i64\n"),
+        (2, {2: 2}, raw.replace("@n_bytes_new(%arg_size)", "@n_bytes_len(%arg_size)")),
+        (3, {2: 0}, raw.replace("@n_bytes_get(%arg_h, %arg_i)", "@n_bytes_resize(%arg_h, %arg_i)", 1)),
         (1, {2: -7, 3: -13}, raw.replace(ordered, "".join(lines))),
         (0, {4: 0, 6: 0}, raw.replace("@n_store64(%arg_h, %v0,", "@n_store64(%arg_other, %v0,", 1)),
     ]
@@ -157,7 +202,14 @@ def check(work):
             binary = work / native if passes is None else build(work, raw, passes)
             for i, steps in enumerate(rows):
                 got = execute(binary, i)
-                require(got == expected(steps), (generation, mode, steps, got, expected(steps)))
+                want = expected(steps)
+                require(got == want, (generation, mode, steps, got, want))
+                if want[0] and want[1]:
+                    # Observe order separately, without stdout buffering across exit(1).
+                    merged = subprocess.run(["stdbuf", "-o0", binary], input=bytes([i]),
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5)
+                    require((merged.returncode, merged.stdout) == (1, want[1] + want[2]),
+                            (generation, mode, steps, merged.stdout))
             print(f"{generation} {mode}: {len(rows)} fresh processes matched status and both streams")
     controls(work, second, rows)
 

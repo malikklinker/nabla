@@ -20,7 +20,9 @@ const IrNot = 1;
 
 // The MLIR storage count is cumulative across expression resets. Comparing
 // it at function boundaries includes nested and conditionally executed calls.
-// Both headers leave room for the same 26,214 complete instruction records.
+// Its magnitude counts calls, its sign records whether to emit the extra
+// byte declarations. Even one call per source byte fits. Keeping the header
+// at 16 bytes leaves room for all 26,214 complete instruction records.
 type IrHeader { count: i64, storage_calls: i64 }
 fn new_ir_builder() -> IrBuilder := IrBuilder(bytes_new(size_of(IrHeader)));
 fn ir_count(builder: IrBuilder) -> i64 := load64(builder.storage,offset_of(IrHeader,count));
@@ -131,7 +133,7 @@ fn mlir_arguments(builder: IrBuilder, count: i64) -> i64 {
     return start;
 }
 
-fn mlir_call_result(builder: IrBuilder, call: MlirCall) -> IrValue {
+fn mlir_call_result(builder: IrBuilder, call: MlirCall, extended: i64) -> IrValue {
     let index = ir_reserve(builder,MlirCallCode);
     let address = ir_address(index) + offset_of(IrRecord,left);
     store64(builder.storage,address + offset_of(MlirCall,declaration),call.declaration);
@@ -139,7 +141,11 @@ fn mlir_call_result(builder: IrBuilder, call: MlirCall) -> IrValue {
     store64(builder.storage,address + offset_of(MlirCall,count),call.count);
     store64(builder.storage,address + offset_of(MlirCall,hosted),call.hosted);
     if (call.hosted) {
-        store64(builder.storage,offset_of(IrHeader,storage_calls),mlir_storage_calls(builder) + 1);
+        var count = mlir_storage_calls(builder);
+        if (extended && count > 0) { count = 0 - count; }
+        if (extended || count < 0) { count = count - 1; }
+        else { count = count + 1; }
+        store64(builder.storage,offset_of(IrHeader,storage_calls),count);
     }
     return IrValue.Temporary(index);
 }

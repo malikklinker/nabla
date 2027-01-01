@@ -221,10 +221,17 @@ fn mlir_join(section: MlirSection, id: i64, yes: i64, no: i64) -> MlirSection {
 // The host supplies one instance of bootstrap/runtime.h for the module.
 // No effect or speculation attributes, including on potentially failing reads.
 fn mlir_declarations(builder: IrBuilder) -> i64 {
-    if (mlir_storage_calls(builder)) {
+    let calls = mlir_storage_calls(builder);
+    if (calls) {
         emit("func.func private @n_bytes_new(i64) -> i64"); put(10);
         emit("func.func private @n_load64(i64, i64) -> i64"); put(10);
         emit("func.func private @n_store64(i64, i64, i64) -> i64"); put(10);
+    }
+    if (calls < 0) {
+        emit("func.func private @n_bytes_len(i64) -> i64"); put(10);
+        emit("func.func private @n_bytes_resize(i64, i64) -> i64"); put(10);
+        emit("func.func private @n_bytes_get(i64, i64) -> i64"); put(10);
+        emit("func.func private @n_bytes_set(i64, i64, i64) -> i64"); put(10);
     }
     return 0;
 }
@@ -334,10 +341,10 @@ fn print_mlir_block(body_ir: IrBlock, section: MlirSection, condition: i64) -> i
 }
 
 fn mlir_statement(symbols: i64, tree: i64, section: MlirSection) -> i64 {
-    if (!mlir_storage()) { fail("scalar IR requires an expression body"); }
+    if (!mlir_storage().arity) { fail("scalar IR requires an expression body"); }
     let root = scalar_root(symbols,tree);
     // Reject binary tails and other discarded expressions.
-    if (!mlir_storage_arity(read_node(tree,root))) { fail("scalar IR requires an expression body"); }
+    if (!mlir_storage_call(read_node(tree,root)).arity) { fail("scalar IR requires an expression body"); }
     mlir_instructions(lower_expression(section.builder,tree,root,1),section);
     return 0;
 }

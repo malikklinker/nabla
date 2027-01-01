@@ -37,3 +37,31 @@ fn arguments(v: i64) -> i64 {
     store64(bytes_new(16), store64(1, 0, v), load64(1, 0) + 1);
     return load64(1, 0);
 }
+
+fn length(h: i64) -> i64 := bytes_len(h);
+fn resize(h: i64, size: i64) -> i64 := bytes_resize(h, size);
+fn read_byte(h: i64, i: i64) -> i64 := bytes_get(h, i);
+fn write_byte(h: i64, i: i64, v: i64) -> i64 := bytes_set(h, i, v);
+
+fn resize_alias(h: i64, other: i64, size: i64) -> i64 {
+    let alias = h;
+    bytes_resize(alias, size);
+    return bytes_len(other);
+}
+
+fn byte_gate(flag: i64, h: i64, v: i64) -> i64 :=
+    flag && (bytes_len(h) || difference(bytes_resize(h, 1), bytes_set(h, 0, v)));
+
+fn byte_arguments(v: i64) -> i64 {
+    bytes_set(bytes_new(0), bytes_resize(1, 1), bytes_get(1, 0) + v);
+    return bytes_get(1, 0);
+}
+
+fn byte_failure(h: i64) -> i64 :=
+    bytes_set(h, bytes_get(h, 0), bytes_resize(h, 0 - 1));
+
+fn discard_byte(h: i64, i: i64) -> i64 {
+    bytes_len(h);
+    bytes_get(h, i);
+    return 0;
+}
