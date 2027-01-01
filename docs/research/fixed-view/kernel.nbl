@@ -1,0 +1,21 @@
+use words;
+
+fn kernel(pool: Arena, n: i64, start: i64, count: i64, a: i64, b: i64) -> ArenaError!i64 {
+    region scratch using pool {
+        let data = try fixed_new(scratch, n);
+        let view = try fixed_window(data, start, count);
+        var i = 0;
+        while (i < fixed_length(data)) {
+            try fixed_write(data, i, a + b * i);
+            i = i + 1;
+        }
+        var sum = 0;
+        var j = 0;
+        while (j < window_length(view)) {
+            let v = try fixed_read(view, j);
+            sum = sum + v * v;
+            j = j + 1;
+        }
+        return sum;
+    }
+}

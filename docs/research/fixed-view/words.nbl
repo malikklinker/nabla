@@ -1,0 +1,49 @@
+module words;
+use std.region;
+
+// Native comparison model. The backing slices and both lengths stay private.
+opaque type Words { storage: RegionSlice, size: i64 }
+opaque type Window { storage: RegionSlice, size: i64 }
+
+fn fixed_new(scope: Region, n: i64) -> ArenaError!Words {
+    if (n < 0 || n > 1152921504606846975) { fail ArenaError.InvalidLayout; }
+    return Words(try region_alloc(scope, n * 8, 8), n);
+}
+
+fn fixed_window(data: Words, start: i64, count: i64) -> ArenaError!Window {
+    if (start < 0 || count < 0 || count > data.size - start) { fail ArenaError.Bounds; }
+    return Window(try region_subslice(data.storage, start * 8, count * 8), count);
+}
+
+fn fixed_length(data: Words) -> i64 := data.size;
+fn window_length(view: Window) -> i64 := view.size;
+
+// RegionSlice has only byte access. Shift out the high byte first and
+// store little endian. All shifts here use the bootstrap's wrapping i64.
+fn fixed_write(data: Words, i: i64, value: i64) -> ArenaError!i64 {
+    if (i < 0 || i >= data.size) { fail ArenaError.Bounds; }
+    var pos = 8;
+    while (pos > 0) {
+        pos = pos - 1;
+        var byte = 0;
+        var bit = 0;
+        while (bit < 8) {
+            byte = byte * 2 + (value < 0);
+            value = value * 2;
+            bit = bit + 1;
+        }
+        try region_write(data.storage, i * 8 + pos, byte);
+    }
+    return 0;
+}
+
+fn fixed_read(view: Window, j: i64) -> ArenaError!i64 {
+    if (j < 0 || j >= view.size) { fail ArenaError.Bounds; }
+    var pos = 8;
+    var value = 0;
+    while (pos > 0) {
+        pos = pos - 1;
+        value = value * 256 + try region_read(view.storage, j * 8 + pos);
+    }
+    return value;
+}

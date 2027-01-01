@@ -1,0 +1,204 @@
+use ir;
+use mlir_print;
+
+// Specialize just the loop and region skeleton in kernel.nbl. Scalar
+// operands use the real expression checker, builder and stock printer.
+// Only scalar declarations enter this environment. The region, allocation
+// and window can occur only in their respective fixed statement positions.
+type Reader { state: CompilerState, section: MlirSection }
+
+fn bind_scalar(reader: Reader) -> i64 {
+    let start = cursor();
+    let slot = bind_name(reader.state.symbols,254);
+    let span = IrSpan(start,symbol_end(reader.state.symbols,slot));
+    mlir_bind(reader.section,start,0,IrValue.Parameter(span));
+    return start;
+}
+
+fn operand(reader: Reader) -> IrValue {
+    let tree = reader.state.tree;
+    let root = scalar_root(reader.state.symbols,tree);
+    let block_ir = lower_expression(reader.section.builder,tree,root,0);
+    return mlir_instructions(block_ir,reader.section);
+}
+
+fn next_operand(reader: Reader) -> Reader {
+    let s = reader.section;
+    return Reader(reader.state,MlirSection(s.builder,s.base + ir_count(s.builder),0,s.bindings,s.snapshots));
+}
+
+// An unsigned comparison also rejects negative dimensions. Never form
+// n*8 before the signed layout check, or start+count to check the window.
+type Grant { reader: Reader, extent: IrValue }
+
+fn reserve(reader: Reader) -> Grant {
+    if (!starts("let data = try fixed_new(scratch,")) { fail("expected fixed allocation"); }
+    advance(33);
+    emit("  %zero = arith.constant 0 : i64"); put(10);
+    emit("  %one = arith.constant 1 : i64"); put(10);
+    emit("  %width = arith.constant 8 : i64"); put(10);
+    emit("  %limit = arith.constant 1152921504606846975 : i64"); put(10);
+    let extent = operand(reader);
+    require(41); require(59);
+    emit("  %layout = arith.cmpi ule, "); mlir_value(extent); emit(", %limit : i64"); put(10);
+    emit("  cf.cond_br %layout, ^allocate, ^invalid"); put(10);
+    emit("^allocate:"); put(10);
+    emit("  %bytes = arith.muli "); mlir_value(extent); emit(", %width : i64"); put(10);
+    emit("  %z = arith.constant 0 : index"); put(10);
+    emit("  %available = memref.dim %pool, %z : memref<?xi8>"); put(10);
+    emit("  %capacity = arith.index_cast %available : index to i64"); put(10);
+    emit("  %fits = arith.cmpi ule, %bytes, %capacity : i64"); put(10);
+    emit("  cf.cond_br %fits, ^grant, ^exhausted"); put(10);
+    emit("^grant:"); put(10);
+    emit("  %n = arith.index_cast "); mlir_value(extent); emit(" : i64 to index"); put(10);
+    emit("  %data = memref.view %pool[%z][%n] : memref<?xi8> to memref<?xi64>"); put(10);
+
+    if (!starts("let view = try fixed_window(data,")) { fail("expected checked window"); }
+    advance(33);
+    let origin = next_operand(reader);
+    let start = operand(origin);
+    require(44);
+    let size = next_operand(origin);
+    let count = operand(size);
+    require(41); require(59);
+    emit("  cf.br ^window("); mlir_value(start); emit(", "); mlir_value(count); emit(" : i64, i64)"); put(10);
+    emit("^window(%offset: i64, %length: i64):"); put(10);
+    emit("  %inside = arith.cmpi ule, %offset, "); mlir_value(extent); emit(" : i64"); put(10);
+    emit("  cf.cond_br %inside, ^remaining, ^bounds"); put(10);
+    emit("^remaining:"); put(10);
+    emit("  %left = arith.subi "); mlir_value(extent); emit(", %offset : i64"); put(10);
+    emit("  %short = arith.cmpi ule, %length, %left : i64"); put(10);
+    emit("  cf.cond_br %short, ^work, ^bounds"); put(10);
+    emit("^work:"); put(10);
+    emit("  %start = arith.index_cast %offset : i64 to index"); put(10);
+    emit("  %count = arith.index_cast %length : i64 to index"); put(10);
+    emit("  %view = memref.subview %data[%start] [%count] [1] : memref<?xi64> to memref<?xi64, strided<[1], offset: ?>>"); put(10);
+    return Grant(next_operand(size),extent);
+}
+
+fn fill(grant: Grant) -> Reader {
+    let reader = grant.reader;
+    if (!starts("var i = 0;")) { fail("expected fill counter"); }
+    advance(4);
+    let counter = bind_scalar(reader);
+    advance(4);
+    if (!starts("while (i < fixed_length(data)) {")) { fail("expected full fill"); }
+    advance(32);
+    if (!starts("try fixed_write(data, i,")) { fail("expected ordered write"); }
+    advance(24);
+    emit("  %step = arith.constant 1 : index"); put(10);
+    emit("  scf.for %i = %z to %n step %step {"); put(10);
+    emit("  %arg_i = arith.index_cast %i : index to i64"); put(10);
+    let value = operand(reader);
+    require(41); require(59);
+    emit("  memref.store "); mlir_value(value); emit(", %data[%i] : memref<?xi64>"); put(10);
+    emit("  }"); put(10);
+    if (!starts("i = i + 1;")) { fail("expected unit fill step"); }
+    advance(10);
+    require(125);
+    // On fallthrough the source counter is n, including for an empty fill.
+    let stack = reader.section.bindings;
+    mlir_store(stack,mlir_address(stack,counter),grant.extent);
+    return next_operand(reader);
+}
+
+fn reduce(reader: Reader) -> i64 {
+    if (!starts("var sum = ")) { fail("expected reduction seed"); }
+    advance(4);
+    let sum_slot = bytes_len(reader.state.symbols);
+    let declaration = cursor();
+    advance(6);
+    let seed = operand(reader);
+    require(59);
+    let after = cursor();
+    seek(declaration);
+    bind_scalar(reader);
+    seek(after);
+    if (!starts("var j = 0;")) { fail("expected window counter"); }
+    advance(4);
+    bind_scalar(reader);
+    advance(4);
+    if (!starts("while (j < window_length(view)) {")) { fail("expected window loop"); }
+    advance(33);
+    emit("  cf.br ^test(%zero, "); mlir_value(seed); emit(" : i64, i64)"); put(10);
+    emit("^test(%arg_j: i64, %arg_sum: i64):"); put(10);
+    emit("  %more = arith.cmpi slt, %arg_j, %length : i64"); put(10);
+    emit("  cf.cond_br %more, ^index, ^done"); put(10);
+    emit("^index:"); put(10);
+    if (!starts("let v = try fixed_read(view,")) { fail("expected window read"); }
+    let local = cursor() + 4;
+    advance(28);
+    let index_reader = next_operand(reader);
+    let index = operand(index_reader);
+    require(41); require(59);
+    emit("  %ok = arith.cmpi ult, "); mlir_value(index); emit(", %length : i64"); put(10);
+    emit("  cf.cond_br %ok, ^read, ^bounds"); put(10);
+    emit("^read:"); put(10);
+    emit("  %at = arith.index_cast "); mlir_value(index); emit(" : i64 to index"); put(10);
+    emit("  %arg_v = memref.load %view[%at] : memref<?xi64, strided<[1], offset: ?>>"); put(10);
+    let scope = bytes_len(reader.state.symbols);
+    let resume = cursor();
+    seek(local);
+    bind_scalar(reader);
+    seek(resume);
+    if (!starts("sum = ")) { fail("expected reduction"); }
+    advance(6);
+    let update = next_operand(index_reader);
+    let result = operand(update);
+    require(59);
+    if (!starts("j = j + 1;")) { fail("expected unit window step"); }
+    advance(10);
+    require(125);
+    if (!symbol_detail(reader.state.symbols,scope)) { fail("unused window value"); }
+    bytes_resize(reader.state.symbols,scope);
+    bytes_resize(reader.section.bindings,bytes_len(reader.section.bindings) - size_of(MlirBinding));
+    emit("  %next = arith.addi %arg_j, %one : i64"); put(10);
+    emit("  cf.br ^test(%next, "); mlir_value(result); emit(" : i64, i64)"); put(10);
+    emit("^done:"); put(10);
+    if (!starts("return ")) { fail("expected scalar return"); }
+    advance(7);
+    let answer = operand(next_operand(update));
+    require(59);
+    if (!symbol_detail(reader.state.symbols,sum_slot)) { fail("unused accumulator"); }
+    emit("  func.return %zero, "); mlir_value(answer); emit(" : i64, i64"); put(10);
+    return 0;
+}
+
+fn main() -> i64 {
+    let state = new_compiler();
+    let reader = Reader(state,MlirSection(new_ir_builder(),0,0,state.tables.cleanup,state.tables.instances));
+    skip();
+    if (!starts("use words;")) { fail("expected words module"); }
+    advance(10);
+    if (!starts("fn kernel(pool: Arena, n: i64, start: i64, count: i64, a: i64, b: i64) -> ArenaError!i64 {")) {
+        fail("expected kernel signature");
+    }
+    advance(23);
+    bind_scalar(reader);
+    var p = 0;
+    while (p < 4) {
+        advance(6);
+        bind_scalar(reader);
+        p = p + 1;
+    }
+    advance(26);
+    begin_body(state.symbols,0);
+    if (!starts("region scratch using pool {")) { fail("expected region"); }
+    advance(27);
+    stage(1);
+    emit("func.func @kernel(%pool: memref<?xi8>, %arg_n: i64, %arg_start: i64, %arg_count: i64, %arg_a: i64, %arg_b: i64) -> (i64, i64) {"); put(10);
+    reduce(fill(reserve(reader)));
+    require(125); require(125);
+    if (at(0) >= 0) { fail("trailing input"); }
+    end_body(state.symbols);
+    emit("^invalid:"); put(10);
+    emit("  func.return %one, %zero : i64, i64"); put(10);
+    emit("^exhausted:"); put(10);
+    emit("  %full = arith.constant 2 : i64"); put(10);
+    emit("  func.return %full, %zero : i64, i64"); put(10);
+    emit("^bounds:"); put(10);
+    emit("  %bad = arith.constant 3 : i64"); put(10);
+    emit("  func.return %bad, %zero : i64, i64"); put(10);
+    emit("}"); put(10);
+    return stage(2);
+}
