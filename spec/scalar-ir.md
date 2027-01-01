@@ -67,16 +67,18 @@ command also accepts [return trees](../docs/research/scalar-mlir/README.md#pure-
 [local updates and joins](../docs/research/scalar-mlir/README.md#local-updates-and-joins),
 [while loops](../docs/research/scalar-mlir/README.md#pure-while-loops),
 [checked calls](../docs/research/scalar-mlir/README.md#checked-scalar-calls)
-and [hosted word storage](../docs/research/scalar-mlir/README.md#hosted-word-storage).
+and [hosted byte and word storage](../docs/research/scalar-mlir/README.md#hosted-word-storage).
 Blocks can contain initialized `let` and `var` bindings, assignments to
 `var` or by-value parameters, braced `if` with optional braced `else`,
 braced `while` and returns. Pure i64 expressions may call earlier checked
 monomorphic functions, including imports. A callee must have no hosted
 arena effect and use either `:=` or a block containing only `let`, braced
 conditionals and returns. All paths through that block must return.
-Direct `bytes_new`, `load64` and `store64` expressions and call statements
-use the [hosted runtime](storage.md). Any such call, loop, `var` or
-assignment anywhere in the body excludes the callee.
+Direct `bytes_new`, `bytes_len`, `bytes_resize`, `bytes_get`, `bytes_set`,
+`load64` and `store64` expressions and call statements share one instance
+of the [hosted runtime](storage.md). Any such call, even in a skipped
+operand, excludes the callee, as does a loop, `var` or assignment anywhere
+in the body. Ordinary `emit-ir` rejects these calls with E120.
 Calls on the right of `&&` or `||` execute only on the selected edge.
 Each assignment reads the values before its update.
 A loop tests the current values before each iteration and starts a fresh

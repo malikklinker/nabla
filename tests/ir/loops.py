@@ -39,11 +39,13 @@ reject("while (0) { var t=t; } return x;", "E012")
 reject("let t=x; while (t) { t=0; } return x;", "E013")
 reject("while (x) { var t=x; t=0; } return x;", "E062")
 reject("while (0 && good(x)) {} return x;", "E120")
-dep.write_text(prefix + "fn bad(x:i64)->i64 {while (0) { if (x) { return x; } else { x = load64(x,0); } } return x;}")
-output = subprocess.check_output(command)
-assert b"func.call @n_load64(" in output
-sys.stdout.buffer.write(output)
-for stmt in ("defer put(x);", "x = bytes_get(x,0);", "return x; x=0;", "region r using x {}"):
+for name in ("load64", "bytes_get"):
+    dep.write_text(prefix + "fn bad(x:i64)->i64 {while (0) { if (x) { return x; } else { x = " +
+                   name + "(x,0); } } return x;}")
+    output = subprocess.check_output(command)
+    assert f"func.call @n_{name}(".encode() in output
+    sys.stdout.buffer.write(output)
+for stmt in ("defer put(x);", "return x; x=0;", "region r using x {}"):
     reject("while (0) { if (x) { return x; } else { " + stmt + " } } return x;", "E120")
 reject("while (x) {" * 257 + "}" * 257 + "return x;", "E001")
 

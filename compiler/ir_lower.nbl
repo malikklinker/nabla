@@ -13,20 +13,26 @@ fn ir_unsupported(entry: ExprNode) -> IrValue {
 // Only checked direct calls can reach here. Top-level names cannot
 // redeclare intrinsics and a hiding local is not callable. Revisit the
 // exact token without changing the parser cursor or native ExprCall nodes.
-fn mlir_storage() -> i64 {
-    return (starts("bytes_new") && !word(at(9))) ||
-           (starts("load64") && !word(at(6))) ||
-           (starts("store64") && !word(at(7)));
+type MlirStorage { arity: i64, extended: i64 }
+
+fn mlir_storage() -> MlirStorage {
+    if ((starts("bytes_new") && !word(at(9))) ||
+        (starts("load64") && !word(at(6))) ||
+        (starts("store64") && !word(at(7)))) { return MlirStorage(intrinsic(),0); }
+    if ((starts("bytes_len") && !word(at(9))) ||
+        (starts("bytes_resize") && !word(at(12))) ||
+        (starts("bytes_get") && !word(at(9))) ||
+        (starts("bytes_set") && !word(at(9)))) { return MlirStorage(intrinsic(),1); }
+    return MlirStorage(0,0);
 }
 
-fn mlir_storage_arity(entry: ExprNode) -> i64 {
-    if (entry.tag != ExprCall) { return 0; }
+fn mlir_storage_call(entry: ExprNode) -> MlirStorage {
+    if (entry.tag != ExprCall) { return MlirStorage(0,0); }
     let saved = cursor();
     seek(entry.start);
-    var count = 0;
-    if (mlir_storage()) { count = intrinsic(); }
+    let info = mlir_storage();
     seek(saved);
-    return count;
+    return info;
 }
 
 // Inspect only this subtree, never the next argument or sibling.
@@ -42,7 +48,7 @@ fn mlir_has_call(tree: i64, id: ExprId, depth: i64) -> i64 {
         ScalarOp.Binary(binary) => mlir_has_call(tree,binary.left,depth + 1) ||
                                    mlir_has_call(tree,binary.right,depth + 1),
         ScalarOp.Dynamic => load64(tree,id + offset_of(ExprNode,tag)) == ExprMlirCall ||
-                            mlir_storage_arity(read_node(tree,id))
+                            mlir_storage_call(read_node(tree,id)).arity
     };
 }
 
@@ -60,13 +66,13 @@ fn short_circuit(op: BinaryOp) -> i64 {
 fn build_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64, calls: i64) -> IrValue {
     if (depth > MaxExprDepth) { fail("expression nesting limit"); }
     let entry = read_node(tree,id);
-    var hosted = 0;
-    if (calls) { hosted = mlir_storage_arity(entry); }
-    if (calls && (entry.tag == ExprMlirCall || hosted)) {
+    var hosted = MlirStorage(0,0);
+    if (calls) { hosted = mlir_storage_call(entry); }
+    if (calls && (entry.tag == ExprMlirCall || hosted.arity)) {
         var count = entry.extra;
         var target = entry.payload;
-        if (hosted) {
-            count = hosted;
+        if (hosted.arity) {
+            count = hosted.arity;
             target = entry.start;
         }
         let start = mlir_arguments(builder,count);
@@ -80,7 +86,7 @@ fn build_expression(builder: IrBuilder, tree: i64, id: ExprId, depth: i64, calls
             i = i + 1;
         }
         if (arg) { fail("extra MLIR argument"); }
-        return mlir_call_result(builder,MlirCall(target,start,count,hosted != 0));
+        return mlir_call_result(builder,MlirCall(target,start,count,hosted.arity != 0),hosted.extended);
     }
     if (calls && entry.tag == ExprBinary) {
         let pair = read_binary(tree,entry);

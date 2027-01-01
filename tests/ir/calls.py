@@ -64,11 +64,12 @@ dep.write_text(prefix + "fn bad() -> i64 := put(0) && " + "1+" * 260 + "1;")
 failed = subprocess.run(command, capture_output=True)
 assert failed.returncode == 1 and not failed.stdout and b"E120" in failed.stderr
 
-for body in ("mix(1, load64(0, 0))", "(1 && zero()) || load64(0,0)"):
-    dep.write_text(prefix + f"fn bad() -> i64 := {body};")
-    output = subprocess.check_output(command)
-    assert b"func.call @n_load64(" in output
-    sys.stdout.buffer.write(output)
+for name in ("load64", "bytes_get"):
+    for body in (f"mix(1, {name}(0, 0))", f"(1 && zero()) || {name}(0,0)"):
+        dep.write_text(prefix + f"fn bad() -> i64 := {body};")
+        output = subprocess.check_output(command)
+        assert f"func.call @n_{name}(".encode() in output
+        sys.stdout.buffer.write(output)
 
 # The frontend may stream the complete prefix. The wrapper publishes none.
 published = subprocess.check_output([frontend], input=prefix.encode())
@@ -78,11 +79,9 @@ for tail in [
     "fn bad() -> i64 := diff(1);",
     "fn bad() -> i64 := zero(1);",
     "fn bad() -> i64 := mix(zero(), put(1));",
-    "fn bad() -> i64 := mix(1, bytes_get(0, 0));",
     "fn bad() -> i64 := mix(1, 0 && (1 + !put(65)));",
     "fn bad() -> i64 := 1 || (zero() && bad());",
     "fn bad() -> i64 := 1 && zero(1);",
-    "fn bad() -> i64 := (1 && zero()) || bytes_get(0,0);",
     "fn bad() -> i64 { var x = 1 && zero(); if (x || zero()) { x = x && zero(); } return x || put(1); }",
     "fn bad() -> i64 := comptime(zero());",
     "fn bad() -> i64 { if (zero()) { return zero(); } else { return bad(); } }",
