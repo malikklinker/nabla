@@ -106,7 +106,12 @@ dep.write_text(prefix + split + "let side = outer - (good()); return side; } }")
 output = subprocess.check_output(command)
 assert output.count(b"func.call @nabla_good()") == 1
 sys.stdout.buffer.write(output)
-for expr in ("0 && put(65)", "1 || put(65)", "load64(x, 0)", "bytes_new(8)"):
+for expr in ("load64(x, 0)", "bytes_new(8)"):
+    dep.write_text(prefix + split + f"let side = outer - ({expr}); return side;" + " } }")
+    output = subprocess.check_output(command)
+    assert b"func.call @n_" in output
+    sys.stdout.buffer.write(output)
+for expr in ("0 && put(65)", "1 || put(65)", "bytes_get(x, 0)", "bytes_len(8)"):
     reject(f"let side = outer - ({expr}); return side;", "E120")
 dep.write_text(prefix + split + "let side = x; var t = side; return t; } }")
 sys.stdout.buffer.write(subprocess.check_output(command))

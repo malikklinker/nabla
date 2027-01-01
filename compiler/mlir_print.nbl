@@ -218,9 +218,21 @@ fn mlir_join(section: MlirSection, id: i64, yes: i64, no: i64) -> MlirSection {
     return MlirSection(section.builder,section.base + count,section.id,section.bindings,section.snapshots);
 }
 
+// The host supplies one instance of bootstrap/runtime.h for the module.
+// No effect or speculation attributes, including on potentially failing reads.
+fn mlir_declarations(builder: IrBuilder) -> i64 {
+    if (mlir_storage_calls(builder)) {
+        emit("func.func private @n_bytes_new(i64) -> i64"); put(10);
+        emit("func.func private @n_load64(i64, i64) -> i64"); put(10);
+        emit("func.func private @n_store64(i64, i64, i64) -> i64"); put(10);
+    }
+    return 0;
+}
+
 fn mlir_call(builder: IrBuilder, section: MlirSection, index: i64) -> i64 {
     let call = mlir_read_call(builder,index);
-    emit("  %v"); decimal(section.base + index); emit(" = func.call @nabla_");
+    emit("  %v"); decimal(section.base + index); emit(" = func.call @");
+    if (call.hosted) { emit("n_"); } else { emit("nabla_"); }
     source_slice(call.declaration,word_end(call.declaration));
     emit("(");
     var i = 0;
@@ -319,6 +331,15 @@ fn print_mlir_block(body_ir: IrBlock, section: MlirSection, condition: i64) -> i
         emit("^yes"); mlir_suffix(id); emit(":"); return put(10);
     }
     emit("  func.return "); mlir_value(result); emit(" : i64"); return put(10);
+}
+
+fn mlir_statement(symbols: i64, tree: i64, section: MlirSection) -> i64 {
+    if (!mlir_storage()) { fail("scalar IR requires an expression body"); }
+    let root = scalar_root(symbols,tree);
+    // Reject binary tails and other discarded expressions.
+    if (!mlir_storage_arity(read_node(tree,root))) { fail("scalar IR requires an expression body"); }
+    mlir_instructions(lower_expression(section.builder,tree,root,1),section);
+    return 0;
 }
 
 fn mlir_expression(symbols: i64, tree: i64, section: MlirSection, condition: i64) -> i64 {

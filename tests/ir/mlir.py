@@ -133,6 +133,14 @@ for helper in (valid, immutable):
         sys.stdout.buffer.write(output)
 
 valid = "fn good() -> i64 { var n = 1; return n; }\n"
+for body in [chain + chain + "return load64(x,0); } }",
+             "if (x) { return load64(x,0); } else { return 0; }",
+             branch + "else { return bytes_new(8); }"]:
+    dep.write_text(valid + prefix + body + " }")
+    output = emit()
+    assert b"func.call @n_" in output
+    sys.stdout.buffer.write(output)
+
 # Even a malformed final arm must leave no *partial function* in raw output
 # and no bytes at all from the wrapper.
 too_deep = chain * 257 + "return x;" + " }" * 257
@@ -144,18 +152,18 @@ for body in [
     "if (0) { if (good()) { return x; } else { return 1; } } else { return 2; }",
     *(chain + chain + arm + " } }" for arm in [
         "", "return x", "return missing;", "return good();", "return 0 && put(65);",
-        "return load64(x,0);", "var t = x; t = good(); return t;", "while (x) { return good(); } return x;", "defer put(65); return x;",
+        "return bytes_get(x,0);", "var t = x; t = good(); return t;", "while (x) { return good(); } return x;", "defer put(65); return x;",
     ]),
     "if (good()) { return x; } else { return 0; }",
     "if (0 && put(65)) { return x; } else { return 0; }",
-    "if (x) { return load64(x,0); } else { return 0; }",
+    "if (x) { return bytes_get(x,0); } else { return 0; }",
     "if (x) { defer put(65); return x; } else { return 0; }",
     "while (x) { return x; } return good();",
     "if (x) {} else { return 0; }",
     branch,
     branch + "else { return 0; } return 1;",
     *(branch + "else { " + arm + " }" for arm in [
-        "", "return good();", "return 1 || put(65);", "return bytes_new(8);",
+        "", "return good();", "return 1 || put(65);", "return bytes_len(8);",
         "return missing;", "return x", "return 1; return x;", "put(65); return 1;",
         "x = 0 && good(); return x;", "var t = x; t = t + put(65); return t;",
         "return " + "!" * 257 + "x;",
