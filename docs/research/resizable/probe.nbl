@@ -96,6 +96,9 @@ fn replay() -> ArenaError!i64 {
                 prior = pin;
                 if (match lens_end(pin) { Ok(v) => decimal(v), Err(e) => error(e) }) { return 1; }
             }
+            if (op == 82) { // R read the previous pin after reopening
+                if (match lens_read(prior, operand()) { Ok(v) => decimal(v), Err(e) => error(e) }) { return 1; }
+            }
             if (op == 79) { // O try to end the prior pin again
                 if (match lens_end(prior) { Ok(v) => decimal(v), Err(e) => error(e) }) { return 1; }
             }

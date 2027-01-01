@@ -71,8 +71,8 @@ def model(budget, program):
                 return 'P'
             else:
                 pin = a.pin = View(a, start, count, True)
-        elif op in ('L', 'T'):
-            v = pin if op == 'L' else view
+        elif op in ('L', 'T', 'R'):
+            v = {'L': pin, 'T': view, 'R': prior}[op]
             if v.state not in (a, b) or (v.pinned and v.state.pin is not v):
                 return 'S'
             i, = args
@@ -110,10 +110,15 @@ def programs():
             yield budget, init + [('P', 1, 1), edit, ('L', 0), ('D',), ('L', 0),
                                   ('T', 0), edit, ('T', 0), ('V', 1, 1), ('T', 0)]
     yield 24, init + [('P', 0, 2), ('P', 1, 1), ('A', 1, -13), ('T', 0), ('L', 1),
-                      ('D',), ('P', 0, 2), ('O',), ('E', 0, 0, 0), ('D',),
+                      ('D',), ('P', 0, 2), ('R', 0), ('O',), ('E', 0, 0, 0), ('D',),
                       ('E', 0, 0, 0), ('E', 0, 2, 12), ('T', 0), ('A', -1, 2)]
     yield 0, [('E', 0, 0, 7), ('V', 0, 0), ('T', 0), ('P', 0, 0),
               ('E', 1, 1, 1), ('D',), ('E', 1, 1, 1), ('T', 0)]
+    # Fail a five-word reserve, write via the original descriptor, then
+    # spend the entire remaining budget on a smaller successful retry.
+    yield 48, [('E', 2, 2, -1), ('C',), ('V', 0, 2), ('E', 5, 2, 0),
+               ('T', 0), ('A', 0, 8), ('T', 0), ('E', 4, 2, 0), ('T', 0),
+               ('A', 0, 9), ('E', 0, 4, 23), ('V', 0, 4), ('T', 0), ('T', 3)]
     yield 48, init + [('E', 4, 4, 1), ('T', 0), ('A', 0, MAX), ('S',), ('E', 3, 3, MIN),
                       ('T', 0), ('A', 1, 0), ('T', 0), ('S',), ('E', 0, 3, MIN)]
     for x in [MIN, -1, 0, 1, 2, 3, 4, 2**60-1, 2**60, 2**61, MAX]:
